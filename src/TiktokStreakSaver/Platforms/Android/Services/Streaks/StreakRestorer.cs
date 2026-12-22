@@ -12,7 +12,7 @@ internal sealed class StreakRestorer(StreakApi api, Func<StreakRecord, bool> res
     {
         var old = friend.Record;
         var peer = friend.Peer;
-        if (old == null || peer == null || !old.CanRestore(Now) ||
+        if (friend.IsSaved || old == null || peer == null || !old.CanRestore(Now) ||
             StreakRecord.Match([old], peer) == null || !allowed()) return RestoreResult.Skipped;
 
         bool reserved = false;

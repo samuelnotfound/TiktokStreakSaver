@@ -8,13 +8,23 @@
 
 This fork of [Jon2G/TiktokStreakSaver](https://github.com/Jon2G/TiktokStreakSaver) installs as **Streak Saver (Fork)** with its own login and settings. Keep just one sender scheduled for each friend.
 
-**Bring in existing streaks** by signing in and choosing **Friends → Import from TikTok**. Review the bright and gray streaks and tap **Add friends** with your selection. If TikTok returns only one private chat, choose which account is your friend. New friends are enabled for future runs. Importing preserves existing settings and never sends messages or spends restores. Unverified profiles are skipped. Use **File** to import a previously exported list.
+**Bring in existing streaks** by signing in and choosing **Friends → Import from TikTok**. Review the display names, @usernames and day counts, then tap **Import selected**. If TikTok returns only one private chat, choose which account is your friend. New friends are enabled for future runs. Importing never sends messages or spends restores. Use **File** for a previously exported list.
 
-1. Open **Friends** to see each streak's day count and the totals above the list. A bright flame means active. A gray flame means the badge has faded and you need to exchange messages. Ended streaks appear separately. **Unchecked** means a profile, session or streak could not be verified. **Refresh** checks again without sending messages or spending restores.
+Run the import again to fill blank display names on your existing list. Entries marked **Name only** keep their message settings and counts. Custom names stay unchanged. If a public profile lacks a name, the app checks the exact conversation in the signed-in inbox. **Name unavailable** means neither source supplied a name.
+
+### Username changes
+
+The Android app saves each friend's TikTok account ID on import or the first successful lookup. When TikTok confirms a username change, Friends shows the previous and current usernames. Future runs follow the same account. The sender checks the inbox participant ID and the chat header before sending. If verification fails, it skips that chat and records the reason.
+
+Version 2.3.0 and file exports contain no verified TikTok IDs. If someone already changed their username before the first lookup, check their current account in TikTok before scheduling. A username alone cannot identify the former owner.
+
+### Checking and restoring streaks
+
+1. Open **Friends** to see each streak's day count and the totals above the list. Bright flames indicate active streaks. Gray flames mean you need to exchange messages. A refresh checks saved IDs against one streak list. Username checks run separately. If TikTok returns incomplete results, **Last known** shows a timestamped count for up to 24 hours. Totals include those counts. **Unavailable** means there is no reliable count to show. A refresh never sends messages or spends restores.
 2. Tap **Restore** under an eligible, enabled friend and confirm to restore one streak. The app rechecks the exact handle, conversation, deadline and remaining allowance.
 3. To automate recovery, enable **Profile → Auto-restore streaks**. It starts off. **Run Now** and scheduled runs can then use limited TikTok restores on enabled direct chats, even when today's message was already sent. A targeted retry checks only its selected friends. Group chats keep their usual messaging behavior.
 
-The app reports success only when the same streak is active again with at least its previous day count. It blocks repeated requests for the same streak end time, including after an interruption or rejection. Check TikTok if a result is uncertain. The Android completion notification and run log report restores separately from message delivery.
+Cached counts cannot trigger a restore. The app reports a successful restore only when the same streak is active again with at least its previous day count. It blocks repeated requests for the same streak end time, including after an interruption or rejection. Check TikTok if a result is uncertain. The Android completion notification and run log report restores separately from message delivery.
 
 These Android features use an **unofficial TikTok mobile interface** that may change. TikTok controls eligibility and available restores. See [TikTok's streak guide](https://support.tiktok.com/en/using-tiktok/messaging-and-notifications/streaks) and the [network and storage notes](PRIVACY.md). The iOS app does not include these features.
 

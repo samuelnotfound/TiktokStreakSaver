@@ -74,6 +74,9 @@ public class StreakTests
     private sealed class Fixture : HttpMessageHandler
     {
         internal string Handle = "test";
+        internal string ProfileId = "123";
+        internal bool EmptyProfile;
+        internal int PublicRequests;
         internal string Session = "fixture";
         internal int Posts, Lists, Info;
         internal byte[] Before = Row();
@@ -89,7 +92,8 @@ public class StreakTests
             if (Reserved) return false;
             return Reserved = row == Old;
         }, new FixedClock(), TimeSpan.Zero);
-        internal StreakApi Api() => new(() => Session, "Test/1.0", new HttpClient(this));
+        internal StreakApi Api(string? cachePath = null) =>
+            new(() => Session, "Test/1.0", new HttpClient(this), cachePath);
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
         {
@@ -97,13 +101,16 @@ public class StreakTests
             Assert.Equal("https", uri.Scheme);
             if (uri.Host == "www.tiktok.com")
             {
+                Interlocked.Increment(ref PublicRequests);
                 Assert.False(req.Headers.Contains("Cookie"));
+                if (EmptyProfile && uri.AbsolutePath == "/share/user/321") return new(HttpStatusCode.NotFound);
                 if (uri.AbsolutePath.StartsWith("/share/user/"))
                     return new(HttpStatusCode.MovedPermanently) { Headers = { Location = new Uri(Link) } };
                 Assert.Equal("/@test", uri.AbsolutePath);
+                if (EmptyProfile) return new(HttpStatusCode.OK) { Content = new StringContent("<html></html>") };
                 return new(HttpStatusCode.OK) { Content = new StringContent(
-                    """<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__">{"__DEFAULT_SCOPE__":{"webapp.user-detail":{"userInfo":{"user":{"id":"123","uniqueId":"HANDLE"}}}}}</script>"""
-                    .Replace("HANDLE", Handle)) };
+                    """<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__">{"__DEFAULT_SCOPE__":{"webapp.user-detail":{"userInfo":{"user":{"id":"USER_ID","uniqueId":"HANDLE","nickname":"June 🌱"}}}}}</script>"""
+                    .Replace("HANDLE", Handle).Replace("USER_ID", ProfileId)) };
             }
             Assert.Equal("api-va.tiktokv.com", uri.Host);
             Assert.Equal("sessionid=fixture", req.Headers.GetValues("Cookie").Single());
@@ -241,7 +248,8 @@ public class StreakTests
             Old with { Chat = "0:2:222:321" } };
         var lookup = new Dictionary<string, string?> { ["123"] = "Saved", ["456"] = "new", ["777"] = null };
         var result = await StreakImport.FindAsync(rows, ["SAVED"], 700,
-            (id, _) => Task.FromResult(lookup[id]), _ => throw new Exception(), default);
+            (id, _) => Task.FromResult(lookup[id] is string name ? new StreakProfile(id, name) : null),
+            _ => throw new Exception(), default);
         Assert.Equal("new", Assert.Single(result.NewFriends).Handle);
         Assert.Equal(1, result.Existing);
         Assert.Equal(2, result.Unverified);
@@ -250,7 +258,8 @@ public class StreakTests
     [Fact]
     public async Task SingleChatRequiresAnExplicitChoiceAndSupportsCancel()
     {
-        Task<string?> Lookup(string id, CancellationToken _) => Task.FromResult<string?>(id == "123" ? "friend" : "self");
+        Task<StreakProfile?> Lookup(string id, CancellationToken _) =>
+            Task.FromResult<StreakProfile?>(new(id, id == "123" ? "friend" : "self"));
         var result = await StreakImport.FindAsync([Old], [], 700, Lookup,
             choices => Task.FromResult<string?>(choices.Single(h => h == "friend")), default);
         var item = Assert.Single(result.NewFriends);
@@ -277,7 +286,7 @@ public class StreakTests
     {
         var rows = new List<StreakRecord> { Old, Old with { Chat = "0:1:456:321", ActiveBefore = 800 } };
         Task<StreakImport> Scan(IEnumerable<string> saved) => StreakImport.FindAsync(rows, saved, 700,
-            (id, _) => Task.FromResult<string?>("user" + id), _ => throw new Exception(), default);
+            (id, _) => Task.FromResult<StreakProfile?>(new(id, "user" + id)), _ => throw new Exception(), default);
         var first = await Scan([]);
         Assert.Equal(2, first.NewFriends.Count);
         var again = await Scan(first.NewFriends.Select(f => f.Handle));
@@ -309,5 +318,160 @@ public class StreakTests
         Assert.Empty(result.NewFriends);
         Assert.Equal(1, result.Unverified);
         Assert.Equal(0, handler.Posts);
+    }
+
+    [Fact]
+    public async Task TwelvePinnedFriendsUseOneRequestEvenIfHandlesAreUnavailable()
+    {
+        var pins = Enumerable.Range(1, 12).ToDictionary(i => $"person{i}", i => (800 + i).ToString());
+        var fixture = new Fixture { Before = pins.Values.SelectMany(id => Row("0:1:321:" + id)).ToArray() };
+        var result = await fixture.Api().CheckAsync(pins.Keys, default, pins: pins);
+        Assert.Equal(12, result.Count);
+        Assert.All(result, entry =>
+        {
+            Assert.Equal(pins[entry.Key], entry.Value.Peer);
+            Assert.Equal(40, entry.Value.Record?.Days);
+            Assert.False(entry.Value.IsSaved);
+        });
+        Assert.Equal(1, fixture.Lists);
+        Assert.Equal(0, fixture.PublicRequests);
+        Assert.Equal(0, fixture.Posts);
+    }
+
+    [Fact]
+    public async Task PartialReplyKeepsTheMissingChatAndCannotRestoreFromIt()
+    {
+        var path = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+        var pins = new Dictionary<string, string> { ["test"] = "123", ["other"] = "456" };
+        var fixture = new Fixture { Before = [..Row(), ..Row("0:1:321:456")] };
+        try
+        {
+            await fixture.Api(path).CheckAsync(pins.Keys, default, pins: pins);
+            Assert.DoesNotContain("fixture", File.ReadAllText(path));
+            fixture.Before = Row(days: 41);
+            var api = fixture.Api(path);
+            var update = await api.CheckAsync(pins.Keys, default, pins: pins);
+            Assert.Equal(41, update["test"].Record?.Days);
+            Assert.True(update["other"].IsSaved);
+            Assert.Equal(40, update["other"].Record?.Days);
+            Assert.Equal(RestoreResult.Skipped, await fixture.Restorer().TryAsync(update["other"], () => true, default));
+            Assert.Equal(0, fixture.Posts);
+            fixture.Session = "another";
+            Assert.Empty(fixture.Api(path).LastKnown(pins));
+        }
+        finally { StreakCache.Clear(path); }
+    }
+
+    [Fact]
+    public async Task LastKnownFollowsTheAccountAcrossARenameAndNeverTheReusedHandle()
+    {
+        var path = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+        var fixture = new Fixture();
+        try
+        {
+            var api = fixture.Api(path);
+            var pins = new Dictionary<string, string> { ["old"] = "123" };
+            await api.CheckAsync(pins.Keys, default, pins: pins);
+            pins["renamed"] = "123";
+            pins["old"] = "999";
+            fixture.Before = Row("0:1:321:456");
+            var cached = Assert.Single(api.LastKnown(pins)).Value;
+            Assert.Equal("renamed", cached.Handle);
+            var updated = await api.CheckAsync(pins.Keys, default, pins: pins);
+            Assert.Equal(40, updated["renamed"].Record?.Days);
+            Assert.True(updated["renamed"].IsSaved);
+            Assert.Null(updated["old"].Record);
+            Assert.Equal(Flame.Unknown, updated["old"].At(700));
+            Assert.Equal("renamed", Assert.Single(api.LastKnown(pins)).Value.Handle);
+            Assert.Equal(0, fixture.PublicRequests);
+        }
+        finally { StreakCache.Clear(path); }
+    }
+
+    [Fact]
+    public void OldCountsExpireAndKeepTheirOriginalColorWhileCached()
+    {
+        var badge = Candidate with { IsSaved = true, CheckedAt = 500 };
+        Assert.Equal(Flame.Bright, badge.At(900));
+        Assert.False(StreakCache.CanDisplay(badge, 500 + 86400));
+    }
+
+    [Fact]
+    public async Task PinnedStatusSurvivesAnUnresolvedLaterBatch()
+    {
+        var fixture = new Fixture();
+        var pins = new Dictionary<string,string> { ["original"] = "123" };
+        using var cancel = new CancellationTokenSource();
+        var seen = new List<FriendStreak>();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            fixture.Api().CheckAsync(["original", "slow"], cancel.Token, batch =>
+            {
+                seen.AddRange(batch);
+                cancel.Cancel();
+            }, pins));
+        Assert.Equal("123", Assert.Single(seen).Peer);
+    }
+
+    [Fact]
+    public async Task RenameRequiresTheSameStableIdAndNeverLooksUpTheOldOwner()
+    {
+        var fixture = new Fixture();
+        var api = fixture.Api();
+        var renamed = await api.IdentityAsync("old_handle", "123", default);
+        Assert.Equal("test", renamed?.Handle);
+        Assert.Equal("123", renamed?.Peer);
+        Assert.Equal(2, fixture.PublicRequests);
+        fixture.ProfileId = "999";
+        Assert.Null(await api.IdentityAsync("old_handle", "123", default));
+        fixture.Link = "https://example.com/@old_handle";
+        Assert.Null(await api.IdentityAsync("old_handle", "123", default));
+        Assert.Equal(0, fixture.Posts);
+    }
+
+    [Fact]
+    public async Task EmptyProfileCanUseAnInboxLabelWithoutChangingTheConfirmedAccount()
+    {
+        var fixture = new Fixture { EmptyProfile = true, Link = "https://www.tiktok.com/@test" };
+        var preview = await fixture.Api().DiscoverAsync([], 700,
+            names => Task.FromResult<string?>(names.Single()), default);
+        var item = Assert.Single(preview.NewFriends);
+        Assert.Equal("", item.DisplayName);
+        preview.FillMissingNames("""[["0:1:321:123","June 🌱"]]""");
+        var updated = Assert.Single(preview.Review([("test", item.Peer, "")]).NameUpdates);
+        Assert.Equal(item with { DisplayName = "June 🌱" }, updated);
+        Assert.Equal(0, fixture.Posts);
+    }
+
+    [Fact]
+    public void InboxNamesOnlyFillBlankVerifiedMatches()
+    {
+        var preview = new StreakImport([new("one", "123", Old),
+            new("two", "456", Old with { Chat = "0:1:321:456" }, DisplayName: "Keep"),
+            new("three", "789", Old with { Chat = "0:1:321:789" })], 0, 0);
+        preview.FillMissingNames("""[["0:1:321:1234","Wrong"],["0:2:321:123","Group"],["0:1:321:456","Change"],["0:1:321:789","A"],["0:1:321:789","B"]]""");
+        Assert.Equal("", preview.NewFriends[0].DisplayName);
+        Assert.Equal("Keep", preview.NewFriends[1].DisplayName);
+        Assert.Equal("", preview.NewFriends[2].DisplayName);
+        preview.FillMissingNames("""[["0:1:321:123","  Mina 🌸  "]]""");
+        Assert.Equal("Mina 🌸", preview.NewFriends[0].DisplayName);
+        Assert.Equal("123", preview.NewFriends[0].Peer);
+    }
+
+    [Fact]
+    public async Task ImportOffersMissingNamesWithoutOverwritingACustomName()
+    {
+        var fixture = new Fixture { Before = [..Row(), ..Row("0:1:321:456")] };
+        var preview = await fixture.Api().DiscoverAsync([], 700, _ => throw new Exception(), default);
+        var item = Assert.Single(preview.NewFriends);
+        Assert.Equal("June 🌱", item.DisplayName);
+        var fill = preview.Review([("test", "123", "")]);
+        Assert.Empty(fill.NewFriends);
+        Assert.Equal("June 🌱", Assert.Single(fill.NameUpdates).DisplayName);
+        var custom = preview.Review([("oldhandle", "123", "my own label")]);
+        Assert.Empty(custom.NewFriends);
+        Assert.Empty(custom.NameUpdates);
+        var conflict = preview.Review([("test", "999", "")]);
+        Assert.Empty(conflict.NameUpdates);
+        Assert.Empty(conflict.NewFriends);
     }
 }

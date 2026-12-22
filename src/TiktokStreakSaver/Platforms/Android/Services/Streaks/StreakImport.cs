@@ -1,10 +1,59 @@
+using System.Text.Json;
+
 namespace TiktokStreakSaver.Streaks;
 
 internal sealed record StreakImport(List<FriendStreak> NewFriends, int Existing, int Unverified)
 {
+    public List<FriendStreak> NameUpdates { get; } = [];
+
+    // Inbox labels are cosmetic only. Never use them to pick a recipient.
+    internal void FillMissingNames(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        if (doc.RootElement.ValueKind != JsonValueKind.Array) return;
+        var labels = new Dictionary<string, string?>();
+        foreach (var row in doc.RootElement.EnumerateArray())
+        {
+            if (row.ValueKind != JsonValueKind.Array || row.GetArrayLength() != 2 ||
+                row[0].ValueKind != JsonValueKind.String || row[1].ValueKind != JsonValueKind.String) continue;
+            var chat = row[0].GetString()!;
+            var name = row[1].GetString()!.Trim();
+            if (!labels.TryAdd(chat, name)) labels[chat] = null;
+        }
+        for (int i = 0; i < NewFriends.Count; i++)
+        {
+            var item = NewFriends[i];
+            if (string.IsNullOrWhiteSpace(item.DisplayName) && item.Peer != null && item.Record is { } record &&
+                record.Participants()?.Contains(item.Peer) == true &&
+                labels.GetValueOrDefault(record.Chat) is { Length: > 0 and <= 128 } name)
+                NewFriends[i] = item with { DisplayName = name };
+        }
+    }
+
+    internal StreakImport Review(IEnumerable<(string Handle, string? Peer, string Name)> saved)
+    {
+        var friends = saved.ToList();
+        var additions = new List<FriendStreak>();
+        var updates = new List<FriendStreak>();
+        int existing = Existing, conflicts = Unverified;
+        foreach (var item in NewFriends)
+        {
+            var match = friends.Find(f => f.Peer == item.Peer ||
+                f.Handle.Equals(item.Handle, StringComparison.OrdinalIgnoreCase));
+            if (match.Handle == null) { additions.Add(item); continue; }
+            if (match.Peer != null && match.Peer != item.Peer) { conflicts++; continue; }
+            existing++;
+            if (string.IsNullOrWhiteSpace(match.Name) && !string.IsNullOrWhiteSpace(item.DisplayName))
+                updates.Add(item);
+        }
+        var review = new StreakImport(additions, existing, conflicts);
+        review.NameUpdates.AddRange(updates);
+        return review;
+    }
+
     internal static async Task<StreakImport> FindAsync(
         List<StreakRecord> rows, IEnumerable<string> saved, long now,
-        Func<string, CancellationToken, Task<string?>> lookup,
+        Func<string, CancellationToken, Task<StreakProfile?>> lookup,
         Func<string[], Task<string?>> selectFriend, CancellationToken token)
     {
         // In every private conversation one participant is the current
@@ -33,8 +82,9 @@ internal sealed record StreakImport(List<FriendStreak> NewFriends, int Existing,
                 try { record = StreakRecord.Match(rows, id); }
                 catch (InvalidDataException) { return null; }
                 if (record == null) return null;
-                var handle = await lookup(id, token);
-                return handle == null ? null : new FriendStreak(handle, id, record);
+                var profile = await lookup(id, token);
+                return profile?.Peer != id ? null :
+                    new FriendStreak(profile.Handle, id, record, DisplayName: profile.DisplayName);
             }));
             resolved.AddRange(matches.OfType<FriendStreak>());
         }

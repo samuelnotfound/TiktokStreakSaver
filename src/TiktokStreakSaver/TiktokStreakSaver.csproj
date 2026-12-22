@@ -40,6 +40,8 @@
 		<!-- Keep the fork installable alongside the upstream Android app. -->
 		<ApplicationId>com.samuelnotfound.tiktokstreaksaver</ApplicationId>
 		<ApplicationTitle>Streak Saver (Fork)</ApplicationTitle>
+		<ApplicationDisplayVersion>2.3.1</ApplicationDisplayVersion>
+		<ApplicationVersion>2</ApplicationVersion>
 		<!-- Android Minimum API Version (API 24 = Android 7.0) -->
 		<SupportedOSPlatformVersion>24.0</SupportedOSPlatformVersion>
 	</PropertyGroup>

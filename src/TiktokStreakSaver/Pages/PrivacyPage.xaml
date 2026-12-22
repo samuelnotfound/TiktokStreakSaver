@@ -74,7 +74,7 @@
                             <VerticalStackLayout Spacing="2">
                                 <Label Text="1. TikTok (tiktok.com and api-va.tiktokv.com)"
                                        Style="{StaticResource ControlTitleLabel}"/>
-                                <Label Text="Import from TikTok checks your direct streaks and resolves account IDs through public profile links. Only friends you confirm are saved."
+                                <Label Text="The app stores verified TikTok IDs and previous usernames to follow account changes. Import can fill missing display names from your TikTok inbox. Recent counts can appear as last known for up to 24 hours. Logout clears the cache and keeps your friend list."
                                        Style="{StaticResource ValueLabel}" LineBreakMode="WordWrap"/>
                                 <Label Text="The WebView uses your TikTok login for messaging. On Android, Friends and auto-restore request public profiles by username and use your session cookie on TikTok’s mobile API to check streaks. A manual restore or opted-in run can submit a friend’s numeric ID and use a limited restore."
                                        Style="{StaticResource ValueLabel}"

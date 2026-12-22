@@ -132,6 +132,7 @@ public class SessionService
     {
 #if ANDROID
         new SettingsService().SetAutoRestore(false);
+        Streaks.AndroidStreaks.ClearCache();
 #endif
         _storage.SetBool(SessionValidKey, false);
         _storage.Remove(SessionLastCheckKey);

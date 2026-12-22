@@ -38,14 +38,17 @@ internal sealed class StreakImportPage : ContentPage
         header.Add(new Label { Text = "Import from TikTok", FontFamily = "InterSemiBold", FontSize = 24 });
         header.Add(new Label { Text = $"{preview.NewFriends.Count} new   ·   {preview.Existing} already saved" +
             (preview.Unverified > 0 ? $"   ·   {preview.Unverified} unverified" : ""), FontSize = 14 });
+        if (preview.NameUpdates.Count > 0)
+            header.Add(new Label { Text = $"Fill in {preview.NameUpdates.Count} missing display names. Custom names stay unchanged.", FontSize = 13 });
         grid.Add(header, 0, 1);
 
         var list = new VerticalStackLayout { Spacing = 6 };
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        foreach (var friend in preview.NewFriends)
+        foreach (var friend in preview.NewFriends.Concat(preview.NameUpdates))
         {
             var box = new CheckBox { IsChecked = true, Color = red };
-            SemanticProperties.SetDescription(box, "Add @" + friend.Handle);
+            bool existing = preview.NameUpdates.Contains(friend);
+            SemanticProperties.SetDescription(box, (existing ? "Add name for @" : "Add @") + friend.Handle);
             _choices.Add((friend, box));
             box.CheckedChanged += (_, _) => { if (!_changingAll) UpdateCount(); };
             var row = new Grid
@@ -56,8 +59,14 @@ internal sealed class StreakImportPage : ContentPage
             };
             var gray = friend.At(now) == Flame.Gray;
             row.Add(box, 0, 0);
-            row.Add(new Label { Text = "@" + friend.Handle, FontFamily = "InterSemiBold", FontSize = 14,
-                VerticalOptions = LayoutOptions.Center, LineBreakMode = LineBreakMode.CharacterWrap }, 1, 0);
+            var person = new VerticalStackLayout { Spacing = 2, VerticalOptions = LayoutOptions.Center };
+            if (!string.IsNullOrWhiteSpace(friend.DisplayName))
+                person.Add(new Label { Text = friend.DisplayName, FontFamily = "InterSemiBold", FontSize = 15,
+                    LineBreakMode = LineBreakMode.TailTruncation, MaxLines = 1 });
+            else person.Add(new Label { Text = "Name unavailable", FontSize = 12 });
+            person.Add(new Label { Text = "@" + friend.Handle, FontSize = 13, LineBreakMode = LineBreakMode.CharacterWrap });
+            if (existing) person.Add(new Label { Text = "Name only", FontSize = 12, TextColor = red });
+            row.Add(person, 1, 0);
             row.Add(new Image { Source = gray ? "flame_gray.png" : "flame_bright.png",
                 HeightRequest = 18, WidthRequest = 18 }, 2, 0);
             var days = new Label { Text = $"{friend.Record!.Days} days", FontSize = 14, VerticalOptions = LayoutOptions.Center };
@@ -69,7 +78,7 @@ internal sealed class StreakImportPage : ContentPage
             list.Add(card);
         }
         grid.Add(new ScrollView { Content = list }, 0, 2);
-        grid.Add(new Label { Text = "Selected friends will be enabled for future runs. Importing won’t send messages or use a restore.", FontSize = 13 }, 0, 3);
+        grid.Add(new Label { Text = "New friends will be enabled for future runs. Existing settings stay unchanged. Importing won’t send messages or use a restore.", FontSize = 13 }, 0, 3);
         _save.BackgroundColor = red;
         _save.TextColor = Colors.White;
         _save.Clicked += Save;
@@ -90,7 +99,7 @@ internal sealed class StreakImportPage : ContentPage
     {
         int count = _choices.Count(item => item.Box.IsChecked);
         _save.IsEnabled = count > 0;
-        _save.Text = count == 1 ? "Add 1 friend" : $"Add {count} friends";
+        _save.Text = $"Import selected ({count})";
         _toggle.Text = count == _choices.Count ? "Clear all" : "Select all";
     }
 
@@ -104,13 +113,14 @@ internal sealed class StreakImportPage : ContentPage
                 await DisplayAlert("Import paused", "Wait for any run to finish and check your TikTok login before importing.", "OK");
                 return;
             }
-            var selected = _choices.Where(item => item.Box.IsChecked).Select(item => item.Friend.Handle);
-            if (!_settings.TryAddStreakFriends(selected, out int count, out var error))
+            var selected = _choices.Where(item => item.Box.IsChecked).Select(item => item.Friend).ToList();
+            if (!_settings.TryAddStreakFriends(selected, out int count, out int named, out var error))
             {
                 await DisplayAlert("Couldn’t save friends", error ?? "Check local storage.", "OK");
                 return;
             }
-            await DisplayAlert("Import complete", count == 1 ? "Added 1 friend." : $"Added {count} friends.", "Done");
+            _api.RememberImported(selected);
+            await DisplayAlert("Import complete", $"Friends added: {count}\nMissing names filled: {named}", "Done");
             await Navigation.PopModalAsync();
         }
         catch (Exception)
