@@ -19,6 +19,25 @@ public class SettingsService
     private const string RunHistoryKey = "run_history";
     private const string IntervalHoursKey = "interval_hours";
     private const string SkipUnreachableUsersKey = "skip_unreachable_users";
+#if ANDROID
+    public bool GetAutoRestore() => _storage.GetBool("auto_restore", false);
+    public void SetAutoRestore(bool enabled) => _storage.SetBool("auto_restore", enabled);
+
+    public bool TryAddStreakFriends(IEnumerable<string> handles, out int added, out string? error)
+    {
+        added = 0;
+        if (!TryLoadFriendsList(out var friends, out error) || friends == null) return false;
+        var saved = friends.Where(f => !f.IsGroup).Select(f => f.Username)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var handle in handles)
+        {
+            if (!saved.Add(handle)) continue;
+            friends.Add(new FriendConfig { Username = handle, IsEnabled = true });
+            added++;
+        }
+        return added == 0 || TrySaveFriendsList(friends, out error);
+    }
+#endif
     private const string UseFixedTimeKey = "use_fixed_time";
     private const string FixedTimeHourKey = "fixed_time_hour";
     private const string FixedTimeMinuteKey = "fixed_time_minute";

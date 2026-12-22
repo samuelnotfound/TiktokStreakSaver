@@ -4,6 +4,33 @@
 
 <h1 align="center">🔥 Streak Saver</h1>
 
+## Android fork · Streak counts and auto-restore
+
+This fork of [Jon2G/TiktokStreakSaver](https://github.com/Jon2G/TiktokStreakSaver) installs as **Streak Saver (Fork)** with its own login and settings. Keep just one sender scheduled for each friend.
+
+**Bring in existing streaks** by signing in and choosing **Friends → Import from TikTok**. Review the bright and gray streaks and tap **Add friends** with your selection. If TikTok returns only one private chat, choose which account is your friend. New friends are enabled for future runs. Importing preserves existing settings and never sends messages or spends restores. Unverified profiles are skipped. Use **File** to import a previously exported list.
+
+1. Open **Friends** to see each streak's day count and the totals above the list. A bright flame means active. A gray flame means the badge has faded and you need to exchange messages. Ended streaks appear separately. **Unchecked** means a profile, session or streak could not be verified. **Refresh** checks again without sending messages or spending restores.
+2. Tap **Restore** under an eligible, enabled friend and confirm to restore one streak. The app rechecks the exact handle, conversation, deadline and remaining allowance.
+3. To automate recovery, enable **Profile → Auto-restore streaks**. It starts off. **Run Now** and scheduled runs can then use limited TikTok restores on enabled direct chats, even when today's message was already sent. A targeted retry checks only its selected friends. Group chats keep their usual messaging behavior.
+
+The app reports success only when the same streak is active again with at least its previous day count. It blocks repeated requests for the same streak end time, including after an interruption or rejection. Check TikTok if a result is uncertain. The Android completion notification and run log report restores separately from message delivery.
+
+These Android features use an **unofficial TikTok mobile interface** that may change. TikTok controls eligibility and available restores. See [TikTok's streak guide](https://support.tiktok.com/en/using-tiktok/messaging-and-notifications/streaks) and the [network and storage notes](PRIVACY.md). The iOS app does not include these features.
+
+### Build and test the fork
+
+Use the .NET SDK and MAUI Android workload pinned in `global.json`, JDK 17 and Android SDK 35. From the repository root, run
+
+```sh
+dotnet test src/TiktokStreakSaver.Tests
+dotnet build src/TiktokStreakSaver/TiktokStreakSaver.csproj -f net9.0-android -c Debug -p:TargetFrameworks=net9.0-android -p:EmbedAssembliesIntoApk=true
+```
+
+Tests use synthetic profiles and streak data. Debug builds use your local Android debug key. For a distributable release, configure your own signing key.
+
+## Original project overview
+
 <p align="center"><strong>Automatically send TikTok messages to keep your streaks alive!</strong></p>
 
 Streak Saver is an open-source app that automatically sends messages to your TikTok friends on a schedule so you never lose your streaks.
@@ -65,7 +92,7 @@ For testing only:
 
 ```bash
 # Clone the repository
-git clone https://github.com/Jon2G/TiktokStreakSaver.git
+git clone https://github.com/samuelnotfound/TiktokStreakSaver.git
 cd TiktokStreakSaver
 
 # Build for Android

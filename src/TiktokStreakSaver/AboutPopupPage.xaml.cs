@@ -552,7 +552,7 @@ blockquote{{
             var file = new Java.IO.File(apkPath);
             var uri = AndroidX.Core.Content.FileProvider.GetUriForFile(
                 context,
-                $"{context.PackageName}.fileProvider",
+                $"{context.PackageName}.updates",
                 file);
 
             // Intent.ActionView with the APK MIME type is the correct cross-version approach.

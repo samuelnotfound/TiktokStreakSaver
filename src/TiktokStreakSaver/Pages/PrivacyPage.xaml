@@ -23,7 +23,7 @@
                            TextColor="{AppThemeBinding Light={StaticResource Gray400}, Dark={StaticResource Gray400}}"
                            HorizontalOptions="Start"/>
                     <Label x:Name="EffectiveDateLabel"
-                           Text="Effective date: June 9, 2026"
+                           Text="Updated December 22, 2026"
                            Style="{StaticResource ControlSubLabel}"
                            Margin="0,4,0,0"/>
                 </VerticalStackLayout>
@@ -31,7 +31,7 @@
                 <Border Style="{StaticResource SectionCard}">
                     <VerticalStackLayout Spacing="10">
                         <Label Text="TL;DR" Style="{StaticResource SectionLabel}"/>
-                        <Label Text="The app does not collect, transmit, sell, or share any personal data about you. There are no analytics, no advertising, no third-party tracking SDKs, and no developer-owned servers receiving anything about you or your usage. Everything you configure stays on your device."
+                        <Label Text="The app communicates directly with TikTok for your account and with GitHub for updates. It uses no analytics, advertising or developer-operated servers."
                                Style="{StaticResource ValueLabel}"
                                LineBreakMode="WordWrap"/>
                     </VerticalStackLayout>
@@ -40,7 +40,7 @@
                 <Border Style="{StaticResource SectionCard}">
                     <VerticalStackLayout Spacing="10">
                         <Label Text="What the app stores on your device" Style="{StaticResource SectionLabel}"/>
-                        <Label Text="The following information is saved on your device using Android's standard preferences and the system WebView cookie store. It never leaves your device unless you back it up or export it yourself:"
+                        <Label Text="The app stores settings and session information locally. On Android, a hashed chat identifier and streak end time prevent duplicate restore attempts."
                                Style="{StaticResource ValueLabel}"
                                LineBreakMode="WordWrap"/>
                         <VerticalStackLayout Spacing="6">
@@ -57,7 +57,7 @@
                             <Label Text="• Optional display name and profile photo you set in the app. The photo, if any, is stored as a file in the app's private storage."
                                    Style="{StaticResource ValueLabel}" LineBreakMode="WordWrap"/>
                         </VerticalStackLayout>
-                        <Label Text="You can erase all of this at any time by tapping 'Logout / Clear Session' on the Profile page, or by going to Android Settings → Apps → Streak Saver → Storage → Clear data, or by uninstalling the app."
+                        <Label Text="Logout clears the session. To remove stored settings and restore history, clear app data in Android settings or uninstall the app."
                                Style="{StaticResource ValueLabel}"
                                LineBreakMode="WordWrap"
                                Margin="0,4,0,0"/>
@@ -72,16 +72,18 @@
                                LineBreakMode="WordWrap"/>
                         <VerticalStackLayout Spacing="10">
                             <VerticalStackLayout Spacing="2">
-                                <Label Text="1. TikTok (tiktok.com and subdomains)"
+                                <Label Text="1. TikTok (tiktok.com and api-va.tiktokv.com)"
                                        Style="{StaticResource ControlTitleLabel}"/>
-                                <Label Text="When you log in and whenever a scheduled run starts, the app loads TikTok in an Android WebView and uses your own cookies to open chat threads and send the message you configured. TikTok's own privacy policy applies to whatever happens inside that WebView."
+                                <Label Text="Import from TikTok checks your direct streaks and resolves account IDs through public profile links. Only friends you confirm are saved."
+                                       Style="{StaticResource ValueLabel}" LineBreakMode="WordWrap"/>
+                                <Label Text="The WebView uses your TikTok login for messaging. On Android, Friends and auto-restore request public profiles by username and use your session cookie on TikTok’s mobile API to check streaks. A manual restore or opted-in run can submit a friend’s numeric ID and use a limited restore."
                                        Style="{StaticResource ValueLabel}"
                                        LineBreakMode="WordWrap"/>
                             </VerticalStackLayout>
                             <VerticalStackLayout Spacing="2">
                                 <Label Text="2. GitHub (api.github.com, github.com, and release-asset URLs)"
                                        Style="{StaticResource ControlTitleLabel}"/>
-                                <Label Text="For the in-app 'Check for updates' feature. The app calls the public GitHub Releases API for repo Jon2G/TiktokStreakSaver and downloads APK files from release assets. The only header sent is 'User-Agent: TiktokStreakSaver/1.0'. No account, device, or personal identifiers are sent."
+                                <Label Text="Check for updates uses public GitHub release information and files. Android updates come from samuelnotfound/TiktokStreakSaver. The app does not send your TikTok login to GitHub."
                                        Style="{StaticResource ValueLabel}"
                                        LineBreakMode="WordWrap"/>
                             </VerticalStackLayout>
@@ -179,11 +181,11 @@
                 <Border Style="{StaticResource SectionCard}">
                     <VerticalStackLayout Spacing="10">
                         <Label Text="Contact" Style="{StaticResource SectionLabel}"/>
-                        <Label Text="This app is maintained on GitHub. To report a privacy concern, open an issue on the project's GitHub Issues page."
+                        <Label Text="View the project on GitHub. Keep session cookies and private messages out of public reports."
                                Style="{StaticResource ValueLabel}"
                                LineBreakMode="WordWrap"/>
                         <Button x:Name="ContactGitHubButton"
-                                Text="Open GitHub Issues"
+                                Text="Open GitHub project"
                                 BackgroundColor="{AppThemeBinding Light={StaticResource Gray200}, Dark={StaticResource Gray800}}"
                                 TextColor="{AppThemeBinding Light={StaticResource Gray900}, Dark={StaticResource White}}"
                                 CornerRadius="14"

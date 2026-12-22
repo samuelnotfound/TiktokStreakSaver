@@ -9,7 +9,7 @@
 
 		<provider
 			android:name="androidx.core.content.FileProvider"
-			android:authorities="com.jon2g.tiktokstreaksaver.fileProvider"
+			android:authorities="com.samuelnotfound.tiktokstreaksaver.updates"
 			android:exported="false"
 			android:grantUriPermissions="true">
 			<meta-data

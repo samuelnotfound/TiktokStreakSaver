@@ -7,6 +7,7 @@ using AndroidX.Core.App;
 using Android.Content.PM;
 using Java.Interop;
 using TiktokStreakSaver.Models;
+using TiktokStreakSaver.Streaks;
 using TiktokStreakSaver.Services;
 using TiktokStreakSaver.Platforms.Android;
 using WebView = Android.Webkit.WebView;
@@ -57,6 +58,8 @@ public class StreakService : Service
     public static bool IsRunning => _isRunning;
 
     private int _cooldownSkippedCount = 0;
+    private CancellationTokenSource? _restoreRun;
+    private string? _restoreSummary;
 
     private int _failureAttemptsForCurrentFriend;
     private const int MaxSendAttemptsPerFriend = 4;
@@ -167,6 +170,7 @@ public class StreakService : Service
 
     public override void OnDestroy()
     {
+        _restoreRun?.Cancel();
         // Safety net: release the run-level mutex if the service is destroyed
         // without CompleteService being called (e.g. system kill while WebView is loading).
         lock (_runLock)
@@ -279,6 +283,46 @@ public class StreakService : Service
         notificationManager?.Notify(NotificationId, builder.Build()!);
     }
 
+    private async Task CheckRestoresAsync(List<FriendConfig> friends, CancellationToken token)
+    {
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
+        budget.CancelAfter(TimeSpan.FromSeconds(90));
+        int confirmed = 0, review = 0;
+        try
+        {
+            UpdateNotification("Checking eligible streaks…");
+            var api = AndroidStreaks.Connect();
+            var restorer = AndroidStreaks.Restorer(api);
+            var checks = await api.CheckAsync(friends.Select(f => f.Username), budget.Token);
+            foreach (var friend in checks.Values)
+            {
+                budget.Token.ThrowIfCancellationRequested();
+                if (_settingsService?.GetAutoRestore() != true) break;
+                if (friend.At(DateTimeOffset.UtcNow.ToUnixTimeSeconds()) == Flame.Unknown)
+                {
+                    review++;
+                    AppLog("RESTORE", friend.Handle, "Could not verify this streak");
+                    continue;
+                }
+                bool StillEnabled() => !_isCancelRequested && _settingsService.GetAutoRestore() &&
+                    _settingsService.GetEnabledFriends().Any(f => !f.IsGroup &&
+                        string.Equals(f.Username, friend.Handle, StringComparison.OrdinalIgnoreCase));
+                var outcome = await restorer.TryAsync(friend, StillEnabled, budget.Token);
+                if (outcome == RestoreResult.Skipped) continue;
+                AppLog("RESTORE", friend.Handle, outcome.ToString());
+                if (outcome == RestoreResult.Restored) confirmed++;
+                else review++;
+            }
+            _restoreSummary = $"{confirmed} restored" + (review > 0 ? $", {review} to check in TikTok" : "");
+        }
+        catch (Exception)
+        {
+            // A failed lookup or restore must not prevent normal messaging.
+            _restoreSummary = $"{confirmed} restored, streak check incomplete";
+        }
+        AppLog("RESTORE", "-", _restoreSummary);
+    }
+
     private async void StartWebViewAutomation()
     {
         try
@@ -289,6 +333,7 @@ public class StreakService : Service
             var isTargetedRetry = _targetFriendIds is { Count: > 0 };
             _runResult = new StreakRunResult { IsTargetedRetry = isTargetedRetry };
             _cooldownSkippedCount = 0;
+            _restoreSummary = null;
             ClearLogs();
 
             _friendsToProcess = new List<FriendConfig>();
@@ -336,6 +381,28 @@ public class StreakService : Service
 
             AppLog("SYSTEM", "-",
                 $"Starting automation: {_friendsToProcess.Count} to process, {_cooldownSkippedCount} skipped (already sent today)");
+
+            // The send cooldown is independent of restoration. Respect targeted
+            // retries and never include a disabled friend or a group chat.
+            if (_settingsService?.GetAutoRestore() == true && allEnabled.Any(f => !f.IsGroup))
+            {
+                if (!NetworkConnectivity.HasWifiOrCellularInternet(this))
+                {
+                    CompleteSkippedNoNetwork();
+                    return;
+                }
+                using var run = new CancellationTokenSource();
+                _restoreRun = run;
+                try
+                {
+                    await CheckRestoresAsync(allEnabled.Where(f => !f.IsGroup).ToList(), run.Token);
+                    if (run.IsCancellationRequested || _isCancelRequested) return;
+                }
+                finally
+                {
+                    if (_restoreRun == run) _restoreRun = null;
+                }
+            }
 
             if (_friendsToProcess.Count == 0)
             {
@@ -778,6 +845,7 @@ public class StreakService : Service
 
     private void CompleteService(bool success, string message)
     {
+        _restoreRun?.Cancel();
         try
         {
             // Update run result
@@ -822,6 +890,7 @@ public class StreakService : Service
             string finalText = summaryParts.Count > 0
                 ? $"Done: {string.Join(", ", summaryParts)}"
                 : $"Stopped: {message}";
+            if (_restoreSummary != null) finalText += $" · {_restoreSummary}";
 
             var finalNotification = new NotificationCompat.Builder(this, StatusChannelId)
                 .SetContentTitle("TikTok Streak Saver")
