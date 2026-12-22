@@ -335,8 +335,7 @@ public partial class FriendsPage : ContentPage
 
         var text = kind switch
         {
-            Flame.Bright => $"{badge!.Record!.Days} days",
-            Flame.Gray => $"{badge!.Record!.Days} days · Gray",
+            Flame.Bright or Flame.Gray => $"{badge!.Record!.Days} days",
             Flame.Ended when badge!.IsSaved => $"{badge.Record!.Days} days · Ended",
             Flame.Ended => $"{badge!.Record!.Days} days · " +
                 (badge.Record.CanRestore(now) ? "Restorable" : "Ended"),
@@ -351,7 +350,12 @@ public partial class FriendsPage : ContentPage
             Color.FromArgb(kind == Flame.Bright ? "#FF9860" : "#B8BFCC"));
         Grid.SetColumn(label, 1);
         row.Children.Add(label);
-        SemanticProperties.SetDescription(row, kind == Flame.Bright ? $"Active streak, {text}" : text);
+        SemanticProperties.SetDescription(row, kind switch
+        {
+            Flame.Bright => $"Active streak, {text}",
+            Flame.Gray => $"Faded streak, {text}",
+            _ => text
+        });
         if (badge?.Record?.CanRestore(now) != true || badge.IsSaved || !friend.IsEnabled ||
             badge.Peer != friend.TikTokId) return row;
         var restore = new Button
