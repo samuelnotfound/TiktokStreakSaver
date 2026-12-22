@@ -37,11 +37,6 @@
 		  "SupportedOSPlatformVersion X cannot be higher than TargetPlatformVersion Y".
 	-->
 	<PropertyGroup Condition="$(TargetFramework.Contains('-android'))">
-		<!-- Keep the fork installable alongside the upstream Android app. -->
-		<ApplicationId>com.samuelnotfound.tiktokstreaksaver</ApplicationId>
-		<ApplicationTitle>Streak Saver (Fork)</ApplicationTitle>
-		<ApplicationDisplayVersion>2.3.2</ApplicationDisplayVersion>
-		<ApplicationVersion>3</ApplicationVersion>
 		<!-- Android Minimum API Version (API 24 = Android 7.0) -->
 		<SupportedOSPlatformVersion>24.0</SupportedOSPlatformVersion>
 	</PropertyGroup>

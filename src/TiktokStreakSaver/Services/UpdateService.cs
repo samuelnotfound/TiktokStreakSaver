@@ -44,17 +44,13 @@ public class UpdateInfo
 }
 
 /// <summary>
-/// Check the repository that distributes this platform's package.
+/// Checks GitHub releases for updates (Jon2G/TiktokStreakSaver).
 /// </summary>
 [Microsoft.Maui.Controls.Internals.Preserve(AllMembers = true)]
 public class UpdateService
 {
     private static readonly HttpClient HttpClient = new();
-#if ANDROID
-    private const string RepoOwner = "samuelnotfound";
-#else
     private const string RepoOwner = "Jon2G";
-#endif
     private const string RepoName = "TiktokStreakSaver";
     private static readonly string ApiUrl = $"https://api.github.com/repos/{RepoOwner}/{RepoName}/releases/latest";
 
@@ -68,11 +64,7 @@ public class UpdateService
     {
         try
         {
-            using var response = await HttpClient.GetAsync(ApiUrl);
-            if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
-                return new UpdateInfo { HasUpdate = false, LatestVersion = AppInfo.Current.VersionString };
-            response.EnsureSuccessStatusCode();
-            var release = await response.Content.ReadFromJsonAsync<GitHubRelease>();
+            var release = await HttpClient.GetFromJsonAsync<GitHubRelease>(ApiUrl);
             if (release == null || string.IsNullOrEmpty(release.TagName))
                 return null;
 

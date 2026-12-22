@@ -3,12 +3,8 @@ namespace TiktokStreakSaver.Pages;
 [Microsoft.Maui.Controls.Internals.Preserve(AllMembers = true)]
 public partial class PrivacyPage : ContentPage
 {
-#if ANDROID
-    private const string ProjectUrl = "https://github.com/samuelnotfound/TiktokStreakSaver";
-#else
-    private const string ProjectUrl = "https://github.com/Jon2G/TiktokStreakSaver";
-#endif
-    private const string PolicyUrl = ProjectUrl + "/blob/main/PRIVACY.md";
+    private const string PolicyUrl = "https://github.com/Jon2G/TiktokStreakSaver/blob/main/PRIVACY.md";
+    private const string IssuesUrl = "https://github.com/Jon2G/TiktokStreakSaver/issues";
 
     public PrivacyPage()
     {
@@ -47,7 +43,7 @@ public partial class PrivacyPage : ContentPage
     {
         try
         {
-            await Launcher.OpenAsync(ProjectUrl);
+            await Launcher.OpenAsync(IssuesUrl);
         }
         catch (Exception ex)
         {

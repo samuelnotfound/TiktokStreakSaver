@@ -486,7 +486,7 @@
 
     // ── Chat Processing ──────────────────────────────────────────────────────
 
-    // Direct chats in the Android fork use the two exact participant IDs.
+    // Android direct chats use the two exact participant IDs.
     // A reused username, partial ID or group must never select a conversation.
     var isPeerRow = function (row) {
         var parts = (row.getAttribute('data-conv-id') || '').split(':');

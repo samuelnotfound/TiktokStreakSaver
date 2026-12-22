@@ -8,8 +8,6 @@
 
 Streak Saver is an open-source app that automatically sends messages to your TikTok friends on a schedule so you never lose your streaks.
 
-This Android fork of [Jon2G/Streak Saver](https://github.com/Jon2G/TiktokStreakSaver) installs separately as **Streak Saver (Fork)**. Schedule each friend in only one app.
-
 **Android is the supported, production-ready platform.** An **experimental iOS port** exists for testing, but it **cannot match Android reliability** because of Apple platform limits (locked-device Shortcuts failures, no background WebView automation). See **[docs/ios-limitations.md](docs/ios-limitations.md)** before installing on iPhone.
 
 <p align="center">
@@ -20,9 +18,6 @@ This Android fork of [Jon2G/Streak Saver](https://github.com/Jon2G/TiktokStreakS
 
 - **🕐 Automatic Scheduling** — Hours-only run interval (1–23 h, default 23 h)
 - **👥 Multiple Friends** — Add, edit, import, and export your streak list
-- **🔥 Streak counts** — Bright and gray flames show active and fading streaks. **Last known** counts can appear for up to 24 hours when TikTok returns incomplete data.
-- **Username changes** — After the first verified lookup, Android follows the same TikTok account ID and shows the old and new usernames. It skips unverified chats.
-- **Restore** — Confirm a restore in **Friends** or opt in under **Profile → Auto-restore streaks**. Runs can spend limited TikTok restores on eligible, enabled direct chats. Cached counts never trigger a restore.
 - **📱 Background Service** — Runs even when the app is closed
 - **🔔 Smart Notifications** — Foreground progress notification while sending; separate completion / offline alert
 - **🌐 Offline Resilience** — If the device has no Wi-Fi or mobile data when an alarm fires, the run is skipped, the user is notified, and a retry is automatically scheduled in 1 hour (no streak slot wasted)
@@ -70,9 +65,8 @@ For testing only:
 
 ```bash
 # Clone the repository
-git clone https://github.com/samuelnotfound/TiktokStreakSaver.git
+git clone https://github.com/Jon2G/TiktokStreakSaver.git
 cd TiktokStreakSaver
-dotnet test src/TiktokStreakSaver.Tests
 
 # Build for Android
 cd src/TiktokStreakSaver
@@ -99,7 +93,7 @@ Full explanation and official Apple documentation links: **[docs/ios-limitations
 ## 🚀 Getting Started
 
 1. **Open the app** and tap **Login Required** to sign in to TikTok in the WebView
-2. **Add friends** manually or use **Friends → Import from TikTok → Import selected** on Android. Importing adds enabled friends and fills missing display names without replacing custom names, sending messages or using restores.
+2. **Add friends** on the **Friends** page (TikTok username; optional display name)
 3. **Pick a message** on the **Dashboard**: type your own, or enable **Randomize messages** in **Profile** to use the built-in variants
 4. **Configure scheduling** on the **Profile** page: enable **Background automation** and pick a **Run interval** (1–23 hours)
 5. **Grant permissions** when prompted (exact alarms, battery exemption, notifications)
@@ -221,7 +215,7 @@ This app is for educational purposes only. Use responsibly and in accordance wit
 
 ## 🔒 Privacy
 
-The Android app contacts TikTok directly for messaging, streak checks and restores, and GitHub for updates. It uses an unofficial TikTok interface that can change. See [PRIVACY.md](PRIVACY.md) for details about the session, saved account IDs and local cache.
+Streak Saver does not collect, transmit, sell, or share any personal data. There are no analytics, no advertising, no third-party tracking SDKs, and no developer-owned servers — everything you configure stays on your device. See the full policy in [PRIVACY.md](PRIVACY.md).
 
 ## 📄 License
 

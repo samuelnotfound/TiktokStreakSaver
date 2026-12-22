@@ -6,11 +6,7 @@ namespace TiktokStreakSaver;
 [Microsoft.Maui.Controls.Internals.Preserve(AllMembers = true)]
 public static class AppConstants
 {
-#if ANDROID
-    public const string PackageName = "com.samuelnotfound.tiktokstreaksaver";
-#else
     public const string PackageName = "com.jon2g.tiktokstreaksaver";
-#endif
 
     public const string ActionStreakAlarm = PackageName + ".ACTION_STREAK_ALARM";
 
