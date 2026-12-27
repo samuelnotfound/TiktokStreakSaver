@@ -844,9 +844,6 @@ public partial class FriendsPage : ContentPage
                 FileTypes = new FilePickerFileType(new Dictionary<DevicePlatform, IEnumerable<string>>
                 {
                     { DevicePlatform.Android, new[] { "application/json", "*/*" } },
-                    { DevicePlatform.iOS, new[] { "public.json" } },
-                    { DevicePlatform.WinUI, new[] { ".json" } },
-                    { DevicePlatform.macOS, new[] { "json" } },
                 })
             });
             if (result == null) return;

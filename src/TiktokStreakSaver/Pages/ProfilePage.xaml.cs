@@ -136,15 +136,7 @@ public partial class ProfilePage : ContentPage
 
         VersionLabel.Text = $"v{AppInfo.Current.VersionString}";
 
-#if IOS
-        IosShortcutsSettingsPanel.IsVisible = true;
-        AndroidSchedulingPanel.IsVisible = false;
-        CheckUpdatesButton.IsVisible = false;
-        AltStoreUpdatesLabel.IsVisible = true;
-#else
-        IosShortcutsSettingsPanel.IsVisible = false;
         AndroidSchedulingPanel.IsVisible = true;
-#endif
 
         await UpdateLoginButtonStateAsync();
     }
@@ -333,16 +325,6 @@ public partial class ProfilePage : ContentPage
     {
         await Navigation.PushAsync(new LoginPage());
         await UpdateLoginButtonStateAsync();
-    }
-
-    private async void OnShortcutTutorialClicked(object? sender, EventArgs e)
-    {
-        await Navigation.PushAsync(new IosShortcutTutorialPage());
-    }
-
-    private async void OnIosLimitationsClicked(object? sender, EventArgs e)
-    {
-        await Navigation.PushAsync(new IosLimitationsPage());
     }
 
     private void OnScheduleToggled(object? sender, ToggledEventArgs e)

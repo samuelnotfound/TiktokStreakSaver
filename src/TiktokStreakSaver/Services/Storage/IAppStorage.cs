@@ -1,7 +1,7 @@
 namespace TiktokStreakSaver.Services.Storage;
 
 /// <summary>
-/// Cross-platform key-value storage. On iOS uses App Group UserDefaults for extension access.
+/// Key-value storage for app settings.
 /// </summary>
 public interface IAppStorage
 {

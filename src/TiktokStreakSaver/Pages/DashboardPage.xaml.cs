@@ -49,8 +49,6 @@ public partial class DashboardPage : ContentPage
     {
 #if ANDROID
         return TiktokStreakSaver.Platforms.Android.Services.StreakService.IsRunning;
-#elif IOS
-        return Platforms.iOS.Services.IosStreakRunner.IsRunning;
 #else
         return false;
 #endif
@@ -70,10 +68,6 @@ public partial class DashboardPage : ContentPage
         SessionState.Changed -= OnSessionStateChanged;
         SessionState.Changed += OnSessionStateChanged;
 
-#if IOS
-        PullToRefreshHintLabel.IsVisible = false;
-        NextRunTitleLabel.Text = "Automation";
-#endif
 
         await RefreshSessionUiAsync();
         LoadSettings();
@@ -207,8 +201,6 @@ public partial class DashboardPage : ContentPage
         List<string> logs;
 #if ANDROID
         logs = TiktokStreakSaver.Platforms.Android.Services.StreakService.GetLogs();
-#elif IOS
-        logs = Platforms.iOS.Services.IosRunLogStore.GetRecentLines(35);
 #else
         logs = new List<string>();
 #endif
@@ -422,25 +414,12 @@ public partial class DashboardPage : ContentPage
 
         if (isScheduled)
         {
-#if IOS
-            NextRunTitleLabel.Text = "Automation";
-            NextRunLabel.Text = "Shortcuts app";
-#else
             var nextLabel = FormatNextRun(_settingsService.GetNextRunTime());
             NextRunLabel.Text = _settingsService.GetLastRunFailed()
                 ? $"Retry · {nextLabel}"
                 : nextLabel;
-#endif
         }
-#if IOS
-        else
-        {
-            NextRunTitleLabel.Text = "Automation";
-            NextRunLabel.Text = "Set up in Profile";
-        }
-#else
         else NextRunLabel.Text = "Not scheduled";
-#endif
 
         var history = _settingsService.GetRunHistory();
         var currentEnabledFriends = _settingsService.GetEnabledFriends();
@@ -616,12 +595,6 @@ public partial class DashboardPage : ContentPage
         {
             await DisplayAlert("Already Running", "A process is already running. Please wait for it to finish.", "OK");
         }
-#elif IOS
-        await Platforms.iOS.Services.IosNotificationService.RequestPermissionAsync();
-
-        var result = await Platforms.iOS.Services.IosStreakRunner.RunNowAsync(manual: true);
-        await ShowIosRunResultAsync(result);
-        UpdateStatus();
 #else
         await DisplayAlert("Info", "This feature is only available on Android", "OK");
 #endif
@@ -702,21 +675,7 @@ public partial class DashboardPage : ContentPage
 
     private async Task EvaluatePermissionsAsync()
     {
-#if IOS
-        var authRequired = AppStorageProvider.Current.GetBool(AppConstants.AuthRequiredKey);
-        if (authRequired && _sessionService.IsSessionValid())
-        {
-            PermissionsPanel.IsVisible = true;
-            BtnNotification.IsVisible = false;
-            BtnExactAlarm.IsVisible = false;
-            BtnBatteryOpt.IsVisible = false;
-        }
-        else
-        {
-            PermissionsPanel.IsVisible = false;
-        }
-        await Platforms.iOS.Services.IosNotificationService.RequestPermissionAsync();
-#elif ANDROID
+#if ANDROID
         var context = Platform.CurrentActivity ?? Android.App.Application.Context;
         bool exactAlarmGranted = TiktokStreakSaver.Platforms.Android.StreakScheduler.CanScheduleExactAlarms(context);
         bool batteryOptGranted = TiktokStreakSaver.Platforms.Android.StreakScheduler.IsIgnoringBatteryOptimizations(context);
@@ -776,55 +735,4 @@ public partial class DashboardPage : ContentPage
         return true;
     }
 
-#if IOS
-    private async Task ShowIosRunResultAsync(Platforms.iOS.Services.IosRunResult result)
-    {
-        var (title, message) = result.Status switch
-        {
-            Platforms.iOS.Services.IosRunStatus.Completed =>
-                ("Done", result.Message ?? "Streak run finished."),
-            Platforms.iOS.Services.IosRunStatus.AlreadyRunning =>
-                ("Already Running", result.Message ?? "A streak run is already in progress."),
-            Platforms.iOS.Services.IosRunStatus.NoCookies =>
-                ("Login Required", result.Message ?? "Sign in to TikTok again."),
-            Platforms.iOS.Services.IosRunStatus.Offline =>
-                ("Offline", result.Message ?? "No network connection."),
-            Platforms.iOS.Services.IosRunStatus.NoFriendsDue =>
-                ("No Friends Due", result.Message ?? "No friends need a message today."),
-            Platforms.iOS.Services.IosRunStatus.TimedOut =>
-                ("Timed Out", result.Message ?? "The streak run timed out."),
-            Platforms.iOS.Services.IosRunStatus.EngineMissing =>
-                ("Unavailable", result.Message ?? "Native streak engine is missing."),
-            _ =>
-                ("Run Failed", result.Message ?? "Streak run failed.")
-        };
-
-        if ((result.Status is Platforms.iOS.Services.IosRunStatus.Failed
-                or Platforms.iOS.Services.IosRunStatus.TimedOut)
-            && !string.IsNullOrWhiteSpace(result.Details))
-        {
-            message = FormatIosRunAlertMessage(message, result.Details);
-        }
-
-        if (result.Status == Platforms.iOS.Services.IosRunStatus.NoCookies)
-        {
-            bool signIn = await DisplayAlert(title, message, "Sign In", "OK");
-            if (signIn)
-                await Navigation.PushAsync(new LoginPage());
-            return;
-        }
-
-        await DisplayAlert(title, message, "OK");
-    }
-
-    private static string FormatIosRunAlertMessage(string primary, string details)
-    {
-        const int maxLength = 500;
-        var combined = $"{primary}{Environment.NewLine}{Environment.NewLine}{details}";
-        if (combined.Length <= maxLength)
-            return combined;
-
-        return combined[..(maxLength - 35)] + "… (see History → Export Logs)";
-    }
-#endif
 }

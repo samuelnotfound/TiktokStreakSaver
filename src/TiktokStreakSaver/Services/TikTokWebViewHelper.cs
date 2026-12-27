@@ -33,8 +33,6 @@ public static class TikTokWebViewHelper
             webView.Source = null;
             webView.Handler?.DisconnectHandler();
         });
-#elif IOS
-        Platforms.iOS.Services.IosWebViewConfigurator.TearDownLoginWebView(webView);
 #else
         webView.Source = null;
 #endif
@@ -47,8 +45,6 @@ public static class TikTokWebViewHelper
         {
             TryConfigureWebView(webView, customUserAgent);
         });
-#elif IOS
-        Platforms.iOS.Services.IosWebViewConfigurator.Configure(webView, customUserAgent);
 #endif
     }
 
@@ -63,8 +59,6 @@ public static class TikTokWebViewHelper
 
         ConfigureAndroidWebView(androidWebView, customUserAgent);
         return true;
-#elif IOS
-        return Platforms.iOS.Services.IosWebViewConfigurator.TryConfigure(webView, customUserAgent);
 #else
         return false;
 #endif
@@ -123,17 +117,6 @@ public static class TikTokWebViewHelper
             System.Diagnostics.Debug.WriteLine($"Error clearing cookies: {ex.Message}");
         }
     }
-#elif IOS
-    public static bool HasValidSessionCookie() =>
-        Platforms.iOS.Services.IosWebViewConfigurator.HasValidSessionCookie();
-
-    public static Task<bool> HasValidSessionCookieAsync(WebView? webView = null) =>
-        Platforms.iOS.Services.IosWebViewConfigurator.HasValidSessionCookieInWebViewAsync(webView);
-
-    public static void ClearAllCookies()
-    {
-        Platforms.iOS.Services.IosWebViewConfigurator.ClearCookies();
-    }
 #else
     public static bool HasValidSessionCookie() => false;
     public static void ClearAllCookies() { }
@@ -182,17 +165,7 @@ public static class TikTokWebViewHelper
 
     public static void UpdateSessionStatus(SessionService sessionService, bool isLoggedIn)
     {
-#if IOS
-        if (isLoggedIn)
-        {
-            if (!sessionService.TrySetSessionValid(true, out _))
-                sessionService.SetSessionValid(true);
-            Storage.AppStorageProvider.Current.SetBool(AppConstants.AuthRequiredKey, false);
-            return;
-        }
-
-        sessionService.TrySetSessionValid(false, out _);
-#elif ANDROID
+#if ANDROID
         sessionService.SetSessionValid(isLoggedIn);
         if (isLoggedIn)
             FlushCookies();

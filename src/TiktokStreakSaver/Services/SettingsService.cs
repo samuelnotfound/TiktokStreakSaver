@@ -139,11 +139,6 @@ public class SettingsService
 
     private string ReadFriendsListJson()
     {
-#if IOS
-        var fromFile = Platforms.iOS.Services.IosFriendsFileStorage.ReadJson(migrateFromDefaults: true);
-        if (!string.IsNullOrWhiteSpace(fromFile))
-            return fromFile;
-#endif
         return _storage.GetString(FriendsListKey, string.Empty);
     }
 
@@ -195,19 +190,6 @@ public class SettingsService
         if (TryDeserializeFriends(json, out friends))
             return true;
 
-#if IOS
-        TryRecoverFriendsListFromStandardDefaults();
-        json = ReadFriendsListJson();
-        if (!string.IsNullOrWhiteSpace(json) && TryDeserializeFriends(json, out friends))
-            return true;
-
-        json = _storage.GetString(FriendsListKey, string.Empty);
-        if (!string.IsNullOrWhiteSpace(json) && TryDeserializeFriends(json, out friends))
-        {
-            Platforms.iOS.Services.IosFriendsFileStorage.WriteJson(json);
-            return true;
-        }
-#endif
 
         error = "Could not read saved friends list.";
         return false;
@@ -232,13 +214,6 @@ public class SettingsService
             return false;
         }
 
-#if IOS
-        if (!Platforms.iOS.Services.IosFriendsFileStorage.WriteJson(json))
-        {
-            error = "Could not write friends file.";
-            return false;
-        }
-#endif
 
         _storage.SetString(FriendsListKey, json);
 
@@ -257,13 +232,6 @@ public class SettingsService
         TrySaveFriendsList(friends, out _);
     }
 
-#if IOS
-    private void TryRecoverFriendsListFromStandardDefaults()
-    {
-        Platforms.iOS.Services.AppGroupAppStorage.TryCopyNonEmptyStringFromStandard(
-            FriendsListKey, _storage);
-    }
-#endif
 
     public bool TryAddFriend(FriendConfig friend, out string? error)
     {
@@ -337,11 +305,7 @@ public class SettingsService
     {
         get
         {
-#if IOS
-            return Platforms.iOS.Services.AppGroupPaths.SharedStorageDirectory;
-#else
             return FileSystem.AppDataDirectory;
-#endif
         }
     }
 
@@ -534,21 +498,7 @@ public class SettingsService
         return _storage.GetBool(IsScheduledKey, false);
     }
 
-    /// <summary>
-    /// Whether automatic streak runs are expected. On iOS this means a Shortcuts automation
-    /// (onboarding complete); on Android it follows the in-app schedule toggle.
-    /// </summary>
-    public bool IsAutomationActive()
-    {
-#if IOS
-        if (IsScheduled())
-            return true;
-
-        return _storage.GetBool(AppConstants.IosOnboardingCompleteKey, false);
-#else
-        return IsScheduled();
-#endif
-    }
+    public bool IsAutomationActive() => IsScheduled();
 
     public void SetScheduled(bool scheduled)
     {
@@ -741,11 +691,6 @@ public class SettingsService
 
     public List<StreakRunResult> GetRunHistory()
     {
-#if IOS
-        var fromFile = Platforms.iOS.Services.IosRunHistoryFileStorage.ReadHistory();
-        if (fromFile.Count > 0)
-            return fromFile;
-#endif
 
         var json = _storage.GetString(RunHistoryKey, string.Empty);
         if (string.IsNullOrWhiteSpace(json))
@@ -759,9 +704,6 @@ public class SettingsService
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"GetRunHistory deserialize failed: {ex.Message}");
-#if IOS
-            Platforms.iOS.Services.IosRunTrace.Append($"GetRunHistory deserialize failed: {ex.Message}");
-#endif
             return new List<StreakRunResult>();
         }
     }
@@ -776,9 +718,6 @@ public class SettingsService
 
         var json = JsonSerializer.Serialize(history, AppJsonContext.Default.ListStreakRunResult);
         _storage.SetString(RunHistoryKey, json);
-#if IOS
-        Platforms.iOS.Services.IosRunHistoryFileStorage.WriteHistory(history);
-#endif
     }
 
     #endregion
@@ -788,9 +727,6 @@ public class SettingsService
     public void ClearRunHistory()
     {
         _storage.Remove(RunHistoryKey);
-#if IOS
-        Platforms.iOS.Services.IosRunHistoryFileStorage.Clear();
-#endif
     }
 
     public void ClearAll()

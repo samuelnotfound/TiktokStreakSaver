@@ -220,8 +220,6 @@ public partial class HistoryPage : ContentPage
     {
 #if ANDROID
         return TiktokStreakSaver.Platforms.Android.Services.StreakService.GetLogs().Count > 0;
-#elif IOS
-        return TiktokStreakSaver.Platforms.iOS.Services.IosRunLogStore.GetLogs().Count > 0;
 #else
         return false;
 #endif
@@ -231,8 +229,6 @@ public partial class HistoryPage : ContentPage
     {
 #if ANDROID
         TiktokStreakSaver.Platforms.Android.Services.StreakService.ClearLogs();
-#elif IOS
-        TiktokStreakSaver.Platforms.iOS.Services.IosRunLogStore.Clear();
 #endif
     }
 
@@ -244,22 +240,12 @@ public partial class HistoryPage : ContentPage
         {
 #if ANDROID
             var logs = TiktokStreakSaver.Platforms.Android.Services.StreakService.GetLogs();
-#elif IOS
-            var logs = TiktokStreakSaver.Platforms.iOS.Services.IosRunLogStore.GetLogs();
 #else
             var logs = new List<string>();
 #endif
             if (logs == null || logs.Count == 0)
             {
-#if IOS
-                var paths = string.Join(Environment.NewLine, TiktokStreakSaver.Platforms.iOS.Services.AppGroupPaths.GetAllRunLogsFilePaths());
-                await DisplayAlert(
-                    "Export Logs",
-                    $"No logs to export.{Environment.NewLine}{Environment.NewLine}Checked paths:{Environment.NewLine}{paths}",
-                    "OK");
-#else
                 await DisplayAlert("Export Logs", "No logs to export.", "OK");
-#endif
                 return;
             }
             var textContent = string.Join(Environment.NewLine, logs);

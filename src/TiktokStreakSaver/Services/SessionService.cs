@@ -21,10 +21,6 @@ public class SessionService
     /// </summary>
     public bool IsSessionValid()
     {
-#if IOS
-        if (Platforms.iOS.Services.IosSessionFileStorage.ReadValid(out _))
-            return true;
-#endif
         return _storage.GetBool(SessionValidKey, false);
     }
 
@@ -35,19 +31,8 @@ public class SessionService
         _storage.SetBool(SessionValidKey, valid);
         _storage.SetLong(SessionLastCheckKey, ticks);
 
-#if IOS
-        if (!Platforms.iOS.Services.IosSessionFileStorage.WriteValid(valid, ticks))
-        {
-            error = "Session state did not persist on this device.";
-            System.Diagnostics.Debug.WriteLine($"TrySetSessionValid file write failed for valid={valid}");
-            return false;
-        }
-#endif
 
         if (_storage.GetBool(SessionValidKey, !valid) != valid
-#if IOS
-            && !Platforms.iOS.Services.IosSessionFileStorage.ReadValid(out _)
-#endif
            )
         {
             error = "Session state did not persist on this device.";
@@ -139,10 +124,5 @@ public class SessionService
         _storage.Remove(SessionLastCheckKey);
 
         TikTokWebViewHelper.ClearAllCookies();
-#if IOS
-        Platforms.iOS.Services.IosSessionFileStorage.Clear();
-        Platforms.iOS.Services.CookieSyncService.ClearExportedCookies();
-        _storage.SetBool(AppConstants.AuthRequiredKey, false);
-#endif
     }
 }

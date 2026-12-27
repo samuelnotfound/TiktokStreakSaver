@@ -10,10 +10,6 @@ public static class AppStorageProvider
 
     private static IAppStorage Create()
     {
-#if IOS
-        return new Platforms.iOS.Services.AppGroupAppStorage();
-#else
         return new MauiPreferencesAppStorage();
-#endif
     }
 }

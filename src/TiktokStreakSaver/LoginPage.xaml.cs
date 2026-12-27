@@ -41,7 +41,7 @@ public partial class LoginPage : ContentPage
         LoadingOverlay.IsVisible = true;
 
         var desktopUa = AppConstants.DesktopChromeUserAgent;
-#if ANDROID || IOS
+#if ANDROID
         _sessionService.SetLoginUserAgent(desktopUa);
 
         if (TikTokWebViewHelper.TryConfigureWebView(TikTokWebView, desktopUa))
@@ -69,7 +69,7 @@ public partial class LoginPage : ContentPage
     private void OpenLoginPage()
     {
 #if ANDROID
-        // Fit the desktop sign-in header on narrow screens. Leave the sending WebView alone.
+        // Fit the desktop sign-in header on narrow screens.
         if (TikTokWebView.Handler?.PlatformView is Android.Webkit.WebView web)
         {
             web.Settings.UseWideViewPort = true;
@@ -111,16 +111,7 @@ public partial class LoginPage : ContentPage
         if (_isLoggedIn || _completionInProgress)
             return;
 
-#if IOS
-        Platforms.iOS.Services.IosWebViewConfigurator.AttachWebView(TikTokWebView);
-        if (!await TikTokWebViewHelper.HasValidSessionCookieAsync(TikTokWebView))
-            return;
-
-        _isLoggedIn = true;
-        await Platforms.iOS.Services.IosWebViewConfigurator.ExportCookiesFromCurrentWebViewAsync();
-        await SessionRefreshHelper.RefreshAndGetRunReadyAsync(_sessionService);
-        await Done(showSuccessAlert: false);
-#elif ANDROID
+#if ANDROID
         if (!TikTokWebViewHelper.HasValidSessionCookie())
             return;
 
@@ -135,25 +126,12 @@ public partial class LoginPage : ContentPage
         LoadingOverlay.IsVisible = false;
 
         bool hasSession;
-#if IOS
-        Platforms.iOS.Services.IosWebViewConfigurator.AttachWebView(TikTokWebView);
-        hasSession = await TikTokWebViewHelper.HasValidSessionCookieAsync(TikTokWebView);
-        if (!hasSession && TikTokWebViewHelper.CheckLoginStatus(e.Url).IsLoggedIn)
-        {
-            await Task.Delay(400);
-            hasSession = await TikTokWebViewHelper.HasValidSessionCookieAsync(TikTokWebView);
-        }
-#else
         hasSession = TikTokWebViewHelper.HasValidSessionCookie();
-#endif
 
         if (!hasSession)
             return;
 
         _isLoggedIn = true;
-#if IOS
-        await Platforms.iOS.Services.IosWebViewConfigurator.ExportCookiesFromCurrentWebViewAsync();
-#endif
         await Done();
     }
 
@@ -220,11 +198,7 @@ public partial class LoginPage : ContentPage
             if (showSuccessAlert)
             {
                 var body = justEnabled
-#if IOS
-                    ? "You're logged in to TikTok! Set up a daily Shortcut (see Profile) to run streaks automatically."
-#else
                     ? "You're logged in to TikTok! Background automation has been enabled — your streaks will run on the schedule set in Profile."
-#endif
                     : "You're logged in to TikTok! The app will use this session for streak messaging.";
                 await DisplayAlert("Logged In", body, "OK");
             }
