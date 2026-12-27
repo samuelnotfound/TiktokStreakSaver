@@ -1,0 +1,112 @@
+mod inbox;
+mod proto;
+
+use inbox::{Chat, Inbox, Result};
+use proto::MessageBody;
+use std::{
+    ffi::{c_char, CStr, CString},
+    panic::{catch_unwind, AssertUnwindSafe},
+    ptr,
+    time::Duration,
+};
+use tokio::{
+    runtime::{Builder, Runtime},
+    time::timeout,
+};
+
+// A run owns one handle. Calls are serialized on a worker by both mobile clients.
+// Responses belong to the handle and remain valid until its next call.
+struct Session {
+    rt: Runtime,
+    api: Inbox,
+    ready: bool,
+    prepared: Option<(Chat, Vec<MessageBody>)>,
+    output: CString,
+}
+unsafe fn input<'a>(value: *const c_char) -> Result<&'a str> {
+    if value.is_null() {
+        return Err("invalid");
+    }
+    CStr::from_ptr(value).to_str().map_err(|_| "invalid")
+}
+
+#[no_mangle]
+unsafe extern "C" fn streak_open(cookie: *const c_char) -> *mut Session {
+    catch_unwind(|| {
+        let api = Inbox::new(input(cookie).ok()?).ok()?;
+        let rt = Builder::new_current_thread().enable_all().build().ok()?;
+        Some(Box::into_raw(Box::new(Session {
+            rt,
+            api,
+            ready: false,
+            prepared: None,
+            output: CString::default(),
+        })))
+    })
+    .ok()
+    .flatten()
+    .unwrap_or(ptr::null_mut())
+}
+
+unsafe fn call(
+    handle: *mut Session,
+    f: impl FnOnce(&mut Session) -> Result<String>,
+) -> *const c_char {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(s) = handle.as_mut() else {
+            return ptr::null();
+        };
+        let value = f(s).unwrap_or_else(str::to_string);
+        s.output = CString::new(value).unwrap_or_default();
+        s.output.as_ptr()
+    }))
+    .unwrap_or(ptr::null())
+}
+
+#[no_mangle]
+unsafe extern "C" fn streak_prepare(
+    handle: *mut Session,
+    name: *const c_char,
+    pin: *const c_char,
+    group: i32,
+) -> *const c_char {
+    call(handle, |s| {
+        s.prepared = None;
+        let (name, pin) = (input(name)?, input(pin)?);
+        s.rt.block_on(async {
+            timeout(Duration::from_secs(50), async {
+                if !s.ready {
+                    s.api.load().await?;
+                    s.ready = true;
+                }
+                let (chat, id, h) = s.api.resolve(name, pin, group != 0).await?;
+                let before = s.api.history(&chat).await?;
+                s.prepared = Some((chat, before));
+                Ok(format!("ok|{id}|{h}"))
+            })
+            .await
+            .map_err(|_| "incomplete")?
+        })
+    })
+}
+
+#[no_mangle]
+unsafe extern "C" fn streak_send(handle: *mut Session, message: *const c_char) -> *const c_char {
+    call(handle, |s| {
+        let (chat, before) = s.prepared.take().ok_or("missing")?;
+        let text = input(message)?;
+        s.rt.block_on(async {
+            timeout(Duration::from_secs(36), s.api.send(chat, before, text))
+                .await
+                .map_err(|_| "unconfirmed")?
+        })?;
+        Ok("ok".into())
+    })
+}
+
+#[no_mangle]
+unsafe extern "C" fn streak_close(handle: *mut Session) {
+    if !handle.is_null() {
+        drop(Box::from_raw(handle));
+    }
+}

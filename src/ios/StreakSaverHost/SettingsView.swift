@@ -1,0 +1,199 @@
+import SwiftUI
+import WebKit
+
+struct HistoryView: View {
+    @EnvironmentObject private var store: StreakStore
+    @State private var confirm = false
+
+    var body: some View {
+        List {
+            ForEach(store.history, id: \.runTime) { run in
+                NavigationLink {
+                    List {
+                        if let detail = run.errorMessage, !detail.isEmpty { Text(detail) }
+                        ForEach(run.friendResults, id: \.friendId) { result in
+                            Label {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(result.username).font(.headline)
+                                    Text(result.errorMessage ?? "Confirmed").font(.callout).foregroundStyle(.secondary)
+                                    Text(result.timestamp, style: .time).font(.caption).foregroundStyle(.secondary)
+                                }
+                            } icon: {
+                                Image(systemName: result.success ? "checkmark.circle.fill" : "exclamationmark.circle")
+                                    .foregroundStyle(result.success ? Color.green : Color.orange)
+                            }
+                        }
+                    }.navigationTitle("Run details")
+                } label: {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(run.runTime, format: .dateTime.month().day().hour().minute()).font(.headline)
+                        let confirmed = run.friendResults.filter(\.success).count
+                        Text(run.errorMessage ?? "\(confirmed) of \(run.friendResults.count) confirmed")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .overlay {
+            if store.history.isEmpty {
+                ContentUnavailableView("No runs yet", systemImage: "clock.arrow.circlepath",
+                    description: Text("Message results will appear here."))
+            }
+        }
+        .navigationTitle("History")
+        .toolbar {
+            if !store.history.isEmpty {
+                Button("Clear", role: .destructive) { confirm = true }.disabled(store.running)
+            }
+        }
+        .confirmationDialog("Clear run history on this device?", isPresented: $confirm, titleVisibility: .visible) {
+            Button("Clear history", role: .destructive) {
+                SharedSettings.shared.clearHistory()
+                store.history = []
+                store.refresh()
+            }
+        }
+    }
+}
+
+struct OptionsView: View {
+    @EnvironmentObject private var store: StreakStore
+    @State private var text = ""
+    @State private var random = false
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        Form {
+            Section {
+                TextField("Streak message", text: $text, axis: .vertical)
+                    .lineLimit(3...8).disabled(random)
+                Toggle("Randomize messages", isOn: $random)
+            } header: { Text("Message") } footer: {
+                Text("When enabled, each chat gets a message from the built-in list.")
+            }
+        }
+        .navigationTitle("Message")
+        .onAppear { text = store.message; random = store.randomize }
+        .toolbar {
+            Button("Save") {
+                store.message = text.isEmpty ? SharedConstants.defaultMessage : text
+                store.randomize = random
+                store.saveOptions()
+                dismiss()
+            }.disabled(store.running || (!random && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+        }
+    }
+}
+
+struct SettingsView: View {
+    @EnvironmentObject private var store: StreakStore
+    @Binding var login: Bool
+    @State private var logout = false
+    var body: some View {
+        Form {
+            Section("TikTok account") {
+                Label(store.signedIn ? "Signed in" : "Sign in required",
+                      systemImage: store.signedIn ? "person.crop.circle.badge.checkmark" : "person.crop.circle")
+                if store.signedIn {
+                    Button("Sign out", role: .destructive) { logout = true }
+                } else {
+                    Button("Sign in to TikTok") { login = true }
+                }
+            }.disabled(store.running)
+            Section("Messaging") {
+                NavigationLink("Message") { OptionsView() }
+                Picker("Chat order", selection: $store.priority) {
+                    Text("Mixed").tag(SharedConstants.chatPriorityMixed)
+                    Text("Friends first").tag(SharedConstants.chatPriorityFriendsFirst)
+                    Text("Groups first").tag(SharedConstants.chatPriorityGroupsFirst)
+                }
+                Toggle("Continue after a failed chat", isOn: $store.skipFailures)
+            }
+            .disabled(store.running)
+            .onChange(of: store.skipFailures) { _, _ in store.saveOptions() }
+            .onChange(of: store.priority) { _, _ in store.saveOptions() }
+            Section {
+                NavigationLink { ShortcutGuide() } label: { Label("Daily automation", systemImage: "clock") }
+                NavigationLink("Privacy policy") {
+                    ScrollView { Text(policy).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding() }
+                        .navigationTitle("Privacy policy").navigationBarTitleDisplayMode(.inline)
+                }
+                Link("GitHub", destination: URL(string: "https://github.com/Jon2G/TiktokStreakSaver")!)
+                LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
+            }
+        }
+        .navigationTitle("Settings")
+        .confirmationDialog("Sign out of TikTok on this device?", isPresented: $logout, titleVisibility: .visible) {
+            Button("Sign out", role: .destructive) {
+                Task {
+                    do { try await LoginSession.logout(); store.signedIn = false; store.refresh() }
+                    catch { store.notice = "Could not clear the TikTok session." }
+                }
+            }
+        }
+    }
+
+    private var policy: String {
+        guard let url = Bundle.main.url(forResource: "PRIVACY", withExtension: "md"),
+              let value = try? String(contentsOf: url, encoding: .utf8) else { return "Privacy policy unavailable." }
+        return value.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "## ", with: "")
+            .replacingOccurrences(of: "# ", with: "").replacingOccurrences(of: "\u{60}", with: "")
+    }
+}
+
+struct ShortcutGuide: View {
+    var body: some View {
+        List {
+            Section {
+                Label("In Shortcuts, open Automation and tap +.", systemImage: "1.circle")
+                Label("Choose Time of Day, set a daily time, and select Run Immediately.", systemImage: "2.circle")
+                Label("Add the Maintain TikTok Streaks action from Streak Saver.", systemImage: "3.circle")
+            } header: { Text("Daily automation") } footer: {
+                Text("The shortcut opens Streak Saver and skips chats already confirmed today. Your iPhone may need to be unlocked.")
+            }
+            Link("Open Shortcuts", destination: URL(string: "shortcuts://")!)
+            Button("Enable run notifications") { StreakNotifications.requestAuthorizationIfNeeded() }
+        }.navigationTitle("Shortcuts")
+    }
+}
+
+struct LoginView: View {
+    @EnvironmentObject private var store: StreakStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var browser = WKWebView()
+    @State private var error = false
+
+    var body: some View {
+        NavigationStack {
+            LoginBrowser(browser: browser)
+                .navigationTitle("Sign in to TikTok").navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") {
+                            Task {
+                                guard (try? await LoginSession.capture(browser)) == true else { error = true; return }
+                                store.signedIn = true
+                                store.refresh()
+                                dismiss()
+                            }
+                        }
+                    }
+                }
+                .alert("Sign-in incomplete", isPresented: $error) {
+                    Button("OK") {}
+                } message: { Text("Finish signing in to TikTok, then tap Done.") }
+        }
+    }
+}
+
+// The only embedded browser in the iOS app is for interactive sign-in.
+private struct LoginBrowser: UIViewRepresentable {
+    let browser: WKWebView
+    func makeUIView(context: Context) -> WKWebView {
+        browser.allowsBackForwardNavigationGestures = true
+        browser.customUserAgent = SharedSettings.shared.getLoginUserAgent()
+        browser.load(URLRequest(url: URL(string: "https://www.tiktok.com/login")!))
+        return browser
+    }
+    func updateUIView(_ uiView: WKWebView, context: Context) {}
+}

@@ -413,3 +413,9 @@ FodyWeavers.xsd
 *.idea/
 .cursor/
 .DS_Store
+
+/src/streak-dm/target/
+/src/streak-dm/artifacts/
+
+/src/ios/StreakNative.xcodeproj/
+/src/ios/artifacts/

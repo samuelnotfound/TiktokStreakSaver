@@ -5,12 +5,16 @@ on:
     branches: [main]
     paths:
       - 'src/TiktokStreakSaver/**'
+      - 'src/streak-dm/**'
+      - 'scripts/build-messaging.py'
       - 'global.json'
       - 'global.ci.json'
       - '.github/workflows/ci.yml'
   pull_request:
     paths:
       - 'src/TiktokStreakSaver/**'
+      - 'src/streak-dm/**'
+      - 'scripts/build-messaging.py'
       - 'global.json'
       - 'global.ci.json'
       - '.github/workflows/ci.yml'
@@ -51,6 +55,9 @@ jobs:
         with:
           distribution: microsoft
           java-version: 17
+
+      - name: Install Rust Android targets
+        run: rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android
 
       - name: Restore workloads
         run: dotnet workload restore ${{ env.PROJECT_PATH }}

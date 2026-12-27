@@ -23,7 +23,7 @@
                            TextColor="{AppThemeBinding Light={StaticResource Gray400}, Dark={StaticResource Gray400}}"
                            HorizontalOptions="Start"/>
                     <Label x:Name="EffectiveDateLabel"
-                           Text="Effective date: December 26, 2026"
+                           Text="Effective date: December 28, 2026"
                            Style="{StaticResource ControlSubLabel}"
                            Margin="0,4,0,0"/>
                 </VerticalStackLayout>
@@ -78,7 +78,7 @@
                             <VerticalStackLayout Spacing="2">
                                 <Label Text="1. TikTok (tiktok.com and subdomains)"
                                        Style="{StaticResource ControlTitleLabel}"/>
-                                <Label Text="The app uses your cookies in an in-app WebView to show your profile, open chats, and send your configured messages. TikTok receives the recipient and message text. On Android, the app looks up public profiles by username or user ID and downloads your profile photo from TikTok's image servers without sending your session cookie on those requests. TikTok's privacy policy applies."
+                                <Label Text="The app uses an in-app browser for sign-in. It sends session cookies directly to TikTok's unofficial messaging service (im-api-sg.tiktok.com) to look up conversations, read recent messages and confirm delivery. TikTok receives the recipient and message text. On Android, the app looks up public profiles by username or user ID and downloads your profile photo from TikTok's image servers without sending your session cookie on those requests. TikTok's privacy policy applies."
                                        Style="{StaticResource ValueLabel}"
                                        LineBreakMode="WordWrap"/>
                             </VerticalStackLayout>

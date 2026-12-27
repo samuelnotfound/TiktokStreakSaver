@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
 	<PropertyGroup>
-		<TargetFrameworks>net9.0-android;net9.0-ios</TargetFrameworks>
+		<TargetFrameworks>net9.0-android</TargetFrameworks>
 
 		<OutputType>Exe</OutputType>
 		<RootNamespace>TiktokStreakSaver</RootNamespace>
@@ -41,14 +41,6 @@
 		<SupportedOSPlatformVersion>24.0</SupportedOSPlatformVersion>
 	</PropertyGroup>
 
-	<PropertyGroup Condition="$(TargetFramework.Contains('-ios'))">
-		<SupportedOSPlatformVersion>17.0</SupportedOSPlatformVersion>
-		<CodesignEntitlements>Platforms\iOS\Entitlements.plist</CodesignEntitlements>
-		<IosRootDir>$(MSBuildThisFileDirectory)..\ios</IosRootDir>
-		<IosArtifactsDir>$(IosRootDir)\artifacts</IosArtifactsDir>
-		<RepoRootDir>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..'))</RepoRootDir>
-	</PropertyGroup>
-
 	<!-- Include assemblies so Debug APKs can be installed without the IDE. -->
 	<PropertyGroup Condition="$(TargetFramework.Contains('-android')) and '$(Configuration)' == 'Debug'">
 		<EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
@@ -83,86 +75,23 @@
 		<MauiAsset Include="Resources\Raw\**" LogicalName="%(RecursiveDir)%(Filename)%(Extension)" />
 	</ItemGroup>
 
-	<!-- Rebuild StreakEngine.xcframework when Swift/project inputs change (macOS only). -->
-	<Target Name="EnsureIosNativeBuilt"
-	        BeforeTargets="PrepareForBuild"
-	        Condition="'$(TargetFramework)' == 'net9.0-ios' AND $([MSBuild]::IsOSPlatform('OSX')) AND '$(SkipIosNativeBuild)' != 'true'">
-		<Exec WorkingDirectory="$(RepoRootDir)"
-		      Command="bash &quot;$(RepoRootDir)/scripts/ensure-ios-native-built.sh&quot;"
-		      ConsoleToMSBuild="true" />
-	</Target>
-
-	<ItemGroup Condition="$(TargetFramework.Contains('-ios')) AND Exists('$(IosArtifactsDir)/StreakEngine.xcframework')">
-		<NativeReference Include="$(IosArtifactsDir)/StreakEngine.xcframework">
-			<Kind>Framework</Kind>
-			<ForceLoad>true</ForceLoad>
-			<SmartLink>false</SmartLink>
-		</NativeReference>
-	</ItemGroup>
-
-	<ItemGroup Condition="$(TargetFramework.Contains('-ios')) AND Exists('$(IosArtifactsDir)/StreakAppIntents.xcframework/ios-arm64/StreakAppIntents.framework/StreakAppIntents')">
-		<!-- Static Swift archive: must use Kind=Static + ForceLoad so AppShortcutsProvider lands in the main executable. -->
-		<NativeReference Include="$(IosArtifactsDir)/StreakAppIntents.xcframework/ios-arm64/StreakAppIntents.framework/StreakAppIntents"
-		                  Condition="'$(RuntimeIdentifier)' == 'ios-arm64'">
-			<Kind>Static</Kind>
-			<ForceLoad>true</ForceLoad>
-			<SmartLink>false</SmartLink>
-			<LinkWithSwiftSystemLibraries>true</LinkWithSwiftSystemLibraries>
-			<Frameworks>AppIntents Foundation WebKit</Frameworks>
-		</NativeReference>
-		<NativeReference Include="$(IosArtifactsDir)/StreakAppIntents.xcframework/ios-arm64_x86_64-simulator/StreakAppIntents.framework/StreakAppIntents"
-		                  Condition="$(RuntimeIdentifier.Contains('iossimulator'))">
-			<Kind>Static</Kind>
-			<ForceLoad>true</ForceLoad>
-			<SmartLink>false</SmartLink>
-			<LinkWithSwiftSystemLibraries>true</LinkWithSwiftSystemLibraries>
-			<Frameworks>AppIntents Foundation WebKit</Frameworks>
-		</NativeReference>
-	</ItemGroup>
-
-	<Target Name="WarnStreakEngineMissing" BeforeTargets="Build"
-	        Condition="'$(TargetFramework)' == 'net9.0-ios' AND !Exists('$(IosArtifactsDir)/StreakEngine.xcframework')">
-		<Warning Text="StreakEngine.xcframework not found. On macOS this should build automatically; otherwise run ./src/ios/build.sh (see src/ios/README.md)." />
-	</Target>
-
-	<!-- iOS discovers AppShortcutsProvider via Metadata.appintents in the main app bundle (not the widget extension). -->
-	<Target Name="CopyStreakAppIntentsMetadata" AfterTargets="_CopyAppConfigFile"
-	        Condition="$(TargetFramework.Contains('-ios'))">
+	<PropertyGroup>
+		<RustRoot>$(MSBuildThisFileDirectory)../streak-dm/artifacts/android</RustRoot>
+		<MessagingPython Condition="'$(MessagingPython)' == '' and '$(OS)' == 'Windows_NT'">python</MessagingPython>
+		<MessagingPython Condition="'$(MessagingPython)' == ''">python3</MessagingPython>
+	</PropertyGroup>
+	<Target Name="BuildMessaging" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)' != 'true' And '$(TargetFramework)' == 'net9.0-android'">
 		<PropertyGroup>
-			<_StreakAppIntentsMetadataDir Condition="$(RuntimeIdentifier.Contains('simulator'))">$(IosArtifactsDir)/StreakAppIntentsMetadata-Sim.appintents</_StreakAppIntentsMetadataDir>
-			<_StreakAppIntentsMetadataDir Condition="!$(RuntimeIdentifier.Contains('simulator'))">$(IosArtifactsDir)/StreakAppIntentsMetadata.appintents</_StreakAppIntentsMetadataDir>
-			<_StreakAppIntentsMetadataDir Condition="!Exists('$(_StreakAppIntentsMetadataDir)') AND $(RuntimeIdentifier.Contains('simulator'))">$(IosArtifactsDir)/StreakAppIntents-Sim.xcarchive/Products/Library/Frameworks/StreakAppIntents.appintents/Metadata.appintents</_StreakAppIntentsMetadataDir>
-			<_StreakAppIntentsMetadataDir Condition="!Exists('$(_StreakAppIntentsMetadataDir)') AND !$(RuntimeIdentifier.Contains('simulator'))">$(IosArtifactsDir)/StreakAppIntents-iOS.xcarchive/Products/Library/Frameworks/StreakAppIntents.appintents/Metadata.appintents</_StreakAppIntentsMetadataDir>
+			<MessagingRids Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</MessagingRids>
+			<MessagingRids Condition="'$(MessagingRids)' == ''">$(RuntimeIdentifiers)</MessagingRids>
 		</PropertyGroup>
-		<ItemGroup Condition="Exists('$(_StreakAppIntentsMetadataDir)')">
-			<_StreakAppIntentsMetadata Include="$(_StreakAppIntentsMetadataDir)/**" />
+		<Exec Command="&quot;$(MessagingPython)&quot; &quot;$(MSBuildThisFileDirectory)../../scripts/build-messaging.py&quot; android --rids &quot;$(MessagingRids)&quot;" />
+		<ItemGroup>
+			<AndroidNativeLibrary Include="$(RustRoot)/arm64-v8a/libstreak_dm.so" Abi="arm64-v8a" Condition="$(MessagingRids.Contains('android-arm64')) Or '$(MessagingRids)' == ''" />
+			<AndroidNativeLibrary Include="$(RustRoot)/armeabi-v7a/libstreak_dm.so" Abi="armeabi-v7a" Condition="$([System.String]::Copy(';$(MessagingRids);').Contains(';android-arm;')) Or '$(MessagingRids)' == ''" />
+			<AndroidNativeLibrary Include="$(RustRoot)/x86_64/libstreak_dm.so" Abi="x86_64" Condition="$(MessagingRids.Contains('android-x64')) Or '$(MessagingRids)' == ''" />
+			<AndroidNativeLibrary Include="$(RustRoot)/x86/libstreak_dm.so" Abi="x86" Condition="$(MessagingRids.Contains('android-x86')) Or '$(MessagingRids)' == ''" />
 		</ItemGroup>
-		<Copy Condition="'@(_StreakAppIntentsMetadata)' != ''"
-		      SourceFiles="@(_StreakAppIntentsMetadata)"
-		      DestinationFiles="@(_StreakAppIntentsMetadata->'$(AppBundleDir)/Metadata.appintents/%(RecursiveDir)%(Filename)%(Extension)')"
-		      SkipUnchangedFiles="true" />
-		<Message Condition="'@(_StreakAppIntentsMetadata)' != ''"
-		         Text="Copied Streak App Intents metadata to $(AppBundleDir)/Metadata.appintents"
-		         Importance="high" />
-		<Warning Condition="!Exists('$(_StreakAppIntentsMetadataDir)')"
-		         Text="Streak App Intents metadata missing ($(_StreakAppIntentsMetadataDir)). Shortcuts will fail with Couldn't find AppShortcutsProvider. Run ./src/ios/build.sh" />
-	</Target>
-
-	<Target Name="CopyStreakWidgetExtension" AfterTargets="_CopyAppConfigFile"
-	        Condition="$(TargetFramework.Contains('-ios'))">
-		<PropertyGroup>
-			<_StreakExtensionAppexPath Condition="$(RuntimeIdentifier.Contains('simulator'))">$(IosArtifactsDir)/StreakSaverExtension-Sim.appex</_StreakExtensionAppexPath>
-			<_StreakExtensionAppexPath Condition="!$(RuntimeIdentifier.Contains('simulator'))">$(IosArtifactsDir)/StreakSaverExtension.appex</_StreakExtensionAppexPath>
-		</PropertyGroup>
-		<ItemGroup Condition="Exists('$(_StreakExtensionAppexPath)')">
-			<_StreakExtension Include="$(_StreakExtensionAppexPath)/**" />
-		</ItemGroup>
-		<Copy Condition="'@(_StreakExtension)' != ''"
-		      SourceFiles="@(_StreakExtension)"
-		      DestinationFiles="@(_StreakExtension->'$(AppBundleDir)/PlugIns/StreakSaverExtension.appex/%(RecursiveDir)%(Filename)%(Extension)')"
-		      SkipUnchangedFiles="true" />
-		<Warning Condition="!Exists('$(_StreakExtensionAppexPath)')"
-		         Text="StreakSaverExtension not embedded ($(_StreakExtensionAppexPath) missing). Run ./src/ios/build.sh — widget and Shortcuts actions will not appear." />
 	</Target>
 
 	<ItemGroup>

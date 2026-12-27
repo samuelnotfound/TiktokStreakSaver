@@ -1,7 +1,7 @@
 import AppIntents
 import SwiftUI
 import WidgetKit
-import StreakEngine
+
 
 struct StreakStatusEntry: TimelineEntry {
     let date: Date
@@ -33,7 +33,7 @@ struct StreakStatusProvider: TimelineProvider {
     private func makeEntry() -> StreakStatusEntry {
         let settings = SharedSettings.shared
         let authFlag = settings.getBool(SharedConstants.authRequiredKey)
-        let auth = authFlag && !exportedCookiesHaveSession()
+        let auth = authFlag || !exportedCookiesHaveSession()
         let history = settings.getRunHistory()
         let lastText: String
         if let last = history.first {

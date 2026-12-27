@@ -20,6 +20,11 @@ public class SettingsService
     private const string IntervalHoursKey = "interval_hours";
     private const string SkipUnreachableUsersKey = "skip_unreachable_users";
 #if ANDROID
+    // A killed process or uncertain response must not cause a second automatic send today.
+    internal bool HasPendingSend(string id) => _storage.GetLong("pending_send_" + id, 0) == DateTime.Today.Ticks;
+    internal void SetPendingSend(string id, bool pending) =>
+        _storage.SetLong("pending_send_" + id, pending ? DateTime.Today.Ticks : 0);
+
     public bool GetAutoRestore() => _storage.GetBool("auto_restore", true);
     public void SetAutoRestore(bool enabled) => _storage.SetBool("auto_restore", enabled);
 

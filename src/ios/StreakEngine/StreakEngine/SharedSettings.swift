@@ -3,6 +3,7 @@ import Foundation
 public struct FriendConfig: Codable {
     public var id: String
     public var username: String
+    public var tikTokID: String?
     public var displayName: String
     public var isEnabled: Bool
     public var lastMessageSent: Date?
@@ -13,6 +14,7 @@ public struct FriendConfig: Codable {
 
     enum CodingKeys: String, CodingKey {
         case id = "Id"
+        case tikTokID = "TikTokId"
         case username = "Username"
         case displayName = "DisplayName"
         case isEnabled = "IsEnabled"
@@ -23,9 +25,21 @@ public struct FriendConfig: Codable {
         case isGroup = "IsGroup"
     }
 
+    init(group: Bool) {
+        id = UUID().uuidString
+        username = ""
+        displayName = ""
+        isEnabled = true
+        isGroup = group
+        successCount = 0
+        failureCount = 0
+        consecutiveFailures = 0
+    }
+
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
+        tikTokID = try container.decodeIfPresent(String.self, forKey: .tikTokID)
         username = try container.decodeIfPresent(String.self, forKey: .username) ?? ""
         displayName = try container.decodeIfPresent(String.self, forKey: .displayName) ?? ""
         isEnabled = try container.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true
@@ -39,6 +53,7 @@ public struct FriendConfig: Codable {
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(id, forKey: .id)
+        try container.encodeIfPresent(tikTokID, forKey: .tikTokID)
         try container.encode(username, forKey: .username)
         try container.encode(displayName, forKey: .displayName)
         try container.encode(isEnabled, forKey: .isEnabled)
@@ -272,6 +287,11 @@ public final class SharedSettings {
             "streakk lol", "streak lmao", "lol streak", "streaaakk", "streakkk lol", "daily streak",
             "streak streak", "ayo streak"
         ]
+    }
+
+    func clearHistory() {
+        saveRunHistoryToFile("[]")
+        setString(SharedConstants.runHistoryKey, "[]")
     }
 
     public func addRunResult(_ result: StreakRunResult) {

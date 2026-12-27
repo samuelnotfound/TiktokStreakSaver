@@ -1,16 +1,12 @@
 using Android.App;
 using Android.Content;
 using Android.OS;
-using Android.Webkit;
-using Android.Runtime;
 using AndroidX.Core.App;
 using Android.Content.PM;
-using Java.Interop;
 using TiktokStreakSaver.Models;
 using TiktokStreakSaver.Streaks;
 using TiktokStreakSaver.Services;
 using TiktokStreakSaver.Platforms.Android;
-using WebView = Android.Webkit.WebView;
 
 namespace TiktokStreakSaver.Platforms.Android.Services;
 
@@ -25,17 +21,13 @@ public class StreakService : Service
     private const string StatusChannelName = "Streak status";
     private const int NotificationId = 1001;
 
-    private WebView? _webView;
     private Handler? _mainHandler;
     private SettingsService? _settingsService;
     private List<FriendConfig>? _friendsToProcess;
-    private int _currentFriendIndex;
     private StreakRunResult? _runResult;
     private HashSet<string>? _targetFriendIds;
     private PowerManager.WakeLock? _wakeLock;
-    private string _baseScript = string.Empty;
     private readonly List<string> _disabledUsernames = new();
-    private const string UserNotFoundError = "User not found in chat list";
 
     // ── Randomized Normal Messages state ──
     private List<string>? _shuffledNormalMessages;
@@ -45,7 +37,6 @@ public class StreakService : Service
 
     // ── Service lifecycle flags ──
     private bool _isCancelRequested = false;
-    private bool _automationStarted = false;
 
     // ── Run-level mutex: prevents concurrent automation sessions ──
     private static volatile bool _isRunning = false;
@@ -62,12 +53,7 @@ public class StreakService : Service
     private string? _restoreSummary;
     private StreakApi? _identitySession;
     private readonly HashSet<string> _verifiedFriends = new();
-    private readonly HashSet<string> _verifyInInbox = new();
     private readonly List<string> _renames = new();
-
-    private int _failureAttemptsForCurrentFriend;
-    private const int MaxSendAttemptsPerFriend = 4;
-    private bool _allowSendRetries = true;
 
     private static readonly object LogLock = new();
     private static readonly List<string> _logs = new();
@@ -140,8 +126,7 @@ public class StreakService : Service
                 .ToHashSet(StringComparer.Ordinal);
         _isCancelRequested = false;
 
-        // Start the WebView automation on main thread
-        _mainHandler?.Post(StartWebViewAutomation);
+        _mainHandler?.Post(StartMessaging);
 
         // Sticky: if Android kills the service mid-run, the system will recreate
         // the service so the run can resume.
@@ -174,15 +159,15 @@ public class StreakService : Service
 
     public override void OnDestroy()
     {
+        _isCancelRequested = true;
         _restoreRun?.Cancel();
         // Safety net: release the run-level mutex if the service is destroyed
-        // without CompleteService being called (e.g. system kill while WebView is loading).
+        // without CompleteService being called (e.g. system kill during a send).
         lock (_runLock)
         {
             _isRunning = false;
         }
         ReleaseWakeLock();
-        CleanupWebView();
         base.OnDestroy();
     }
 
@@ -307,10 +292,6 @@ public class StreakService : Service
                 {
                     if (result is not { } account)
                     {
-                        // The inbox can still verify a direct chat. Never downgrade a
-                        // saved ID to a username, or use this fallback for restores.
-                        if (StreakRecord.IsId(friend.TikTokId) && seen.Add(friend.TikTokId!))
-                            _verifyInInbox.Add(friend.Id);
                         continue;
                     }
                     if (!seen.Add(account.Peer)) continue;
@@ -370,19 +351,16 @@ public class StreakService : Service
         AppLog("RESTORE", "-", _restoreSummary);
     }
 
-    private async void StartWebViewAutomation()
+    private async void StartMessaging()
     {
         try
         {
-            _automationStarted = false;
 
-            _currentFriendIndex = 0;
             var isTargetedRetry = _targetFriendIds is { Count: > 0 };
             _runResult = new StreakRunResult { IsTargetedRetry = isTargetedRetry };
             _cooldownSkippedCount = 0;
             _restoreSummary = null;
             _verifiedFriends.Clear();
-            _verifyInInbox.Clear();
             _renames.Clear();
             _identitySession = null;
             ClearLogs();
@@ -436,8 +414,8 @@ public class StreakService : Service
             // The send cooldown is independent of restoration. Respect targeted
             // retries and never include a disabled friend or a group chat.
             var autoRestore = _settingsService?.GetAutoRestore() == true;
-            var direct = (autoRestore ? allEnabled : _friendsToProcess).Where(f => !f.IsGroup).ToList();
-            if (direct.Count != 0)
+            var direct = allEnabled.Where(f => !f.IsGroup).ToList();
+            if (autoRestore && direct.Count != 0)
             {
                 if (!NetworkConnectivity.HasWifiOrCellularInternet(this))
                 {
@@ -450,7 +428,7 @@ public class StreakService : Service
                 {
                     await VerifyFriendsAsync(direct, run.Token);
                     if (run.IsCancellationRequested || _isCancelRequested) return;
-                    if (autoRestore && _verifiedFriends.Count > 0)
+                    if (_verifiedFriends.Count > 0)
                         await CheckRestoresAsync(direct.Where(f => _verifiedFriends.Contains(f.Id)).ToList(), run.Token);
                     if (run.IsCancellationRequested || _isCancelRequested) return;
                 }
@@ -477,205 +455,113 @@ public class StreakService : Service
                 return;
             }
 
-            UpdateNotification("Preparing automation...");
-
-            using var resourceStream = await FileSystem.OpenAppPackageFileAsync("tiktok_automation.js");
-            using var reader = new StreamReader(resourceStream);
-            this._baseScript = await reader.ReadToEndAsync();
-            this._baseScript = string.Join("\n", this._baseScript.Split('\n').Where(line => !line.TrimStart().StartsWith("//")));
-            this._baseScript = System.Text.RegularExpressions.Regex.Replace(this._baseScript, @"\s+", " ").Trim();
-
-            // Reuse the UA captured at login time so cookies stay valid; fall back to a modern Chrome desktop UA.
-            var sessionService = new SessionService();
-            var loginUa = sessionService.GetLoginUserAgent()
-                ?? "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
-
-            // WebView must be created on a thread with a Looper. Some OEM builds
-            // (HyperOS) crash or refuse navigation when it is constructed off the UI thread.
-            _mainHandler!.Post(() =>
+            var settings = _settingsService!;
+            using var native = new NativeMessenger();
+            var done = 0;
+            foreach (var friend in _friendsToProcess)
             {
-                try
+                if (_isCancelRequested) return;
+                var label = friend.IsGroup ? friend.DisplayName : $"@{friend.Username}";
+                UpdateNotification($"Checking {label}", done, _friendsToProcess.Count);
+                string status;
+                var held = settings.HasPendingSend(friend.Id);
+                if (held && !isTargetedRetry)
                 {
-                    _webView = new WebView(this);
-                    _webView.ResumeTimers();
-                    _webView.Settings.JavaScriptEnabled = true;
-                    _webView.Settings.DomStorageEnabled = true;
-                    _webView.Settings.DatabaseEnabled = true;
-                    _webView.Settings.CacheMode = CacheModes.Normal;
-                    _webView.Settings.UserAgentString = loginUa;
-
-                    _webView.Settings.SetSupportZoom(false);
-                    _webView.Settings.BuiltInZoomControls = false;
-                    _webView.Settings.UseWideViewPort = false;
-                    _webView.Settings.LoadWithOverviewMode = false;
-                    _webView.SetInitialScale(100);
-
-                    // Layout() takes physical pixels. Scale the 1920×1080 CSS viewport by
-                    // density so TikTok's virtualized inbox still has a full desktop size.
-                    var dm = Resources?.DisplayMetrics;
-                    float density = dm?.Density ?? 2.0f;
-                    int widthPx = (int)(1920 * density);
-                    int heightPx = (int)(1080 * density);
-                    _webView.Layout(0, 0, widthPx, heightPx);
-
-                    var cookieManager = CookieManager.Instance;
-                    cookieManager?.SetAcceptCookie(true);
-                    cookieManager?.SetAcceptThirdPartyCookies(_webView, true);
-                    cookieManager?.Flush();
-
-                    _webView.SetWebViewClient(new StreakWebViewClient(this));
-                    _webView.AddJavascriptInterface(new StreakJsInterface(this), "StreakApp");
-                    _webView.LoadUrl("https://www.tiktok.com/messages?lang=en");
-
-                    _mainHandler.PostDelayed(() =>
+                    status = "unconfirmed";
+                }
+                else
+                {
+                    var match = await native.PrepareAsync(friend);
+                    if (_isCancelRequested) return;
+                    status = match.Status;
+                    var current = settings.GetEnabledFriends().Find(f => f.Id == friend.Id);
+                    if (!native.Connected) status = "login";
+                    if (current == null || current.IsGroup != friend.IsGroup ||
+                        current.Username != friend.Username || current.DisplayName != friend.DisplayName ||
+                        current.TikTokId != friend.TikTokId) status = "account";
+                    if (status == "ok" && !friend.IsGroup && friend.TikTokId != null &&
+                        !friend.Username.Equals(match.Handle, StringComparison.OrdinalIgnoreCase))
                     {
-                        if (!(_webView?.Url ?? "").Contains("tiktok.com/messages"))
+                        var old = friend.Username;
+                        if (settings.SaveIdentity(friend, match.Peer, match.Handle))
+                            _renames.Add($"@{old} \u2192 @{friend.Username}");
+                        else status = "account";
+                    }
+                    if (status == "ok" && !friend.IsGroup && friend.TikTokId == null &&
+                        settings.GetFriendsList().Any(f => !f.IsGroup && f.Id != friend.Id && f.TikTokId == match.Peer))
+                        status = "duplicate";
+                    if (status == "ok")
+                    {
+                        var text = NextMessage();
+                        if (string.IsNullOrWhiteSpace(text) || text.Contains('\0')) status = "empty";
+                        else
                         {
-                            _webView?.LoadUrl("https://www.tiktok.com/messages?lang=en");
-                            _mainHandler.PostDelayed(() =>
-                            {
-                                if (!(_webView?.Url ?? "").Contains("tiktok.com/messages"))
-                                {
-                                    CompleteService(false, "Could not navigate to tiktok.com/messages");
-                                }
-                            }, 5000);
+                            settings.SetPendingSend(friend.Id, true);
+                            UpdateNotification($"Sending to {label}", done, _friendsToProcess.Count);
+                            status = await native.SendAsync(text);
+                            if (_isCancelRequested) return;
+                            if (!native.Connected) status = "unconfirmed";
+                            if (status == "ok" && !friend.IsGroup && friend.TikTokId == null)
+                                settings.SaveIdentity(friend, match.Peer, match.Handle);
                         }
-                    }, 5000);
+                    }
                 }
-                catch (Exception ex)
+
+                var success = status == "ok";
+                var error = success ? null : NativeMessenger.Explain(status);
+                var saved = settings.GetFriendsList().Find(f => f.Id == friend.Id);
+                if (saved != null && saved.IsGroup == friend.IsGroup && saved.Username == friend.Username &&
+                    (!friend.IsGroup || saved.DisplayName == friend.DisplayName))
                 {
-                    CompleteService(false, $"Error initializing WebView on MainThread: {ex.Message}");
+                    if (success)
+                    {
+                        saved.SuccessCount++;
+                        saved.ConsecutiveFailures = 0;
+                        saved.LastMessageSent = DateTime.Now;
+                    }
+                    else
+                    {
+                        saved.FailureCount++;
+                        saved.ConsecutiveFailures++;
+                        if (settings.GetSkipUnreachableUsers() && status == "missing" && saved.ConsecutiveFailures >= 3)
+                        {
+                            saved.IsEnabled = false;
+                            _disabledUsernames.Add(label);
+                        }
+                    }
+                    settings.UpdateFriend(saved);
                 }
-            });
+                if (success || status == "rejected" && !held) settings.SetPendingSend(friend.Id, false);
+                _runResult!.FriendResults.Add(new FriendMessageResult
+                {
+                    FriendId = friend.Id, Username = friend.IsGroup ? friend.DisplayName : friend.Username,
+                    Success = success, ErrorMessage = error
+                });
+                AppLog(success ? "SUCCESS" : "FAIL", label, error ?? "Message confirmed in history");
+                done++;
+                UpdateNotification($"{done}/{_friendsToProcess.Count} - {label}", done, _friendsToProcess.Count);
+                if (status == "login" || !success && !settings.GetSkipUnreachableUsers()) break;
+            }
+            var sent = _runResult!.FriendResults.Count(r => r.Success);
+            CompleteService(sent == _friendsToProcess.Count, $"{sent} of {_friendsToProcess.Count} messages confirmed");
         }
         catch (Exception ex)
         {
-            CompleteService(false, $"Error starting WebView: {ex.Message}");
+            if (!_isCancelRequested)
+                CompleteService(false, $"Messaging stopped ({ex.GetType().Name}). Check History before retrying.");
         }
     }
 
-    private void CleanupWebView()
+    private string NextMessage()
     {
-        _mainHandler?.Post(() =>
+        if (_shuffledNormalMessages is not { Count: > 0 } pool)
+            return _settingsService?.GetMessageText() ?? SettingsService.DefaultMessage;
+        if (_normalMessageIndex >= pool.Count)
         {
-            _webView?.StopLoading();
-            _webView?.Destroy();
-            _webView = null;
-        });
-    }
-
-    internal void OnPageLoaded(string url)
-    {
-        // Check if we're on the messages page
-        if (url.Contains("tiktok.com/messages"))
-        {
-            // Guard: only start the automation chain once (first page load).
-            // Subsequent friends reuse the same SPA session — inject script only (no full reload).
-            if (_automationStarted) return;
-            _automationStarted = true;
-
-            UpdateNotification("Connecting to TikTok...");
-            AppLog("NAVIGATION", "-", "Messages page ready");
-            // Wait a bit for the page to fully render, then start automation
-            _mainHandler?.PostDelayed(ProcessNextFriend, 3000);
+            ShuffleList(pool);
+            _normalMessageIndex = 0;
         }
-        else if (url.Contains("login"))
-        {
-            AppLog("NAVIGATION", "-", "TikTok login required");
-            // User needs to login
-            CompleteService(false, "TikTok login required. Please login via the app first.");
-        }
-    }
-
-    private void ProcessNextFriend()
-    {
-        if (_isCancelRequested) return;
-
-        // When "Skip Unreachable Users" is OFF, abort the entire run on any per-user failure
-        bool skipUnreachable = _settingsService?.GetSkipUnreachableUsers() ?? false;
-        if (!skipUnreachable && _runResult is not null && _runResult.Failed)
-        {
-            CompleteService(false, $"Run stopped: {_runResult.ErrorMessage ?? _runResult.FriendsErrorMessage}");
-            return;
-        }
-
-        if (_friendsToProcess == null || _currentFriendIndex >= _friendsToProcess.Count)
-        {
-            // All friends processed — mark success only if every friend succeeded
-            var allSucceeded = _runResult?.FriendResults.All(r => r.Success) ?? false;
-            var completionMessage = allSucceeded
-                ? "All messages sent successfully"
-                : $"{_runResult?.FriendResults.Count(r => r.Success) ?? 0} of {_runResult?.FriendResults.Count ?? 0} sent";
-            CompleteService(allSucceeded, completionMessage);
-            return;
-        }
-
-        var friend = _friendsToProcess[_currentFriendIndex];
-
-        var logTarget = friend.IsGroup ? $"Group: {friend.DisplayName}" : $"@{friend.Username}";
-        AppLog("PROCESS", logTarget, "Starting regular messaging");
-
-        SendCurrentFriendMessage();
-    }
-
-    private void SendCurrentFriendMessage()
-    {
-        if (_isCancelRequested) return;
-
-        var friend = _friendsToProcess![_currentFriendIndex];
-        if (!friend.IsGroup && (_identitySession?.SameSession != true ||
-            (friend.TikTokId != null && !_verifiedFriends.Contains(friend.Id) && !_verifyInInbox.Contains(friend.Id))))
-        {
-            _allowSendRetries = false;
-            OnMessageResult(friend.Username, false, "Could not verify the original TikTok account. Message skipped.");
-            return;
-        }
-        string message;
-
-        if (_shuffledNormalMessages != null && _shuffledNormalMessages.Count > 0)
-        {
-            message = _shuffledNormalMessages[_normalMessageIndex % _shuffledNormalMessages.Count];
-            _normalMessageIndex++;
-            // Reshuffle when pool is exhausted so the same per-run sequence is not repeated.
-            if (_normalMessageIndex >= _shuffledNormalMessages.Count)
-            {
-                ShuffleList(_shuffledNormalMessages);
-                _normalMessageIndex = 0;
-            }
-        }
-        else
-        {
-            message = _settingsService?.GetMessageText() ?? SettingsService.DefaultMessage;
-        }
-
-        var displayLabel = friend.IsGroup ? friend.DisplayName : $"@{friend.Username}";
-        UpdateNotification($"{_currentFriendIndex + 1}/{_friendsToProcess.Count} \u2014 Processing: {displayLabel}",
-            _currentFriendIndex, _friendsToProcess.Count);
-
-        // For groups TikTok has no @handle, so we match the chat header by display name instead.
-        var target = friend.IsGroup ? friend.DisplayName : friend.Username;
-        if (string.IsNullOrWhiteSpace(target))
-        {
-            var error = friend.IsGroup ? "Group name is empty" : "Username is empty";
-            friend.FailureCount++;
-            friend.ConsecutiveFailures++;
-            _settingsService?.UpdateFriend(friend);
-            _runResult?.FriendResults.Add(new FriendMessageResult
-            {
-                FriendId = friend.Id,
-                Username = target,
-                Success = false,
-                ErrorMessage = error
-            });
-            AppLog("FAIL", "-", error);
-            _currentFriendIndex++;
-            _mainHandler?.PostDelayed(ProcessNextFriend, 1000);
-            return;
-        }
-
-        _allowSendRetries = true;
-        var js = GetFriendMessageScript(target, message, friend.IsGroup, friend.TikTokId);
-        _webView?.EvaluateJavascript(js, null);
+        return pool[_normalMessageIndex++];
     }
 
     private void ShuffleList<T>(List<T> list)
@@ -703,163 +589,6 @@ public class StreakService : Service
         friends.Clear();
         friends.AddRange(ordered);
         AppLog("SYSTEM", "-", $"Chat priority applied: {priority}");
-    }
-
-    private string GetFriendMessageScript(string target, string message, bool isGroup, string? peer)
-    {
-        // Escape special characters for JavaScript string literals
-        target ??= string.Empty;
-        message ??= string.Empty;
-        var escapedTarget = target.Replace("\\", "\\\\").Replace("'", "\\'").Replace("\"", "\\\"");
-        var escapedMessage = message.Replace("\\", "\\\\").Replace("'", "\\'").Replace("\"", "\\\"").Replace("\n", "\\n");
-
-        var automationScript = this._baseScript.Replace("[PeerId]", isGroup ? "" : peer ?? "inbox");
-        automationScript = automationScript.Replace("[UserName]", escapedTarget);
-        automationScript = automationScript.Replace("[Message]", escapedMessage);
-        automationScript = automationScript.Replace("[IsGroup]", isGroup ? "true" : "false");
-        return automationScript;
-    }
-
-    internal void OnMessageResult(string username, bool success, string error)
-    {
-        if (_isCancelRequested) return;
-        if (_friendsToProcess == null || _settingsService == null) return;
-
-        // The JS callback reports the target it was given: a username for DMs, or the
-        // display name for groups (groups have no @handle on TikTok).
-        if (_currentFriendIndex >= _friendsToProcess.Count) return;
-        var current = _friendsToProcess[_currentFriendIndex];
-        var friend = string.Equals(current.IsGroup ? current.DisplayName : current.Username,
-            username, StringComparison.OrdinalIgnoreCase) ? current : null;
-
-        if (friend == null)
-        {
-            // Target reported by JS doesn't match any friend/group in the list. This can happen
-            // when TikTok returns a different casing/format. Retry the current friend
-            // a few times rather than silently advancing past it.
-            AppLog("WARN", $"@{username}",
-                "Target from JS callback did not match any entry in the list. Retrying current friend...");
-            _failureAttemptsForCurrentFriend++;
-            if (_failureAttemptsForCurrentFriend < MaxSendAttemptsPerFriend)
-            {
-                _mainHandler?.PostDelayed(SendCurrentFriendMessage, 3000);
-            }
-            else
-            {
-                var currentFriend = _friendsToProcess[_currentFriendIndex];
-                const string mismatchError = "Max retries exceeded for unmatched callback target";
-                currentFriend.FailureCount++;
-                currentFriend.ConsecutiveFailures++;
-                _settingsService.UpdateFriend(currentFriend);
-                _runResult?.FriendResults.Add(new FriendMessageResult
-                {
-                    FriendId = currentFriend.Id,
-                    Username = currentFriend.IsGroup ? currentFriend.DisplayName : currentFriend.Username,
-                    Success = false,
-                    ErrorMessage = mismatchError
-                });
-                AppLog("FAIL", $"@{username}", mismatchError);
-                _failureAttemptsForCurrentFriend = 0;
-                _currentFriendIndex++;
-                _mainHandler?.PostDelayed(ProcessNextFriend, 3000);
-            }
-            return;
-        }
-
-        var label = friend.IsGroup ? $"Group: {friend.DisplayName}" : $"@{username}";
-        if (!success)
-        {
-            _failureAttemptsForCurrentFriend++;
-            if (_allowSendRetries && error != "Send unconfirmed. Check TikTok before retrying." &&
-                _failureAttemptsForCurrentFriend < MaxSendAttemptsPerFriend)
-            {
-                AppLog("RETRY", label,
-                    $"Attempt {_failureAttemptsForCurrentFriend}/{MaxSendAttemptsPerFriend}: {error}");
-                _mainHandler?.PostDelayed(SendCurrentFriendMessage, 3000);
-                return;
-            }
-
-            friend.FailureCount++;
-            friend.ConsecutiveFailures++;
-            AppLog("FAIL", label, error);
-
-            bool skipUnreachable = _settingsService.GetSkipUnreachableUsers();
-            if (skipUnreachable && error == UserNotFoundError && friend.FailureCount >= 3)
-            {
-                friend.IsEnabled = false;
-                _disabledUsernames.Add(label);
-                AppLog("DISABLED", label, "Auto-disabled — not found in chat list after 3 failed runs");
-            }
-            _settingsService.UpdateFriend(friend);
-
-            _runResult?.FriendResults.Add(new FriendMessageResult
-            {
-                FriendId = friend.Id,
-                Username = username,
-                Success = false,
-                ErrorMessage = error
-            });
-
-            _failureAttemptsForCurrentFriend = 0;
-            _currentFriendIndex++;
-            UpdateNotification($"{_currentFriendIndex}/{_friendsToProcess.Count} : Failed: {label}", _currentFriendIndex, _friendsToProcess.Count);
-            _mainHandler?.PostDelayed(ProcessNextFriend, 3000);
-            return;
-        }
-
-        friend.SuccessCount++;
-        friend.ConsecutiveFailures = 0;
-        friend.LastMessageSent = DateTime.Now;
-        AppLog("SUCCESS", label, "Message sent");
-
-        _settingsService.UpdateFriend(friend);
-
-        _runResult?.FriendResults.Add(new FriendMessageResult
-        {
-            FriendId = friend.Id,
-            Username = username,
-            Success = true,
-            ErrorMessage = null
-        });
-
-        if (!friend.IsGroup && friend.TikTokId == null && _identitySession is { } session)
-            _ = RememberSentAccountAsync(friend, session);
-        AdvanceToNextFriend(username);
-    }
-
-    private async Task RememberSentAccountAsync(FriendConfig friend, StreakApi session)
-    {
-        try
-        {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
-            var account = await session.IdentityAsync(friend.Username, null, timeout.Token);
-            if (account is { } match && session.SameSession && !_isCancelRequested &&
-                _settingsService?.SaveIdentity(friend, match.Peer, match.Handle) == true) return;
-        }
-        catch (Exception) { /* A profile lookup must never retry a sent message. */ }
-        AppLog("IDENTITY", friend.Username, "Message sent. Account ID unavailable, keeping username lookup.");
-    }
-
-    private void AdvanceToNextFriend(string username)
-    {
-        var prevFriend = _friendsToProcess != null && _currentFriendIndex < _friendsToProcess.Count
-            ? _friendsToProcess[_currentFriendIndex] : null;
-        var sentLabel = prevFriend?.IsGroup == true ? prevFriend.DisplayName : $"@{username}";
-
-        _currentFriendIndex++;
-        _failureAttemptsForCurrentFriend = 0;
-        var completedCount = _currentFriendIndex;
-        var totalCount = _friendsToProcess?.Count ?? 0;
-        var resultText = $"{completedCount}/{totalCount} : Sent to {sentLabel}";
-        UpdateNotification(resultText, completedCount, totalCount);
-
-        if (_currentFriendIndex < totalCount)
-        {
-            AppLog("NAVIGATION", "-", "Next friend — injecting without reloading /messages");
-            _mainHandler?.PostDelayed(ProcessNextFriend, 3000);
-        }
-        else
-            _mainHandler?.PostDelayed(ProcessNextFriend, 1000);
     }
 
     private PendingIntent CreateMainActivityPendingIntent()
@@ -918,7 +647,6 @@ public class StreakService : Service
                 _isRunning = false;
             }
 
-            CleanupWebView();
             StopForeground(StopForegroundFlags.Remove);
             StopSelf();
         }
@@ -1022,7 +750,6 @@ public class StreakService : Service
                 _isRunning = false;
             }
 
-            CleanupWebView();
             StopForeground(StopForegroundFlags.Remove);
             StopSelf();
         }
@@ -1039,72 +766,4 @@ public class StreakService : Service
             username = result.Username;
         return string.IsNullOrWhiteSpace(username) ? string.Empty : $"@{username}";
     }
-
-    /// <summary>
-    /// WebView client for handling page events
-    /// </summary>
-    [Microsoft.Maui.Controls.Internals.Preserve(AllMembers = true)]
-    private class StreakWebViewClient : WebViewClient
-    {
-        private readonly StreakService _service;
-
-        public StreakWebViewClient(StreakService service)
-        {
-            _service = service;
-        }
-
-        public override void OnPageFinished(WebView? view, string? url)
-        {
-            base.OnPageFinished(view, url);
-            if (!string.IsNullOrEmpty(url))
-            {
-                _service.OnPageLoaded(url);
-            }
-        }
-
-        public override bool ShouldOverrideUrlLoading(WebView? view, IWebResourceRequest? request)
-        {
-            if (request?.Url is not null)
-            {
-                if ((request.Url.EncodedSchemeSpecificPart ?? "").StartsWith("//aweme"))
-                {
-                    return true;
-                }
-            }
-            // Allow navigation within TikTok
-            return false;
-        }
-    }
-
-    /// <summary>
-    /// JavaScript interface for communication from WebView
-    /// </summary>
-    [Microsoft.Maui.Controls.Internals.Preserve(AllMembers = true)]
-    private class StreakJsInterface : Java.Lang.Object
-    {
-        private readonly StreakService _service;
-
-        public StreakJsInterface(StreakService service)
-        {
-            _service = service;
-        }
-
-        [JavascriptInterface]
-        [Export("onMessageSent")]
-        public void OnMessageSent(string username, bool success, string error)
-        {
-            _service._mainHandler?.Post(() => _service.OnMessageResult(username, success, error));
-        }
-
-        [JavascriptInterface]
-        [Export("log")]
-        public void Log(string message)
-        {
-            var entry = $"[{DeviceClock.WithSeconds(DateTime.Now)}] {message}";
-            lock (LogLock)
-                StreakService._logs.Add(entry);
-            global::Android.Util.Log.Debug("StreakJS", message);
-        }
-    }
 }
-

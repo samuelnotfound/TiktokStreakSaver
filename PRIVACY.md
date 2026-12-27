@@ -1,6 +1,6 @@
 # Privacy Policy — Streak Saver
 
-**Effective date:** December 26, 2026
+**Effective date:** December 28, 2026
 
 Streak Saver ("the app") is an open-source mobile app maintained by Jon2G and
 contributors. It runs on Android and iOS. This policy explains what data the
@@ -51,9 +51,7 @@ The app communicates directly with the following services from your device.
 The developer does not operate any intermediary server and does not see
 this traffic.
 
-1. **TikTok** (`tiktok.com` and subdomains) — the app uses your cookies in
-   an in-app WebView to show your profile, open chats, and send your
-   configured messages. TikTok receives the recipient and message text.
+1. **TikTok** (`tiktok.com` and subdomains) — the app uses an in-app browser for sign-in. It sends session cookies directly to TikTok's unofficial messaging service (im-api-sg.tiktok.com) to look up conversations, read recent messages and confirm delivery. TikTok receives the recipient and message text.
    On Android, the app looks up public profiles by username or user ID
    and downloads your profile photo from TikTok's image servers without
    sending your session cookie on those requests. TikTok's privacy policy applies.

@@ -1,0 +1,33 @@
+name: iOS SwiftUI build
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'src/ios/**'
+      - 'src/streak-dm/**'
+      - 'PRIVACY.md'
+      - 'scripts/build-messaging.py'
+      - '.github/workflows/ios-build.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare XcodeGen
+        run: command -v xcodegen || brew install xcodegen
+      - name: Build and verify unsigned iPhone app
+        env:
+          DEVICE_ONLY: '1'
+          VERSION_CODE: ${{ github.run_number }}
+        run: bash src/ios/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StreakSaver-iOS-unsigned
+          path: src/ios/artifacts/StreakSaver.ipa
+          if-no-files-found: error
