@@ -31,6 +31,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.jon2g.tiktokstreaksaver
         CODE_SIGN_ENTITLEMENTS: StreakSaverHost/Entitlements.plist
+        PROVISIONING_PROFILE_SPECIFIER: "$(STREAK_MAIN_PROFILE)"
         INFOPLIST_KEY_CFBundleDisplayName: Streak Saver
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
@@ -54,6 +55,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.jon2g.tiktokstreaksaver.StreakSaverExtension
         CODE_SIGN_ENTITLEMENTS: StreakSaverExtension/StreakSaverExtension/Entitlements.plist
+        PROVISIONING_PROFILE_SPECIFIER: "$(STREAK_WIDGET_PROFILE)"
         INFOPLIST_FILE: StreakSaverExtension/StreakSaverExtension/Info.plist
         SKIP_INSTALL: YES
 schemes:

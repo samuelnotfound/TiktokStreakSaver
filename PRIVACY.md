@@ -10,7 +10,7 @@ app handles and what it does NOT do.
 
 Streak Saver keeps your settings and run history on your device. It uses
 your TikTok session to look up chats, send messages, and manage streaks.
-It contacts GitHub for updates. The developer receives none of this traffic.
+On Android it contacts GitHub for updates. The developer receives none of this traffic.
 The app has no analytics, advertising, or third-party tracking SDKs.
 
 ## What the app stores on your device
@@ -24,23 +24,19 @@ also use the app's shared container.
 - The friends/groups list you add: TikTok user IDs, usernames, display names,
   group names, enable/disable state, and counters (last-sent timestamp,
   success/failure counts).
-- On Android, cached conversation IDs, streak status, and remaining restores
-  when available. The app keeps a record of restore attempts to avoid repeats.
+- Streak status, recent activity timestamps, and pending sends. Android also stores conversation IDs, remaining restores when available, and restore attempts to avoid repeats.
 - Your custom message text and the randomized-messages toggle.
 - Scheduling preferences: interval or fixed daily time, retry counter for
   the day, the "Send streaks if battery is running low" toggle, and similar
   app settings.
 - Run history: per-run results (success/failure per friend), capped to the
   most recent 50 runs.
-- Diagnostic logs can include usernames, group names, and message excerpts.
+- On Android, diagnostic logs can include usernames, group names, and message excerpts.
   In History, Clear removes the in-app logs and run history. Export creates
   a text file you can share with an app you choose.
-- Optional display name and profile photo you set in the app. The photo,
-  if any, is stored as a file in the app's private storage.
+- Your TikTok profile name and photo when available. Android also lets you set a local name and photo.
 
-Tapping "Logout / Clear Session" on the Profile page clears TikTok cookies
-and session state. On Android, it also clears the cached TikTok profile and
-streak data and turns off auto-restore. It does not remove your friends,
+Signing out in Settings clears TikTok cookies, session state, and the cached TikTok profile. On Android, it also clears cached streak data and turns off auto-restore. It does not remove your friends,
 groups, custom messages, scheduling preferences, or run history.
 To erase all local app data, clear the app's storage through device settings
 where available or uninstall the app.
@@ -51,19 +47,13 @@ The app communicates directly with the following services from your device.
 The developer does not operate any intermediary server and does not see
 this traffic.
 
-1. **TikTok** (`tiktok.com` and subdomains) — the app uses an in-app browser for sign-in. It sends session cookies directly to TikTok's unofficial messaging service (im-api-sg.tiktok.com) to look up conversations, read recent messages and confirm delivery. TikTok receives the recipient and message text.
-   On Android, the app looks up public profiles by username or user ID
-   and downloads your profile photo from TikTok's image servers without
-   sending your session cookie on those requests. TikTok's privacy policy applies.
-2. **TikTok mobile API** (Android only, `api-va.tiktokv.com`) — the app sends
+1. **TikTok** (`tiktok.com` and subdomains) — the app uses an in-app browser for sign-in. It sends session cookies directly to TikTok's unofficial messaging service (im-api-sg.tiktok.com) to look up conversations, read recent messages and check whether a sent message appears in the chat. TikTok receives the recipient and message text.
+   The app looks up public profiles to match usernames and account IDs. It can download your profile photo from TikTok’s image servers without sending a session cookie with the image request. TikTok’s privacy policy applies.
+2. **TikTok mobile API** (`api-va.tiktokv.com`) — the app sends
    your `sessionid` cookie directly to TikTok's unofficial mobile API over
-   HTTPS to check, import, or restore streaks. To check restore eligibility,
-   it sends the friend's user ID and the conversation ID. Manual and automatic
-   restore requests include the friend's user ID. Auto-restore is on by
-   default. Run Now and scheduled runs can use one of your limited restores
-   for eligible friends. Groups are excluded. You can turn it off in Profile.
+   HTTPS to check streaks. Android can also import and restore streaks. To check eligibility, it sends the friend’s user ID and conversation ID. Restore requests include the friend’s user ID. Auto-restore is on by default on Android. Manual and scheduled runs can use a limited restore for eligible friends. Groups are excluded. You can turn this off in Settings.
 3. **GitHub** (`api.github.com`, `github.com`, and release download URLs) —
-   the app checks public releases for `Jon2G/TiktokStreakSaver` and can
+   the Android app checks public releases for `Jon2G/TiktokStreakSaver` and can
    download updates. It sends `User-Agent: TiktokStreakSaver/1.0`. It does
    not send your TikTok cookies, contact list, or messages to GitHub.
 

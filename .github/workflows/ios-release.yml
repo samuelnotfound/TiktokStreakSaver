@@ -11,10 +11,6 @@ on:
         required: true
         default: '1.0.0'
 
-env:
-  DOTNET_VERSION: '9.0.203'
-  PROJECT_PATH: 'src/TiktokStreakSaver/TiktokStreakSaver.csproj'
-
 jobs:
   build-ios:
     runs-on: macos-latest
@@ -25,25 +21,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Apply CI SDK pin
-        run: cp global.ci.json global.json
-
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: ${{ env.DOTNET_VERSION }}
-          global-json-file: global.json
-
-      - name: Verify .NET SDK
-        run: dotnet --info
-
-      - name: Install MAUI iOS workload
-        run: |
-          dotnet workload install maui-ios
-          dotnet workload list
-
-      - name: Install xcodegen
-        run: brew install xcodegen
+      - name: Prepare XcodeGen
+        timeout-minutes: 3
+        run: bash scripts/install-xcodegen-ci.sh
 
       - name: Install iOS signing certificate and profiles
         env:
@@ -58,12 +38,15 @@ jobs:
 
       - name: Resolve iOS release version
         id: version
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            VERSION="${{ github.event.inputs.version }}"
+            VERSION="$REQUESTED_VERSION"
           else
             VERSION="${GITHUB_REF_NAME#ios-v}"
           fi
+          [[ "$VERSION" =~ ^[0-9]+([.][0-9]+){0,2}$ ]] || exit 1
           TAG="ios-v${VERSION}"
           VERSION_CODE=$(python3 - <<PY
           parts = "$VERSION".split(".")
@@ -77,38 +60,17 @@ jobs:
           echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_OUTPUT"
           echo "iOS release: $TAG (version $VERSION, build $VERSION_CODE)"
 
-      - name: Build native StreakEngine & extension
+      - name: Build signed SwiftUI app and widget
         env:
           DEVELOPMENT_TEAM: ${{ secrets.IOS_DEVELOPMENT_TEAM }}
-          IOS_MAIN_PROFILE_NAME: ${{ env.IOS_MAIN_PROFILE_NAME }}
-          IOS_EXTENSION_PROFILE_NAME: ${{ env.IOS_EXTENSION_PROFILE_NAME }}
+          VERSION: ${{ steps.version.outputs.VERSION }}
+          VERSION_CODE: ${{ steps.version.outputs.VERSION_CODE }}
+          DEVICE_ONLY: '1'
+          SIGN_BUILD: '1'
         run: |
-          chmod +x src/ios/build.sh scripts/ensure-ios-native-built.sh
-          ./src/ios/build.sh
-
-      - name: Publish iOS IPA
-        env:
-          DEVELOPMENT_TEAM: ${{ secrets.IOS_DEVELOPMENT_TEAM }}
-        run: |
-          chmod +x scripts/sync-ios-provisioning-profiles.sh scripts/ensure-main-ios-profile.sh
-          ./scripts/sync-ios-provisioning-profiles.sh
-          ./scripts/ensure-main-ios-profile.sh
-          dotnet publish "$PROJECT_PATH" -f net9.0-ios -c Release \
-            -p:TargetFrameworks=net9.0-ios \
-            -p:ArchiveOnBuild=true \
-            -p:RuntimeIdentifier=ios-arm64 \
-            -p:DevelopmentTeam="$DEVELOPMENT_TEAM" \
-            -p:ApplicationDisplayVersion="${{ steps.version.outputs.VERSION }}" \
-            -p:ApplicationVersion="${{ steps.version.outputs.VERSION_CODE }}" \
-            -p:CodesignEntitlements=Platforms/iOS/Entitlements.plist \
-            -p:SkipIosNativeBuild=true \
-            -o ./artifacts/ios
-
-      - name: Collect IPA artifact
-        run: |
+          bash src/ios/build.sh
           mkdir -p release-out
-          find . -name "*.ipa" -maxdepth 6 -exec cp {} release-out/StreakSaver.ipa \;
-          ls -la release-out || true
+          cp src/ios/artifacts/StreakSaver.ipa release-out/StreakSaver.ipa
 
       - name: Update AltStore source JSON
         run: |

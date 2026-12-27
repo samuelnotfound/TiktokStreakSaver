@@ -5,9 +5,11 @@ on:
     branches: [main]
     paths:
       - 'src/ios/**'
+      - '!src/ios/**/*.md'
       - 'src/streak-dm/**'
       - 'PRIVACY.md'
       - 'scripts/build-messaging.py'
+      - 'scripts/install-xcodegen-ci.sh'
       - '.github/workflows/ios-build.yml'
 concurrency:
   group: ios-build-${{ github.ref }}
@@ -23,7 +25,8 @@ jobs:
         with:
           persist-credentials: false
       - name: Prepare XcodeGen
-        run: command -v xcodegen || brew install xcodegen
+        timeout-minutes: 3
+        run: bash scripts/install-xcodegen-ci.sh
       - name: Build and verify unsigned iPhone app
         env:
           DEVICE_ONLY: '1'
