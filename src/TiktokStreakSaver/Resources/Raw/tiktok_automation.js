@@ -7,6 +7,7 @@
     var isGroup = '[IsGroup]' === 'true';
     var peerId = '[PeerId]';
     var pinned = !isGroup && /^[1-9][0-9]{0,19}$/.test(peerId);
+    var byUsername = !isGroup && peerId === 'inbox';
     var verifiedRow = null;
     var verifiedChat = null;
     var found = false;
@@ -241,6 +242,12 @@
     // ── Username Detection ───────────────────────────────────────────────────
 
     var findCurrentChatUsername = function () {
+        if (byUsername) {
+            var handles = document.querySelectorAll('[data-e2e="chat-uniqueid"]');
+            if (handles.length === 1 && handles[0].getClientRects().length)
+                return (handles[0].textContent || '').trim().replace(/^@/, '');
+            if (handles.length > 1) return '';
+        }
         var chatHeader = document.querySelector('[data-e2e="chat-header"]') ||
             document.querySelector('[class*="ChatHeader"]') ||
             document.querySelector('[class*="chatHeader"]') ||
@@ -250,13 +257,16 @@
             var headerLink = chatHeader.querySelector('a[href*="/@"]');
             if (headerLink) {
                 var href = headerLink.getAttribute('href') || '';
-                var match = href.match(/\/@([^\/]+)/);
+                var match = href.match(/\/@([^\/?#]+)/);
                 return match ? match[1] : '';
             }
             log('[HEADER] ChatHeader found but no a[href*="/@"] link inside it');
         } else {
             log('[HEADER] No ChatHeader element found on page');
         }
+
+        // A profile link inside a received message is not the chat's identity.
+        if (byUsername) return '';
 
         // Fallback: any profile link in the chat panel area
         var links = document.querySelectorAll('[class*="StyledLink"]');
@@ -341,9 +351,10 @@
     // ── Message Input & Sending ──────────────────────────────────────────────
 
     var findMessageInput = function () {
-        if (pinned) {
+        if (pinned || byUsername) {
             var box = document.querySelector('[data-e2e="dm-new-chatbox"]');
-            return box && box.querySelector('[data-e2e="dm-new-input-editor"][contenteditable="true"], [data-e2e="dm-new-input-editor"] [contenteditable="true"]');
+            var input = box && box.querySelector('[data-e2e="dm-new-input-editor"][contenteditable="true"], [data-e2e="dm-new-input-editor"] [contenteditable="true"]');
+            if (pinned || input) return input;
         }
         var editor = document.querySelector('[class*="DraftEditor-editorContainer"] [contenteditable="true"]') ||
             document.querySelector('[class*="DraftEditor-root"] [contenteditable="true"]') ||
@@ -496,6 +507,12 @@
     };
 
     var verifiedOpen = function () {
+        if (byUsername) {
+            var active = document.querySelector('[data-e2e="dm-new-chatbox"]');
+            var chat = active && active.getAttribute('data-conv-id');
+            return location.origin === 'https://www.tiktok.com' && /^\/messages(\/|$)/.test(location.pathname) &&
+                (!chat || /^0:1:[1-9]\d*:[1-9]\d*$/.test(chat)) && isTargetUser(findCurrentChatUsername());
+        }
         if (!verifiedRow || !verifiedRow.isConnected || !isPeerRow(verifiedRow) ||
             verifiedRow.getAttribute('data-conv-id') !== verifiedChat) return false;
         var handles = document.querySelectorAll('[data-e2e="chat-uniqueid"]');
@@ -535,15 +552,20 @@
         var messageInput = findMessageInput();
 
         if (messageInput) {
-            if (pinned && (!verifiedOpen() || !messageInput.closest('[data-e2e="dm-new-chatbox"]') ||
+            if ((pinned || byUsername) && (!verifiedOpen() || (pinned && !messageInput.closest('[data-e2e="dm-new-chatbox"]')) ||
                 (messageInput.textContent || '').trim())) return reportError('Chat changed or contains a draft');
             log('[CHAT] Found message input, typing...');
             typeMessage(messageInput, function () {
-                if (pinned && (!verifiedOpen() || findMessageInput() !== messageInput ||
+                if ((pinned || byUsername) && (!verifiedOpen() || findMessageInput() !== messageInput ||
                     (messageInput.innerText || '').trim() !== message.trim()))
                     return reportError('Could not verify the account and message before sending');
                 sendMessage(messageInput);
-                setTimeout(reportSuccess, 1000);
+                setTimeout(function () {
+                    if (byUsername && (!verifiedOpen() || findMessageInput() !== messageInput ||
+                        (messageInput.textContent || '').trim()))
+                        return reportError('Send unconfirmed. Check TikTok before retrying.');
+                    reportSuccess();
+                }, 1000);
             });
         } else {
             log('[CHAT] Message input NOT found on page');
@@ -681,8 +703,10 @@
             }
 
             if (pinned) return openPeer(0);
+            if (byUsername && (location.origin !== 'https://www.tiktok.com' || !/^\/messages(\/|$)/.test(location.pathname)))
+                return reportError('Not on the TikTok inbox');
             log('[INIT] Starting automation initialization...');
-            dumpEnvironment();
+            if (!byUsername) dumpEnvironment();
             log('[INIT] Target user: ' + userName);
 
             // Pre-check: if the target chat is already open (e.g. when re-injecting between friends)
