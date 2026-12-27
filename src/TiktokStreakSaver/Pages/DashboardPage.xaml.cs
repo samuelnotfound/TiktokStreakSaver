@@ -175,7 +175,7 @@ public partial class DashboardPage : ContentPage
     {
         MasterRunButton.IsEnabled = true;
         MasterRunButton.Opacity = 1.0;
-        MasterRunButton.Text = runReady ? "Run Now" : "Login Required";
+        MasterRunButton.Text = runReady ? "Send now" : "Login Required";
     }
 
     private async Task RefreshSessionUiAsync(bool refreshProfile = false)
@@ -355,6 +355,58 @@ public partial class DashboardPage : ContentPage
         ApplyMessageEditorMode(GetIsRunInProgress());
     }
 
+    private string? _calendarState;
+    private void UpdateCalendar(List<StreakRunResult> history, int remaining, int enabled)
+    {
+        var now = DateTime.Now;
+        var complete = enabled > 0 && remaining == 0;
+        var key = $"{now.Date.Ticks}/{now.Hour}/{history.FirstOrDefault()?.RunTime.Ticks}/{history.Count}/{complete}";
+        if (_calendarState == key) return;
+        _calendarState = key;
+        Sky.Complete = complete;
+        Sky.Invalidate();
+        var days = history.Where(r => r.Success && r.FriendResults.Any(f => f.Success) && !r.IsTargetedRetry)
+            .Select(r => r.RunTime.Date).ToHashSet();
+        if (complete) days.Add(now.Date);
+        var end = days.Contains(now.Date) ? now.Date : now.Date.AddDays(-1);
+        int consecutive = 0;
+        while (days.Contains(end.AddDays(-consecutive))) consecutive++;
+        DaysLabel.Text = $"{consecutive} " + (consecutive == 1 ? "day" : "days") + " without a miss";
+        CalendarGrid.Children.Clear();
+        var culture = System.Globalization.CultureInfo.CurrentCulture.DateTimeFormat;
+        var first = now.Date.AddDays(-14 - ((int)now.DayOfWeek - (int)culture.FirstDayOfWeek + 7) % 7);
+        for (int i = 0; i < 21; i++)
+        {
+            var date = first.AddDays(i);
+            if (i < 7) CalendarGrid.Add(new Label { Text = culture.GetShortestDayName(date.DayOfWeek),
+                FontSize = 12, HorizontalTextAlignment = TextAlignment.Center, Opacity = .68 }, i, 0);
+            bool sent = days.Contains(date);
+            var label = new Label { Text = date.Day.ToString(), FontSize = 13,
+                FontAttributes = date == now.Date || sent ? FontAttributes.Bold : FontAttributes.None,
+                HorizontalTextAlignment = TextAlignment.Center, VerticalTextAlignment = TextAlignment.Center,
+                Opacity = date > now.Date ? .45 : 1 };
+            var cell = new Border
+            {
+                BackgroundColor = sent ? Color.FromArgb("#33FE2C55") : Colors.Transparent,
+                Stroke = Color.FromArgb("#FE2C55"), StrokeThickness = date == now.Date ? 1.5 : 0,
+                StrokeShape = new RoundRectangle { CornerRadius = 13 }, Content = label
+            };
+            SemanticProperties.SetDescription(cell, date.ToLongDateString() + (sent ? ", completed" : ""));
+            CalendarGrid.Add(cell, i % 7, 1 + i / 7);
+        }
+    }
+
+    private async void GoToMessage(object? sender, TappedEventArgs args)
+    {
+        await DashboardScrollView.ScrollToAsync(MessageEditor, ScrollToPosition.Center, true);
+        MessageEditor.Focus();
+    }
+
+    private void GoToSchedule(object? sender, TappedEventArgs args)
+    {
+        BottomNav.SelectTab(3);
+    }
+
     private void UpdateStatus()
     {
         var isScheduled = _settingsService.IsAutomationActive();
@@ -419,7 +471,20 @@ public partial class DashboardPage : ContentPage
             successPercent = (int)((double)sentToday / attemptedToday * 100);
         }
 
+        sentToday = currentEnabledFriends.Count(f => f.LastMessageSent?.Date == DateTime.Today ||
+            (f.IsGroup && f.LastGroupActivity >= ChatActivity.Midnight));
         int remainingToday = Math.Max(0, currentEnabledFriends.Count - sentToday);
+        ClockLabel.Text = DeviceClock.Time(DateTime.Now);
+        DailyHeadline.Text = currentEnabledFriends.Count == 0 ? "Add your first friend" :
+            remainingToday == 0 ? "Everyone is covered!" :
+            remainingToday == 1 ? "1 chat left today" : $"{remainingToday} chats left today";
+        TodayMessage.Text = _settingsService.GetRandomizeNormalMessages() ? "Random message" : _settingsService.GetMessageText();
+        RunClock.Text = _settingsService.IsScheduled() ? DeviceClock.Time(_settingsService.GetNextRunTime()) : "Set schedule";
+        var waiting = currentEnabledFriends.Where(f => !f.IsGroup && f.LastChatCheck >= ChatActivity.Midnight &&
+            f.LastReply < ChatActivity.Midnight && f.LastMessageSent?.Date == DateTime.Today).ToList();
+        ReplySummary.IsVisible = waiting.Count > 0;
+        ReplySummary.Text = "Waiting for replies at last check: " + string.Join(", ", waiting.Select(f => "@" + f.Username));
+        UpdateCalendar(history, remainingToday, currentEnabledFriends.Count);
         OverviewSentLabel.Text = sentToday.ToString();
         OverviewSuccessLabel.Text = ranToday ? $"{successPercent}%" : "--";
         OverviewRemainingLabel.Text = remainingToday.ToString();
@@ -436,6 +501,7 @@ public partial class DashboardPage : ContentPage
         IEnumerable<FriendConfig> enabledFriends)
     {
         var enabledIds = enabledFriends
+            .Where(friend => !friend.IsGroup)
             .Select(friend => friend.Id)
             .ToHashSet(StringComparer.Ordinal);
         var latestByFriend = new Dictionary<string, FriendMessageResult>(StringComparer.Ordinal);
@@ -520,15 +586,15 @@ public partial class DashboardPage : ContentPage
         }
 
         var friends = _settingsService.GetEnabledFriends();
-        if (friends.Count == 0)
+        if (!friends.Any(f => !f.IsGroup))
         {
-            await DisplayAlert("No Friends", "Please add at least one friend before running.", "OK");
+            await DisplayAlert("No enabled friends", "Enable a friend to send now. Groups are checked in the evening.", "OK");
             return;
         }
 
         var confirm = await DisplayAlert(
             "Run Now",
-            $"This will send your streak message to {friends.Count} friend{(friends.Count != 1 ? "s" : "")}. Continue?",
+            "Send to enabled friends who still need a message today? Groups are checked separately in the evening.",
             "Run", "Cancel");
         if (!confirm) return;
 

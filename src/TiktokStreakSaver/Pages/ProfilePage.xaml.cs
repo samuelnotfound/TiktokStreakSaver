@@ -106,7 +106,9 @@ public partial class ProfilePage : ContentPage
         {
             ScheduleSwitch.IsToggled = _settingsService.IsScheduled();
             FixedTimeSwitch.IsToggled = _settingsService.GetUseFixedTime();
-            ScheduleTimePicker.Time = new TimeSpan(
+            EveningPicker.Format = DeviceClock.Pattern;
+        EveningPicker.Time = TimeSpan.FromMinutes(_settingsService.GetEveningMinutes());
+        ScheduleTimePicker.Time = new TimeSpan(
                 _settingsService.GetFixedTimeHour(),
                 _settingsService.GetFixedTimeMinute(), 0);
         }
@@ -297,6 +299,7 @@ public partial class ProfilePage : ContentPage
 #if ANDROID
     private void RefreshClock()
     {
+        EveningPicker.Format = DeviceClock.Pattern;
         ScheduleTimePicker.Format = DeviceClock.Pattern;
         if (!LoginButton.IsVisible) UpdateVerifiedTime();
     }
@@ -375,6 +378,13 @@ public partial class ProfilePage : ContentPage
             TiktokStreakSaver.Platforms.Android.StreakScheduler.ScheduleNextRun(context);
         }
 #endif
+    }
+
+    private void OnEveningChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(TimePicker.Time) || _suppressScheduleUi || EveningPicker == null) return;
+        _settingsService.SetEveningMinutes((int)EveningPicker.Time.TotalMinutes);
+        Platforms.Android.StreakScheduler.UpdateEveningAlarm(Android.App.Application.Context);
     }
 
     private void OnTimePickerChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)

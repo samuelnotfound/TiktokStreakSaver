@@ -91,7 +91,7 @@
                           WidthRequest="22" HeightRequest="22"
                           HorizontalOptions="Center" VerticalOptions="Center"/>
                 </Border>
-                <Label x:Name="ProfileLabel" Text="Profile"
+                <Label x:Name="ProfileLabel" Text="Settings"
                        FontFamily="InterMedium" FontSize="12"
                        HorizontalOptions="Center"
                        TextColor="{AppThemeBinding Light={StaticResource Gray400}, Dark={StaticResource Gray500}}"/>

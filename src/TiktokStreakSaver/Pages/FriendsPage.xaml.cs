@@ -343,7 +343,7 @@ public partial class FriendsPage : ContentPage
             Flame.Bright or Flame.Gray => $"{badge!.Record!.Days} days",
             Flame.Ended when badge!.IsSaved => $"{badge.Record!.Days} days · Ended",
             Flame.Ended => $"{badge!.Record!.Days} days · " +
-                (badge.Record.CanRestore(now) ? "Restorable" : "Ended"),
+                (badge.Record.CanRestore(now) ? $"Restore by {DeviceClock.WithDate(ChatActivity.Local(badge.Record.RestoreUntil))}" : "Ended"),
             Flame.None => "No streak",
             _ => _lookup == null ? "Unavailable" : "Checking…"
         };
@@ -568,6 +568,15 @@ public partial class FriendsPage : ContentPage
             : friend.LastMessageSent.HasValue
                 ? $"Last sent: {DeviceClock.WithDate(friend.LastMessageSent.Value)}"
                 : "Never sent";
+        if (friend.ConsecutiveFailures == 0 && friend.LastChatCheck >= ChatActivity.Midnight)
+        {
+            if (friend.IsGroup)
+                healthText = friend.LastGroupActivity >= ChatActivity.Midnight ? "Active today" : "Quiet at last check";
+            else if (friend.LastReply >= ChatActivity.Midnight)
+                healthText = $"Replied today, {DeviceClock.Time(ChatActivity.Local(friend.LastReply))}";
+            else if (friend.LastMessageSent?.Date == DateTime.Today)
+                healthText = $"Waiting for a reply / Sent {DeviceClock.Time(friend.LastMessageSent.Value)}";
+        }
         var healthRow = new Grid { ColumnSpacing = 6,
             ColumnDefinitions = { new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Star) } };
         healthRow.Children.Add(new Ellipse
@@ -637,7 +646,21 @@ public partial class FriendsPage : ContentPage
 #endif
         var divider = new BoxView { HeightRequest = 1 };
         divider.SetAppThemeColor(BoxView.ColorProperty, GetThemeColor("BorderColorLight"), GetThemeColor("BorderColorDark"));
-        return new VerticalStackLayout { Children = { divider, grid } };
+        var initial = string.IsNullOrWhiteSpace(displayName) ? "?" :
+            System.Globalization.StringInfo.GetNextTextElement(displayName.Trim()).ToUpperInvariant();
+        var colors = new[] { "#FFD2BC", "#FFE39D", "#B7E9D1", "#C1DBFF", "#DAD0FF", "#FFC8DD" };
+        var row = new Grid { ColumnDefinitions = { new ColumnDefinition(46), new ColumnDefinition(GridLength.Star) } };
+        row.Children.Add(new Border
+        {
+            WidthRequest = 38, HeightRequest = 38, VerticalOptions = LayoutOptions.Start, Margin = new Thickness(0,14,6,0),
+            StrokeThickness = 0, StrokeShape = new RoundRectangle { CornerRadius = 19 },
+            BackgroundColor = Color.FromArgb(colors[initial[0] % colors.Length]),
+            Content = new Label { Text = initial, FontSize = 16, FontAttributes = FontAttributes.Bold,
+                TextColor = Color.FromArgb("#3B2730"), VerticalTextAlignment = TextAlignment.Center,
+                HorizontalTextAlignment = TextAlignment.Center }
+        });
+        row.Add(grid,1,0);
+        return new VerticalStackLayout { Children = { divider, row } };
     }
 
     // ─── Mode switching ──────────────────────────────────────────────────────

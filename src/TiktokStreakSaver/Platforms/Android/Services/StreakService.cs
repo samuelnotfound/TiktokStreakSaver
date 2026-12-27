@@ -48,6 +48,10 @@ public class StreakService : Service
     /// </summary>
     public static bool IsRunning => _isRunning;
 
+    private static int _pendingEvening;
+    internal static void RequestEveningCheck() => System.Threading.Interlocked.Exchange(ref _pendingEvening, 1);
+    private bool _evening;
+    private readonly List<string> _reminders = new();
     private int _cooldownSkippedCount = 0;
     private CancellationTokenSource? _restoreRun;
     private string? _restoreSummary;
@@ -119,6 +123,8 @@ public class StreakService : Service
             _isRunning = true;
         }
 
+        _evening = intent?.Action == StreakScheduler.EveningAction;
+        _reminders.Clear();
         var targetIds = intent?.GetStringExtra(StreakScheduler.ExtraTargetFriendIds);
         _targetFriendIds = string.IsNullOrWhiteSpace(targetIds)
             ? null
@@ -379,7 +385,8 @@ public class StreakService : Service
 
             foreach (var friend in allEnabled)
             {
-                if (!isTargetedRetry &&
+                if (!_evening && friend.IsGroup) continue;
+                if (!_evening && !isTargetedRetry &&
                     friend.LastMessageSent.HasValue &&
                     friend.LastMessageSent.Value.Date == today)
                 {
@@ -413,7 +420,7 @@ public class StreakService : Service
 
             // The send cooldown is independent of restoration. Respect targeted
             // retries and never include a disabled friend or a group chat.
-            var autoRestore = _settingsService?.GetAutoRestore() == true;
+            var autoRestore = !_evening && _settingsService?.GetAutoRestore() == true;
             var direct = allEnabled.Where(f => !f.IsGroup).ToList();
             if (autoRestore && direct.Count != 0)
             {
@@ -445,13 +452,14 @@ public class StreakService : Service
                     : isTargetedRetry
                         ? "No matching enabled retry targets"
                     : "No friends configured";
-                CompleteService(_cooldownSkippedCount > 0, msg);
+                CompleteService(_cooldownSkippedCount > 0 || allEnabled.Any(f => f.IsGroup), msg);
                 return;
             }
 
             if (!NetworkConnectivity.HasWifiOrCellularInternet(this))
             {
-                CompleteSkippedNoNetwork();
+                if (_evening) CompleteService(false, "Evening check offline");
+                else CompleteSkippedNoNetwork();
                 return;
             }
 
@@ -465,11 +473,6 @@ public class StreakService : Service
                 UpdateNotification($"Checking {label}", done, _friendsToProcess.Count);
                 string status;
                 var held = settings.HasPendingSend(friend.Id);
-                if (held && !isTargetedRetry)
-                {
-                    status = "unconfirmed";
-                }
-                else
                 {
                     var match = await native.PrepareAsync(friend);
                     if (_isCancelRequested) return;
@@ -484,12 +487,46 @@ public class StreakService : Service
                     {
                         var old = friend.Username;
                         if (settings.SaveIdentity(friend, match.Peer, match.Handle))
+                        {
                             _renames.Add($"@{old} \u2192 @{friend.Username}");
+                            current = settings.GetEnabledFriends().Find(f => f.Id == friend.Id);
+                            if (current == null) status = "account";
+                        }
                         else status = "account";
                     }
                     if (status == "ok" && !friend.IsGroup && friend.TikTokId == null &&
                         settings.GetFriendsList().Any(f => !f.IsGroup && f.Id != friend.Id && f.TikTokId == match.Peer))
                         status = "duplicate";
+                    if (status == "ok" && current != null)
+                    {
+                        var activity = native.Activity;
+                        var midnight = ChatActivity.Midnight;
+                        current.LastReply = activity.Theirs;
+                        current.LastGroupActivity = activity.Last;
+                        current.LastChatCheck = DateTimeOffset.Now.ToUnixTimeSeconds();
+                        if (activity.Mine >= midnight)
+                        {
+                            current.LastMessageSent = ChatActivity.Local(activity.Mine);
+                            settings.SetPendingSend(friend.Id, false);
+                        }
+                        settings.UpdateFriend(current);
+                        if (_evening && !friend.IsGroup)
+                        {
+                            if (activity.CanStillRestore(current.LastChatCheck))
+                                _reminders.Add($"{label} restore by {DeviceClock.WithDate(ChatActivity.Local(activity.RestoreUntil))}");
+                            else if (activity.Waiting(midnight)) _reminders.Add($"{label} has not replied");
+                            AppLog("CHECK", label, "Evening check completed");
+                            continue;
+                        }
+                        if (activity.AlreadyActive(friend.IsGroup, midnight) ||
+                            (friend.IsGroup && current.LastMessageSent?.Date == DateTime.Today))
+                        {
+                            AppLog("SKIP", label, friend.IsGroup ? "Group active today" : "Already sent today");
+                            _cooldownSkippedCount++;
+                            continue;
+                        }
+                        if (held && !isTargetedRetry) status = "unconfirmed";
+                    }
                     if (status == "ok")
                     {
                         var text = NextMessage();
@@ -507,6 +544,12 @@ public class StreakService : Service
                     }
                 }
 
+                if (_evening && !friend.IsGroup)
+                {
+                    _reminders.Add($"Could not check {label}");
+                    AppLog("CHECK", label, NativeMessenger.Explain(status));
+                    continue;
+                }
                 var success = status == "ok";
                 var error = success ? null : NativeMessenger.Explain(status);
                 var saved = settings.GetFriendsList().Find(f => f.Id == friend.Id);
@@ -518,6 +561,7 @@ public class StreakService : Service
                         saved.SuccessCount++;
                         saved.ConsecutiveFailures = 0;
                         saved.LastMessageSent = DateTime.Now;
+                        if (saved.IsGroup) saved.LastGroupActivity = DateTimeOffset.Now.ToUnixTimeSeconds();
                     }
                     else
                     {
@@ -543,7 +587,7 @@ public class StreakService : Service
                 if (status == "login" || !success && !settings.GetSkipUnreachableUsers()) break;
             }
             var sent = _runResult!.FriendResults.Count(r => r.Success);
-            CompleteService(sent == _friendsToProcess.Count, $"{sent} of {_friendsToProcess.Count} messages confirmed");
+            CompleteService(sent == _runResult.FriendResults.Count, $"{sent} messages confirmed");
         }
         catch (Exception ex)
         {
@@ -649,6 +693,14 @@ public class StreakService : Service
 
             StopForeground(StopForegroundFlags.Remove);
             StopSelf();
+            if (System.Threading.Interlocked.Exchange(ref _pendingEvening, 0) == 1 &&
+                _settingsService?.IsScheduled() == true && !_isCancelRequested)
+            {
+                var next = new Intent(this, typeof(StreakService));
+                next.SetAction(StreakScheduler.EveningAction);
+                if (Build.VERSION.SdkInt >= BuildVersionCodes.O) StartForegroundService(next);
+                else StartService(next);
+            }
         }
     }
 
@@ -663,7 +715,7 @@ public class StreakService : Service
                 _runResult.Success = success;
                 _runResult.ErrorMessage = success ? null : message;
                 _settingsService.AddRunResult(_runResult);
-                _settingsService.SetLastRunTime(DateTime.Now);
+                if (!_evening) _settingsService.SetLastRunTime(DateTime.Now);
             }
 
             // Show completion notification
@@ -699,6 +751,9 @@ public class StreakService : Service
             string finalText = summaryParts.Count > 0
                 ? $"Done: {string.Join(", ", summaryParts)}"
                 : $"Stopped: {message}";
+            if (_evening)
+                finalText = (_reminders.Count > 0 ? string.Join(" / ", _reminders) : "Evening check complete") +
+                    (totalAttempted > 0 ? $" - {successCount} group messages confirmed" : "");
             if (_restoreSummary != null) finalText += $" · {_restoreSummary}";
             if (_renames.Count > 0) finalText += $" · Username changed: {string.Join(", ", _renames)}";
 
@@ -718,7 +773,7 @@ public class StreakService : Service
             // Re-arm the scheduler if scheduling is enabled. Either:
             //   - everything succeeded → normal next-run slot, retry counter reset
             //   - anything failed → 1-hour retry (up to MaxRetriesPerDay), then normal slot
-            if (_settingsService?.IsScheduled() == true)
+            if (!_evening && _settingsService?.IsScheduled() == true)
             {
                 bool allSucceeded = success
                     && (_runResult?.FriendResults.Count == 0
@@ -752,6 +807,14 @@ public class StreakService : Service
 
             StopForeground(StopForegroundFlags.Remove);
             StopSelf();
+            if (System.Threading.Interlocked.Exchange(ref _pendingEvening, 0) == 1 &&
+                _settingsService?.IsScheduled() == true && !_isCancelRequested)
+            {
+                var next = new Intent(this, typeof(StreakService));
+                next.SetAction(StreakScheduler.EveningAction);
+                if (Build.VERSION.SdkInt >= BuildVersionCodes.O) StartForegroundService(next);
+                else StartService(next);
+            }
         }
     }
 

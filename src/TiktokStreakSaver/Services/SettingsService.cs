@@ -25,6 +25,9 @@ public class SettingsService
     internal void SetPendingSend(string id, bool pending) =>
         _storage.SetLong("pending_send_" + id, pending ? DateTime.Today.Ticks : 0);
 
+    internal int GetEveningMinutes() => (int)Math.Clamp(_storage.GetLong("evening_minutes", 1200), 0L, 1439L);
+    internal void SetEveningMinutes(int minutes) => _storage.SetLong("evening_minutes", minutes);
+
     public bool GetAutoRestore() => _storage.GetBool("auto_restore", true);
     public void SetAutoRestore(bool enabled) => _storage.SetBool("auto_restore", enabled);
 

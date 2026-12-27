@@ -20,6 +20,9 @@ public class FriendConfig
     // Local binding survives handle changes, cache eviction and sign-in refresh.
     public string? TikTokId { get; set; }
     public string? PreviousUsername { get; set; }
+    public long LastReply { get; set; }
+    public long LastGroupActivity { get; set; }
+    public long LastChatCheck { get; set; }
     public long HandleCheckedAt { get; set; }
 #endif
 

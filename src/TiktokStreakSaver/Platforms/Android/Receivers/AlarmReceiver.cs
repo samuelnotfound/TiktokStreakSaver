@@ -16,10 +16,21 @@ public class AlarmReceiver : BroadcastReceiver
     {
         if (context == null || intent == null) return;
 
-        if (intent.Action == ActionStreakAlarm)
+        if (intent.Action == ActionStreakAlarm || intent.Action == StreakScheduler.EveningAction)
         {
             var serviceIntent = new Intent(context, typeof(StreakService));
 
+            if (intent.Action == StreakScheduler.EveningAction)
+            {
+                if (!new TiktokStreakSaver.Services.SettingsService().IsScheduled()) return;
+                StreakScheduler.UpdateEveningAlarm(context);
+                serviceIntent.SetAction(StreakScheduler.EveningAction);
+                if (StreakService.IsRunning)
+                {
+                    StreakService.RequestEveningCheck();
+                    return;
+                }
+            }
             if (Build.VERSION.SdkInt >= BuildVersionCodes.O)
                 context.StartForegroundService(serviceIntent);
             else

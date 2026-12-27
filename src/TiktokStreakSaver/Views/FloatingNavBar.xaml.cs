@@ -132,7 +132,7 @@ public partial class FloatingNavBar : ContentView
         }
     }
 
-    private void SelectTab(int index)
+    internal void SelectTab(int index)
     {
         if (index < 0 || index >= TabNames.Length || TabNames[index] == CurrentTab) return;
         var bar = Shell.Current.CurrentItem;

@@ -15,6 +15,29 @@ namespace TiktokStreakSaver.Platforms.Android;
 [Microsoft.Maui.Controls.Internals.Preserve(AllMembers = true)]
 public static class StreakScheduler
 {
+    public const string EveningAction = AppConstants.PackageName + ".EVENING_CHECK";
+
+    public static void UpdateEveningAlarm(Context context)
+    {
+        var manager = (AlarmManager?)context.GetSystemService(Context.AlarmService);
+        if (manager == null) return;
+        var intent = new Intent(context, typeof(AlarmReceiver));
+        intent.SetAction(EveningAction);
+        var pending = PendingIntent.GetBroadcast(context, AlarmRequestCode + 2, intent,
+            PendingIntentFlags.UpdateCurrent | PendingIntentFlags.Immutable);
+        if (pending == null) return;
+        manager.Cancel(pending);
+        var settings = new SettingsService();
+        if (!settings.IsScheduled()) return;
+        var time = DateTime.Today.AddMinutes(settings.GetEveningMinutes());
+        if (time <= DateTime.Now) time = time.AddDays(1);
+        var millis = new DateTimeOffset(time).ToUnixTimeMilliseconds();
+        if (Build.VERSION.SdkInt < BuildVersionCodes.S || manager.CanScheduleExactAlarms())
+            manager.SetExactAndAllowWhileIdle(AlarmType.RtcWakeup, millis, pending);
+        else
+            manager.SetAndAllowWhileIdle(AlarmType.RtcWakeup, millis, pending);
+    }
+
     public const string ExtraTargetFriendIds = "target_friend_ids";
     private const int AlarmRequestCode = 1001;
 
@@ -35,6 +58,7 @@ public static class StreakScheduler
 
         ScheduleAt(context, nextRunTime, useFixedTime ? "fixed" : "interval");
         settingsService.SetScheduled(true);
+        UpdateEveningAlarm(context);
     }
 
     /// <summary>
@@ -44,6 +68,7 @@ public static class StreakScheduler
     {
         ScheduleAt(context, DateTime.Now.AddHours(1), "retry");
         new SettingsService().SetScheduled(true);
+        UpdateEveningAlarm(context);
     }
 
     /// <summary>
@@ -223,6 +248,7 @@ public static class StreakScheduler
 
         var settingsService = new SettingsService();
         settingsService.SetScheduled(false);
+        UpdateEveningAlarm(context);
         settingsService.ClearStoredNextScheduledRun();
 
         System.Diagnostics.Debug.WriteLine("StreakScheduler: Schedule cancelled");
@@ -241,6 +267,7 @@ public static class StreakScheduler
         {
             CancelSchedule(context);
             settingsService.SetScheduled(true);
+            UpdateEveningAlarm(context);
         }
 
         var serviceIntent = new Intent(context, typeof(StreakService));

@@ -14,7 +14,7 @@
         <ScrollView>
             <VerticalStackLayout x:Name="PageBody" Padding="20" Spacing="16">
 
-                <Label Text="Profile" Margin="0,8,0,2" Style="{StaticResource PageTitleLabel}"/>
+                <Label Text="Settings" Margin="0,8,0,2" Style="{StaticResource PageTitleLabel}"/>
 
                 <Border Style="{StaticResource SectionCard}">
                     <VerticalStackLayout Spacing="16">
@@ -234,6 +234,14 @@
                                         Toggled="OnFixedTimeToggled"/>
                             </Grid>
 
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                <VerticalStackLayout VerticalOptions="Center">
+                                    <Label Text="Evening check" Style="{StaticResource ControlTitleLabel}"/>
+                                    <Label Text="Remind me about missing replies. Send to enabled groups only if quiet all day."
+                                           Style="{StaticResource DataLabel}"/>
+                                </VerticalStackLayout>
+                                <TimePicker Grid.Column="1" x:Name="EveningPicker" PropertyChanged="OnEveningChanged"/>
+                            </Grid>
                             <VerticalStackLayout x:Name="TimePickerRow" IsVisible="False" Spacing="8">
                                 <Grid ColumnDefinitions="*, Auto" ColumnSpacing="16">
                                     <Label Text="Run at" VerticalOptions="Center"

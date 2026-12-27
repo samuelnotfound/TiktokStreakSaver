@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using TiktokStreakSaver.Models;
+using TiktokStreakSaver.Services;
 
 namespace TiktokStreakSaver.Platforms.Android.Services;
 
@@ -29,6 +30,7 @@ internal sealed class NativeMessenger : IDisposable
         if (_session != null) _handle = Open(cookies);
     }
 
+    internal ChatActivity Activity { get; private set; }
     internal bool Connected => _handle != IntPtr.Zero && Streaks.StreakApi.SessionFrom(Cookies()) == _session;
 
     internal async Task<(string Status, string Peer, string Handle)> PrepareAsync(FriendConfig friend)
@@ -39,11 +41,12 @@ internal sealed class NativeMessenger : IDisposable
         var result = await Task.Run(() => Marshal.PtrToStringUTF8(
             Prepare(_handle, name.Trim(), friend.TikTokId ?? "", friend.IsGroup ? 1 : 0)));
         var fields = result?.Split('|');
-        if (fields is ["ok", var id, var handle])
+        if (fields is ["ok", var id, var handle, ..] && ChatActivity.TryParse(fields, out var activity))
         {
             if (!friend.IsGroup && (!Streaks.StreakRecord.IsId(id) ||
                 (friend.TikTokId != null ? friend.TikTokId != id : !name.Equals(handle, StringComparison.OrdinalIgnoreCase))))
                 return ("account", "", "");
+            Activity = activity;
             return ("ok", id, handle);
         }
         return (result ?? "incomplete", "", "");

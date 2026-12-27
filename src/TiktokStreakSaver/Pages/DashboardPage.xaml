@@ -15,14 +15,16 @@
             <ScrollView x:Name="DashboardScrollView">
             <VerticalStackLayout x:Name="PageBody" Padding="20" Spacing="16">
 
-                <!-- ─── Header ─── -->
-                <Grid ColumnDefinitions="*, Auto" ColumnSpacing="12" Margin="0,8,0,2">
+
+                <Grid HeightRequest="212" Margin="-20,-20,-20,0" IsClippedToBounds="True">
+                    <views:DayScene x:Name="Sky" BackgroundColor="{AppThemeBinding Light={StaticResource PageBackgroundLight}, Dark={StaticResource OffBlack}}"/>
+                    <Grid ColumnDefinitions="*, Auto" ColumnSpacing="12" Margin="20,16" VerticalOptions="Start">
                     <VerticalStackLayout Grid.Column="0" Spacing="2">
                         <Label x:Name="GreetingLabel"
                                Text="Home"
-                               Style="{StaticResource PageTitleLabel}"
+                               Style="{StaticResource PageTitleLabel}" FontSize="21" TextColor="White"
                                HorizontalOptions="Start"/>
-                        <Label Text="Streak Saver" Style="{StaticResource DataLabel}"/>
+                        <Label x:Name="ClockLabel" TextColor="White" FontFamily="InterSemiBold" FontSize="14"/>
                     </VerticalStackLayout>
 
                     <Grid Grid.Column="1" WidthRequest="44" HeightRequest="44" VerticalOptions="Center">
@@ -43,10 +45,43 @@
                                Aspect="Uniform" WidthRequest="22" HeightRequest="22"
                                HorizontalOptions="Center" VerticalOptions="Center"/>
                     </Grid>
+                    </Grid>
                 </Grid>
+                <Label x:Name="DailyHeadline" FontFamily="InterSemiBold" FontSize="23" HorizontalTextAlignment="Center"/>
+                <HorizontalStackLayout HorizontalOptions="Center" Spacing="10">
+                    <Border Padding="12,8" StrokeThickness="0" StrokeShape="RoundRectangle 14" BackgroundColor="#1CFE2C55">
+                        <Label x:Name="TodayMessage" FontSize="14" MaxLines="1" MaximumWidthRequest="145" LineBreakMode="TailTruncation"/>
+                        <Border.GestureRecognizers><TapGestureRecognizer Tapped="GoToMessage"/></Border.GestureRecognizers>
+                    </Border>
+                    <Border Padding="12,8" StrokeThickness="0" StrokeShape="RoundRectangle 14" BackgroundColor="#1CFE2C55">
+                        <Label x:Name="RunClock" FontSize="14"/>
+                        <Border.GestureRecognizers><TapGestureRecognizer Tapped="GoToSchedule"/></Border.GestureRecognizers>
+                    </Border>
+                </HorizontalStackLayout>
+                <Label x:Name="ReplySummary" Style="{StaticResource DataLabel}" IsVisible="False"/>
+                <Label x:Name="DaysLabel" FontFamily="InterSemiBold" FontSize="17" Margin="0,6,0,0"/>
+                <Grid x:Name="CalendarGrid" RowDefinitions="20,30,30,30" ColumnDefinitions="*,*,*,*,*,*,*" RowSpacing="4"/>
 
                 <!-- ═══ Run Overview ═══ -->
                 <VerticalStackLayout Spacing="16">
+
+                    <Grid x:Name="RunButtonsContainer"
+                          RowDefinitions="Auto,Auto">
+                        <Button x:Name="MasterRunButton"
+                                Text="Run Now" Style="{StaticResource FilledAction}" MinimumHeightRequest="56" FontSize="16"
+                                Clicked="OnMasterRunClicked"/>
+                        <Button x:Name="RetryFailedButton"
+                                Grid.Row="1"
+                                Text="Retry Failed"
+                                IsVisible="False" Margin="0,8,0,0" Style="{StaticResource TonalAction}"
+                                Clicked="OnRetryFailedClicked"/>
+                    </Grid>
+
+                    <Button x:Name="StopServiceButton"
+                            Text="Stop Processing"
+                            IsVisible="False" Style="{StaticResource FilledAction}"
+                            BackgroundColor="#BA1A1A" TextColor="White"
+                            Clicked="OnStopServiceClicked"/>
 
                     <!-- Daily Automation Progress -->
                     <Border Style="{StaticResource SectionCard}" StrokeThickness="0"
@@ -89,24 +124,6 @@
                                 Style="{StaticResource TonalAction}"
                                 Clicked="OnRequestNotificationClicked"/>
                     </VerticalStackLayout>
-
-                    <Grid x:Name="RunButtonsContainer"
-                          RowDefinitions="Auto,Auto">
-                        <Button x:Name="MasterRunButton"
-                                Text="Run Now" Style="{StaticResource FilledAction}" MinimumHeightRequest="56" FontSize="16"
-                                Clicked="OnMasterRunClicked"/>
-                        <Button x:Name="RetryFailedButton"
-                                Grid.Row="1"
-                                Text="Retry Failed"
-                                IsVisible="False" Margin="0,8,0,0" Style="{StaticResource TonalAction}"
-                                Clicked="OnRetryFailedClicked"/>
-                    </Grid>
-
-                    <Button x:Name="StopServiceButton"
-                            Text="Stop Processing"
-                            IsVisible="False" Style="{StaticResource FilledAction}"
-                            BackgroundColor="#BA1A1A" TextColor="White"
-                            Clicked="OnStopServiceClicked"/>
 
                     <!-- Run Configuration Card -->
                     <Border Style="{StaticResource SectionCard}">
