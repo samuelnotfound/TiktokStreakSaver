@@ -41,6 +41,7 @@ public partial class DashboardPage : ContentPage
         MainThread.BeginInvokeOnMainThread(async () =>
         {
             await RefreshSessionUiAsync();
+            _ = Platforms.Android.Services.AutoStreakImport.RefreshAsync(_settingsService);
             ApplyMessageEditorMode(GetIsRunInProgress());
         });
     }
@@ -65,6 +66,7 @@ public partial class DashboardPage : ContentPage
     {
         base.OnAppearing();
         _isAppInForeground = true;
+        _ = Platforms.Android.Services.AutoStreakImport.RefreshAsync(_settingsService);
         SessionState.Changed -= OnSessionStateChanged;
         SessionState.Changed += OnSessionStateChanged;
 

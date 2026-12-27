@@ -51,6 +51,7 @@ public class StreakService : Service
     private static int _pendingEvening;
     internal static void RequestEveningCheck() => System.Threading.Interlocked.Exchange(ref _pendingEvening, 1);
     private bool _evening;
+    private bool _scheduledRun;
     private readonly List<string> _reminders = new();
     private int _cooldownSkippedCount = 0;
     private CancellationTokenSource? _restoreRun;
@@ -124,6 +125,7 @@ public class StreakService : Service
         }
 
         _evening = intent?.Action == StreakScheduler.EveningAction;
+        _scheduledRun = _evening || intent?.Action == AppConstants.ActionStreakAlarm;
         _reminders.Clear();
         var targetIds = intent?.GetStringExtra(StreakScheduler.ExtraTargetFriendIds);
         _targetFriendIds = string.IsNullOrWhiteSpace(targetIds)
@@ -372,6 +374,19 @@ public class StreakService : Service
             ClearLogs();
 
             _friendsToProcess = new List<FriendConfig>();
+
+            if (_scheduledRun && !isTargetedRetry && _settingsService?.IsScheduled() == true &&
+                NetworkConnectivity.HasWifiOrCellularInternet(this))
+            {
+                UpdateNotification("Looking for new streaks", 0, 0);
+                await AutoStreakImport.RefreshAsync(_settingsService);
+                if (_isCancelRequested) return;
+                if (!_settingsService.IsScheduled())
+                {
+                    CompleteService(false, "Scheduled runs are off.");
+                    return;
+                }
+            }
 
             var allEnabled = _settingsService?.GetEnabledFriends() ?? new List<FriendConfig>();
             if (isTargetedRetry)

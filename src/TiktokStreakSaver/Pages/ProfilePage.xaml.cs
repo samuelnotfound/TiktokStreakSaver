@@ -59,6 +59,8 @@ public partial class ProfilePage : ContentPage
         base.OnAppearing();
 #if ANDROID
         _profileVisible = true;
+        AndroidTikTokAccount.Updated -= OnProfileUpdated;
+        AndroidTikTokAccount.Updated += OnProfileUpdated;
         DeviceClock.Changed -= RefreshClock;
         DeviceClock.Changed += RefreshClock;
         ScheduleTimePicker.Format = DeviceClock.Pattern;
@@ -147,6 +149,7 @@ public partial class ProfilePage : ContentPage
         SessionState.Changed -= OnSessionStateChanged;
 #if ANDROID
         _profileVisible = false;
+        AndroidTikTokAccount.Updated -= OnProfileUpdated;
         DeviceClock.Changed -= RefreshClock;
         _accountProfileCts?.Cancel();
         _accountProfileCts = null;
@@ -165,6 +168,11 @@ public partial class ProfilePage : ContentPage
         AccountProfileStatus.Text = status;
         AccountProfileStatus.IsVisible = true;
         AccountRefreshButton.IsVisible = retry;
+    }
+
+    private void OnProfileUpdated()
+    {
+        if (_profileVisible) _ = RefreshTikTokAccountAsync();
     }
 
     private async Task RefreshTikTokAccountAsync(bool refresh = false)

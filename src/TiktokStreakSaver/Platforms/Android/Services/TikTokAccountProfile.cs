@@ -47,6 +47,25 @@ internal static class AndroidTikTokAccount
     // Both tabs use the same short-lived, in-memory result. Never cache the cookie.
     private static (string Scope, DateTime Expires, TikTokAccountProfile Profile)? _cached;
     internal static void Clear() => _cached = null;
+    internal static event Action? Updated;
+
+    internal static string? SessionScope() => Session() is { } session ?
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(session))) : null;
+
+    internal static async Task RememberAsync(string scope, DirectoryProfile profile)
+    {
+        if (!IsHandle(profile.Username) || SessionScope() != scope) return;
+        byte[]? image = null;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        try { image = await DownloadPhotoAsync(profile.Avatar, timeout.Token); }
+        catch (Exception) { /* Keep the last verified picture for this session. */ }
+        if (SessionScope() != scope) return;
+        var old = _cached is { } prior && prior.Scope == scope ? prior.Profile : null;
+        var name = string.IsNullOrWhiteSpace(profile.Name) ? old?.DisplayName ?? profile.Username : profile.Name;
+        _cached = (scope, DateTime.UtcNow.AddHours(6), new(profile.Username, name, image ?? old?.Photo));
+        Updated?.Invoke();
+    }
+
     internal static bool HasSession => Session() != null;
 
     private static bool IsHandle(string value) => value.Length is > 0 and <= 64 &&
@@ -148,6 +167,8 @@ internal static class AndroidTikTokAccount
         }
         token.ThrowIfCancellationRequested();
         if (Session() != session) return null;
+        if (image == null && _cached is { } prior && prior.Scope == scope && prior.Profile.Photo != null)
+            return prior.Profile;
         var account = new TikTokAccountProfile(handle, string.IsNullOrWhiteSpace(name) ? handle : name, image);
         _cached = (scope, DateTime.UtcNow.AddMinutes(5), account);
         return account;

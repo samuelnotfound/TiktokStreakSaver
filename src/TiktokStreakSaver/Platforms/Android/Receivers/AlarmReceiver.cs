@@ -19,12 +19,12 @@ public class AlarmReceiver : BroadcastReceiver
         if (intent.Action == ActionStreakAlarm || intent.Action == StreakScheduler.EveningAction)
         {
             var serviceIntent = new Intent(context, typeof(StreakService));
+            serviceIntent.SetAction(intent.Action);
 
             if (intent.Action == StreakScheduler.EveningAction)
             {
                 if (!new TiktokStreakSaver.Services.SettingsService().IsScheduled()) return;
                 StreakScheduler.UpdateEveningAlarm(context);
-                serviceIntent.SetAction(StreakScheduler.EveningAction);
                 if (StreakService.IsRunning)
                 {
                     StreakService.RequestEveningCheck();

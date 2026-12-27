@@ -34,7 +34,7 @@ public partial class FriendsPage : ContentPage
         {
             await RefreshLoginBannerAsync();
 #if ANDROID
-            await RefreshStreaksAsync();
+            await SyncStreaksAsync();
 #endif
         });
     }
@@ -68,7 +68,7 @@ public partial class FriendsPage : ContentPage
         _statusTimer.Start();
         OnStatusTimerTick(null, EventArgs.Empty);
 #if ANDROID
-        await RefreshStreaksAsync();
+        await SyncStreaksAsync();
 #endif
     }
 
@@ -125,10 +125,23 @@ public partial class FriendsPage : ContentPage
 
     private void OnRefreshFlames(object? sender, EventArgs e) => OnRefreshing(sender, e);
 
+    private async Task SyncStreaksAsync(bool force = false)
+    {
+        if (_lastIsRunning || _importScan != null) return;
+        AutoImportStatus.IsVisible = !_isGroupMode && TikTokWebViewHelper.HasValidSessionCookie();
+        AutoImportStatus.Text = "Checking for new streaks…";
+        var status = await Platforms.Android.Services.AutoStreakImport.RefreshAsync(_settingsService, force);
+        if (_statusTimer == null) return;
+        AutoImportStatus.Text = status ?? "";
+        AutoImportStatus.IsVisible = !_isGroupMode && status != null;
+        LoadLists(reuseRows: true);
+        await RefreshStreaksAsync(checkNames: force);
+    }
+
     private async void OnRefreshing(object? sender, EventArgs e)
     {
 #if ANDROID
-        await RefreshStreaksAsync(checkNames: true);
+        await SyncStreaksAsync(force: true);
 #else
         LoadLists();
         await Task.CompletedTask;
@@ -669,6 +682,7 @@ public partial class FriendsPage : ContentPage
     {
         if (!_isGroupMode) return;
         _isGroupMode = false;
+        AutoImportStatus.IsVisible = !string.IsNullOrEmpty(AutoImportStatus.Text);
 #if ANDROID
         ImportTikTokButton.IsVisible = true;
 #endif
@@ -686,6 +700,7 @@ public partial class FriendsPage : ContentPage
     {
         if (_isGroupMode) return;
         _isGroupMode = true;
+        AutoImportStatus.IsVisible = false;
         ImportTikTokButton.IsVisible = false;
 
         GroupsModeTabBorder.BackgroundColor = GetThemeColor("Primary", "#FE2C55");

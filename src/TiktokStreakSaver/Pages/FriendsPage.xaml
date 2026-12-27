@@ -25,6 +25,8 @@
                     </Grid>
 
                     </Grid>
+                    <Label x:Name="AutoImportStatus" IsVisible="False" Style="{StaticResource DataLabel}"
+                           LineBreakMode="WordWrap" Margin="0,0,0,2"/>
                     <!-- Login required warning (visible only when no TikTok session) -->
                     <Border x:Name="LoginRequiredBanner"
                             IsVisible="False"

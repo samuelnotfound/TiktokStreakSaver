@@ -247,9 +247,16 @@ public class SettingsService
         TryAddFriend(friend, out _);
     }
 
+    internal bool ExcludedFromImport(Streaks.FriendStreak friend) =>
+        _storage.GetBool("excluded_streak_" + friend.Peer) ||
+        _storage.GetBool("excluded_streak_handle_" + friend.Handle.ToLowerInvariant());
+
     public void RemoveFriend(string friendId)
     {
         var friends = GetFriendsList();
+        var removed = friends.Find(f => f.Id == friendId);
+        if (removed is { IsGroup: false })
+            _storage.SetBool("excluded_streak_" + (removed.TikTokId ?? "handle_" + removed.Username.ToLowerInvariant()), true);
         friends.RemoveAll(f => f.Id == friendId);
         SaveFriendsList(friends);
     }
