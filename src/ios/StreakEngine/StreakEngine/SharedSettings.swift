@@ -4,6 +4,7 @@ public struct FriendConfig: Codable {
     public var id: String
     public var username: String
     public var tikTokID: String?
+    var activity: ChatSnapshot?
     public var displayName: String
     public var isEnabled: Bool
     public var lastMessageSent: Date?
@@ -15,6 +16,7 @@ public struct FriendConfig: Codable {
     enum CodingKeys: String, CodingKey {
         case id = "Id"
         case tikTokID = "TikTokId"
+        case activity = "Activity"
         case username = "Username"
         case displayName = "DisplayName"
         case isEnabled = "IsEnabled"
@@ -39,6 +41,7 @@ public struct FriendConfig: Codable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
+        activity = try container.decodeIfPresent(ChatSnapshot.self, forKey: .activity)
         tikTokID = try container.decodeIfPresent(String.self, forKey: .tikTokID)
         username = try container.decodeIfPresent(String.self, forKey: .username) ?? ""
         displayName = try container.decodeIfPresent(String.self, forKey: .displayName) ?? ""
@@ -53,6 +56,7 @@ public struct FriendConfig: Codable {
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(id, forKey: .id)
+        try container.encodeIfPresent(activity, forKey: .activity)
         try container.encodeIfPresent(tikTokID, forKey: .tikTokID)
         try container.encode(username, forKey: .username)
         try container.encode(displayName, forKey: .displayName)

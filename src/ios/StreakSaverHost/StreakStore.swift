@@ -3,13 +3,18 @@ import WidgetKit
 
 extension FriendConfig: Identifiable {
     var target: String { isGroup ? displayName : "@\(username)" }
-    var sentToday: Bool { lastMessageSent.map { Calendar.current.isDateInToday($0) } ?? false }
+    var sentToday: Bool {
+        (lastMessageSent.map { Calendar.current.isDateInToday($0) } ?? false) ||
+            (isGroup && activity?.activeToday == true)
+    }
 }
 
 @MainActor
 final class StreakStore: ObservableObject {
     static let shared = StreakStore()
     private let settings = SharedSettings.shared
+    @Published var accountName = AccountProfile.name
+    @Published var photo = AccountProfile.photo
     @Published var friends = SharedSettings.shared.getFriends()
     @Published var history = SharedSettings.shared.getRunHistory()
     @Published var signedIn = LoginSession.cookies != nil && !SharedSettings.shared.getBool(SharedConstants.authRequiredKey)
@@ -40,13 +45,15 @@ final class StreakStore: ObservableObject {
     }
 
     func refresh() {
+        photo = AccountProfile.photo
+        accountName = AccountProfile.name
         WidgetCenter.shared.reloadAllTimelines()
         if !running && PendingStreakRun.consume() { Task { await run() } }
     }
 
-    func run(only: Set<String>? = nil) async {
+    func run(only: Set<String>? = nil, evening: Bool = false, inspect: Bool = false) async {
         guard !running else { return }
-        var queue = only.map { ids in enabled.filter { ids.contains($0.id) } } ?? due
+        var queue = only.map { ids in enabled.filter { ids.contains($0.id) } } ?? (evening || inspect ? enabled : due.filter { !$0.isGroup })
         guard !queue.isEmpty else {
             progress = "No messages due today."
             return
@@ -67,14 +74,17 @@ final class StreakStore: ObservableObject {
         let client = NativeSender(cookies: cookies)
         var pool = settings.builtInMessages().shuffled()
         var results: [FriendMessageResult] = []
+        var reminders: [String] = []
+        var checked = 0
+        var checkFailed = false
         for var f in queue {
             guard !stop, !Task.isCancelled, LoginSession.cookies == cookies else { break }
-            progress = "\(results.count + 1) of \(queue.count) · \(f.target)"
+            progress = "\(checked + 1) of \(queue.count) · \(f.target)"
             let key = "pending_send_" + f.id
             let held = settings.getString(key)
             let pending = Double(held).map { Calendar.current.isDateInToday(Date(timeIntervalSince1970: $0)) } ?? false
             var status = "unconfirmed"
-            if !pending || only != nil {
+            do {
                 let match = await client.prepare(f)
                 guard !stop, !Task.isCancelled, LoginSession.cookies == cookies else { break }
                 status = match.status
@@ -83,6 +93,31 @@ final class StreakStore: ObservableObject {
                     let duplicate = friends.contains { $0.id != f.id && !$0.isGroup && ($0.tikTokID == match.id || $0.username.lowercased() == match.name.lowercased()) }
                     if !valid || match.id.isEmpty { status = "account" }
                     else if duplicate { status = "duplicate" }
+                }
+                checked += 1
+                if status == "ok", let snapshot = match.activity {
+                    f.activity = snapshot
+                    if snapshot.wroteToday {
+                        f.lastMessageSent = snapshot.mine
+                        settings.setString(key, "")
+                    }
+                    if let i = friends.firstIndex(where: { $0.id == f.id }) {
+                        friends[i] = f
+                        saveFriends()
+                    }
+                    if !f.isGroup && evening {
+                        if let deadline = snapshot.restoreDeadline {
+                            reminders.append("\(f.target) · Restore by \(deadline.formatted(date: .abbreviated, time: .shortened))")
+                        } else if snapshot.waiting { reminders.append("\(f.target) has not replied") }
+                    }
+                    if inspect || (f.isGroup ? (!evening || snapshot.activeToday || f.sentToday) : (evening || snapshot.wroteToday)) { continue }
+                    if pending && only == nil { status = "unconfirmed" }
+                }
+                if inspect || (evening && !f.isGroup) {
+                    checkFailed = true
+                    if status == "login" { signedIn = false; settings.setBool(SharedConstants.authRequiredKey, true) }
+                    reminders.append("Could not check \(f.target)")
+                    continue
                 }
                 if status == "ok" {
                     if pool.isEmpty { pool = settings.builtInMessages().shuffled() }
@@ -101,6 +136,8 @@ final class StreakStore: ObservableObject {
             let ok = status == "ok"
             if ok {
                 f.lastMessageSent = Date()
+                f.activity?.mine = Date()
+                f.activity?.last = Date()
                 f.successCount += 1
                 f.consecutiveFailures = 0
             } else {
@@ -121,9 +158,15 @@ final class StreakStore: ObservableObject {
             }
             if !ok && !skipFailures { break }
         }
+        if inspect {
+            progress = reminders.isEmpty ? "Chats checked" : reminders.joined(separator: "\n")
+            return
+        }
         let count = results.filter(\.success).count
-        progress = "\(count) of \(queue.count) messages confirmed"
-        let success = count == queue.count
+        let success = count == results.count && checked == queue.count && !stop && !checkFailed
+        progress = results.isEmpty ? "Checked \(checked) chats" : "\(count) of \(results.count) messages confirmed"
+        if stop { progress = "Run stopped" }
+        if !reminders.isEmpty { progress += "\n" + reminders.joined(separator: "\n") }
         let result = StreakRunResult(runTime: start, duration: String(format: "%.1fs", Date().timeIntervalSince(start)),
             success: success, errorMessage: success ? nil : (stop ? "Stopped" : progress), friendResults: results)
         settings.addRunResult(result)

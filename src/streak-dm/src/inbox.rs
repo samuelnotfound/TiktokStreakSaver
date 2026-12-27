@@ -49,6 +49,7 @@ pub struct Inbox {
     owner: Option<i64>,
     complete: bool,
     attempted: HashSet<String>,
+    stats: Option<crate::activity::Streaks>,
 }
 
 fn pair(c: &Chat) -> Option<[i64; 2]> {
@@ -138,6 +139,7 @@ impl Inbox {
             owner: None,
             complete: false,
             attempted: HashSet::new(),
+            stats: None,
         })
     }
 
@@ -170,6 +172,52 @@ impl Inbox {
         Ok(bytes)
     }
 
+    pub fn activity(&self, c: &Chat, rows: &[MessageBody]) -> String {
+        crate::activity::summary(c, self.owner, rows, self.stats.as_ref())
+    }
+
+    // The mobile streak endpoint accepts the session cookie only. Never forward
+    // the inbox cookie collection or follow redirects to other hosts.
+    async fn streaks(&self) -> Option<crate::activity::Streaks> {
+        let cookie = self
+            .cookie
+            .to_str()
+            .ok()?
+            .split(';')
+            .map(str::trim)
+            .find(|v| v.starts_with("sessionid="))?;
+        let mut header = header::HeaderValue::from_str(cookie).ok()?;
+        header.set_sensitive(true);
+        let mut response = self
+            .http
+            .get("https://api-va.tiktokv.com/tiktok/v1/im/streaks/get")
+            .header(header::COOKIE, header)
+            .timeout(Duration::from_secs(7))
+            .send()
+            .await
+            .ok()?;
+        if !response.status().is_success()
+            || !response
+                .headers()
+                .get(header::CONTENT_TYPE)?
+                .to_str()
+                .ok()?
+                .contains("protobuf")
+        {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.ok()? {
+            if bytes.len() + chunk.len() > 4 * 1024 * 1024 {
+                return None;
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        if bytes.is_empty() {
+            return None;
+        }
+        crate::activity::Streaks::decode(bytes.as_slice()).ok()
+    }
     pub async fn load(&mut self) -> Result<()> {
         let mut cursor = 0;
         let mut seen = HashSet::new();
@@ -230,6 +278,7 @@ impl Inbox {
             cursor = batch.cursor;
         }
         self.owner = owner(&chats);
+        self.stats = self.streaks().await;
         self.chats = chats;
         Ok(())
     }

@@ -91,9 +91,12 @@ struct SettingsView: View {
     var body: some View {
         Form {
             Section("TikTok account") {
-                Label(store.signedIn ? "Signed in" : "Sign in required",
-                      systemImage: store.signedIn ? "person.crop.circle.badge.checkmark" : "person.crop.circle")
+                HStack {
+                    AccountPhoto()
+                    Text(store.signedIn ? (store.accountName.isEmpty ? "Signed in" : store.accountName) : "Sign in required")
+                }
                 if store.signedIn {
+                    Button("Refresh profile") { login = true }
                     Button("Sign out", role: .destructive) { logout = true }
                 } else {
                     Button("Sign in to TikTok") { login = true }
@@ -125,7 +128,7 @@ struct SettingsView: View {
         .confirmationDialog("Sign out of TikTok on this device?", isPresented: $logout, titleVisibility: .visible) {
             Button("Sign out", role: .destructive) {
                 Task {
-                    do { try await LoginSession.logout(); store.signedIn = false; store.refresh() }
+                    do { try await LoginSession.logout(); AccountProfile.clear(); store.signedIn = false; store.refresh() }
                     catch { store.notice = "Could not clear the TikTok session." }
                 }
             }
@@ -150,6 +153,9 @@ struct ShortcutGuide: View {
             } header: { Text("Daily automation") } footer: {
                 Text("The shortcut opens Streak Saver and skips chats already confirmed today. Your iPhone may need to be unlocked.")
             }
+            Section("Evening check") {
+                Text("Create a second daily automation for the evening, for example at 8 PM. Choose Check Streak Replies. It reminds you who has not replied and sends only to enabled groups that were quiet all day.")
+            }
             Link("Open Shortcuts", destination: URL(string: "shortcuts://")!)
             Button("Enable run notifications") { StreakNotifications.requestAuthorizationIfNeeded() }
         }.navigationTitle("Shortcuts")
@@ -161,6 +167,7 @@ struct LoginView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var browser = WKWebView()
     @State private var error = false
+    @State private var capturing = false
 
     var body: some View {
         NavigationStack {
@@ -171,7 +178,10 @@ struct LoginView: View {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Done") {
                             Task {
+                                capturing = true
+                                defer { capturing = false }
                                 guard (try? await LoginSession.capture(browser)) == true else { error = true; return }
+                                await AccountProfile.capture(browser)
                                 store.signedIn = true
                                 store.refresh()
                                 dismiss()
@@ -179,6 +189,9 @@ struct LoginView: View {
                         }
                     }
                 }
+                .disabled(capturing)
+                .interactiveDismissDisabled(capturing)
+                .overlay { if capturing { ProgressView("Loading profile").padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16)) } }
                 .alert("Sign-in incomplete", isPresented: $error) {
                     Button("OK") {}
                 } message: { Text("Finish signing in to TikTok, then tap Done.") }

@@ -4,12 +4,24 @@ struct FriendLabel: View {
     let friend: FriendConfig
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: friend.isGroup ? "person.3.fill" : "person.fill")
-                .frame(width: 40, height: 40).foregroundStyle(Color.streak)
-                .background(Color.streak.opacity(0.1), in: Circle())
+            let name = friend.displayName.isEmpty ? friend.username : friend.displayName
+            let index = Int(name.utf8.first ?? 0) % 6
+            let colors: [Color] = [.orange, .mint, .purple, .blue, .yellow, .pink]
+            Text(name.prefix(1).uppercased()).font(.headline)
+                .frame(width: 40, height: 40).background(colors[index].opacity(0.24), in: Circle())
             VStack(alignment: .leading, spacing: 3) {
-                Text(friend.displayName.isEmpty ? friend.target : friend.displayName)
-                    .font(.headline).lineLimit(1)
+                HStack(spacing: 5) {
+                    Text(friend.displayName.isEmpty ? friend.target : friend.displayName)
+                        .font(.headline).lineLimit(1)
+                    if let snapshot = friend.activity, snapshot.days >= 3 {
+                        Image(systemName: "flame.fill")
+                            .foregroundStyle(snapshot.activeBefore > Date() ? Color.orange : Color.secondary)
+                        Text(String(snapshot.days)).font(.subheadline.bold()).monospacedDigit()
+                    }
+                }
+                if let activity = friend.activity {
+                    Text(activity.subtitle(group: friend.isGroup)).font(.caption).foregroundStyle(.secondary)
+                }
                 if !friend.isGroup && !friend.displayName.isEmpty {
                     Text(friend.target).font(.subheadline).foregroundStyle(.secondary)
                 }
@@ -31,6 +43,8 @@ struct FriendsView: View {
     }
     var body: some View {
         List {
+            DayScene(complete: !store.enabled.isEmpty && store.due.isEmpty, compact: true)
+                .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
             Picker("Chat type", selection: $groups) {
                 Text("Friends").tag(false)
                 Text("Groups").tag(true)
@@ -59,7 +73,8 @@ struct FriendsView: View {
             }
         }
         .searchable(text: $query, prompt: "Search chats")
-        .navigationTitle("Streaks")
+        .navigationTitle("Friends")
+        .refreshable { await store.run(inspect: true) }
         .toolbar {
             Button { editing = FriendConfig(group: groups) } label: {
                 Label("Add chat", systemImage: "plus")

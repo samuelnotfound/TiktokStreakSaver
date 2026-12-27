@@ -9,11 +9,14 @@ on:
       - 'PRIVACY.md'
       - 'scripts/build-messaging.py'
       - '.github/workflows/ios-build.yml'
+concurrency:
+  group: ios-build-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4

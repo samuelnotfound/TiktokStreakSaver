@@ -6,6 +6,7 @@ extension Color {
 }
 
 @main
+@MainActor
 struct StreakSaverApp: App {
     @StateObject private var store = StreakStore.shared
     @Environment(\.scenePhase) private var phase
@@ -16,9 +17,9 @@ struct StreakSaverApp: App {
         WindowGroup {
             TabView(selection: $tab) {
                 NavigationStack { TodayView(login: $login, tab: $tab) }
-                    .tabItem { Label("Today", systemImage: "flame.fill") }.tag(0)
+                    .tabItem { Label("Home", systemImage: "flame.fill") }.tag(0)
                 NavigationStack { FriendsView() }
-                    .tabItem { Label("Streaks", systemImage: "person.2.fill") }.tag(1)
+                    .tabItem { Label("Friends", systemImage: "person.2.fill") }.tag(1)
                 NavigationStack { HistoryView() }
                     .tabItem { Label("History", systemImage: "clock.arrow.circlepath") }.tag(2)
                 NavigationStack { SettingsView(login: $login) }
@@ -41,30 +42,27 @@ struct TodayView: View {
     @EnvironmentObject private var store: StreakStore
     @Binding var login: Bool
     @Binding var tab: Int
+    @State private var options = false
+    @State private var shortcut = false
     @State private var selection = false
     @State private var confirm = false
 
     var body: some View {
         List {
+            DayScene(complete: !store.enabled.isEmpty && store.due.isEmpty)
+                .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+            VStack(spacing: 14) {
+                Text(headline).font(.system(.title2, design: .rounded).bold())
+                HStack {
+                    Button { options = true } label: {
+                        Label(store.randomize ? "Random" : store.message, systemImage: "message")
+                            .lineLimit(1).truncationMode(.tail)
+                    }
+                    Button { shortcut = true } label: { Label("Schedule", systemImage: "clock") }
+                }.buttonStyle(.bordered).buttonBorderShape(.capsule)
+            }.frame(maxWidth: .infinity).listRowBackground(Color.clear)
+            ProgressCalendar(history: store.history).listRowBackground(Color.clear)
             Section {
-                HStack(spacing: 24) {
-                    let total = store.enabled.count
-                    let sent = total - store.due.count
-                    ZStack {
-                        Circle().stroke(Color.streak.opacity(0.13), lineWidth: 9)
-                        Circle().trim(from: 0, to: CGFloat(sent) / CGFloat(max(1, total)))
-                            .stroke(Color.streak, style: StrokeStyle(lineWidth: 9, lineCap: .round))
-                            .rotationEffect(.degrees(-90))
-                        Image(systemName: "flame.fill").font(.largeTitle).foregroundStyle(Color.streak)
-                    }
-                    .frame(width: 86, height: 86).accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Sent today").foregroundStyle(.secondary)
-                        Text("\(sent) of \(total)").font(.system(.largeTitle, design: .rounded).bold())
-                            .monospacedDigit().contentTransition(.numericText())
-                        Text("\(store.due.count) remaining").font(.subheadline)
-                    }
-                }.padding(.vertical, 12)
                 if let last = store.history.first {
                     LabeledContent("Last run") { Text(last.runTime, format: .dateTime.month().day().hour().minute()) }
                 }
@@ -82,7 +80,7 @@ struct TodayView: View {
                     Button {
                         if !store.signedIn { login = true }
                         else if store.enabled.isEmpty { tab = 1 }
-                        else if store.due.isEmpty { selection = true }
+                        else if directDue == 0 { tab = 2 }
                         else { confirm = true }
                     } label: {
                         Label(action, systemImage: "paperplane.fill").font(.headline)
@@ -92,7 +90,7 @@ struct TodayView: View {
                     .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
                 }
             }
-            if store.signedIn && !store.enabled.isEmpty && !store.due.isEmpty {
+            if store.signedIn && !store.enabled.isEmpty && directDue > 0 {
                 Button("Choose recipients") { selection = true }.disabled(store.running)
             }
             Section("Message") {
@@ -101,24 +99,35 @@ struct TodayView: View {
                 }
                 NavigationLink { ShortcutGuide() } label: { Label("Daily automation", systemImage: "clock") }
             }
-            if !store.due.isEmpty {
+            if directDue > 0 {
                 Section("Due today") {
                     ForEach(store.due) { FriendLabel(friend: $0) }
                 }
             }
         }
-        .navigationTitle("Today")
+        .navigationDestination(isPresented: $options) { OptionsView() }
+        .navigationDestination(isPresented: $shortcut) { ShortcutGuide() }
+        .navigationBarTitleDisplayMode(.inline)
+        .refreshable { await store.run(inspect: true) }
         .toolbar { ToolbarItem(placement: .principal) { Text("Streak Saver").font(.headline) } }
         .sheet(isPresented: $selection) { RecipientPicker() }
-        .confirmationDialog("Send to \(store.due.count) chats?", isPresented: $confirm, titleVisibility: .visible) {
+        .confirmationDialog("Send to \(directDue) chats?", isPresented: $confirm, titleVisibility: .visible) {
             Button("Send now") { Task { await store.run() } }
         } message: { Text(store.randomize ? "Each chat will receive a random streak message." : store.message) }
     }
 
+    private var headline: String {
+        if store.enabled.isEmpty { return "Ready for your first streak?" }
+        if store.due.isEmpty { return "Everyone is covered!" }
+        return store.due.count == 1 ? "1 chat left today" : "\(store.due.count) chats left today"
+    }
+
+    private var directDue: Int { store.due.filter { !$0.isGroup }.count }
+
     private var action: String {
         if !store.signedIn { return "Sign in to TikTok" }
         if store.enabled.isEmpty { return "Add a streak" }
-        return store.due.isEmpty ? "Choose recipients" : "Send to \(store.due.count) chats"
+        return directDue == 0 ? "See who got it" : "Send to \(directDue) chats"
     }
 }
 
@@ -129,7 +138,7 @@ struct RecipientPicker: View {
     @State private var confirm = false
     var body: some View {
         NavigationStack {
-            List(store.enabled) { f in
+            List(store.enabled.filter { !$0.isGroup }) { f in
                 Button {
                     if !ids.insert(f.id).inserted { ids.remove(f.id) }
                 } label: {
@@ -150,7 +159,7 @@ struct RecipientPicker: View {
             }
             .confirmationDialog("Send to \(ids.count) selected chats?", isPresented: $confirm, titleVisibility: .visible) {
                 Button("Send now") { let chosen = ids; dismiss(); Task { await store.run(only: chosen) } }
-            } message: { Text("This includes selected chats that already received a message today. Check TikTok first if a previous send was unconfirmed.") }
+            } message: { Text("Active chats are skipped.") }
         }
     }
 }

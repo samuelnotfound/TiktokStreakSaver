@@ -50,19 +50,21 @@ actor NativeSender {
     }
     deinit { if let session { streak_close(session) } }
 
-    func prepare(_ friend: FriendConfig) -> (status: String, id: String, name: String) {
-        guard let session else { return ("login", "", "") }
+    func prepare(_ friend: FriendConfig) -> (status: String, id: String, name: String, activity: ChatSnapshot?) {
+        guard let session else { return ("login", "", "", nil) }
         let name = friend.isGroup ? friend.displayName : friend.username
-        guard !name.contains("\0") else { return ("missing", "", "") }
+        guard !name.contains("\0") else { return ("missing", "", "", nil) }
         let pointer = name.withCString { value in
             (friend.tikTokID ?? "").withCString { peer in
                 streak_prepare(session, value, peer, friend.isGroup ? 1 : 0)
             }
         }
-        guard let pointer else { return ("incomplete", "", "") }
+        guard let pointer else { return ("incomplete", "", "", nil) }
         let fields = String(cString: pointer).components(separatedBy: "|")
-        guard fields.count == 3, fields[0] == "ok" else { return (fields[0], "", "") }
-        return ("ok", fields[1], fields[2])
+        guard fields.count == 10, fields[0] == "ok", let snapshot = ChatSnapshot(fields) else {
+            return (fields[0] == "ok" ? "incomplete" : fields[0], "", "", nil)
+        }
+        return ("ok", fields[1], fields[2], snapshot)
     }
 
     func send(_ text: String) -> String {

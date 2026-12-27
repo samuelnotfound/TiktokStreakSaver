@@ -11,5 +11,8 @@ public struct StreakShortcuts: AppShortcutsProvider {
             ],
             shortTitle: "Maintain Streaks",
             systemImageName: "flame.fill")
+        AppShortcut(intent: EveningCheckIntent(),
+                    phrases: ["Check replies with \(.applicationName)"],
+                    shortTitle: "Evening check", systemImageName: "moon.stars")
     }
 }

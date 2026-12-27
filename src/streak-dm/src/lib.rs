@@ -1,3 +1,4 @@
+mod activity;
 mod inbox;
 mod proto;
 
@@ -81,8 +82,12 @@ unsafe extern "C" fn streak_prepare(
                 }
                 let (chat, id, h) = s.api.resolve(name, pin, group != 0).await?;
                 let before = s.api.history(&chat).await?;
+                if group != 0 && !activity::can_check_group(&chat, &before) {
+                    return Err("incomplete");
+                }
+                let activity = s.api.activity(&chat, &before);
                 s.prepared = Some((chat, before));
-                Ok(format!("ok|{id}|{h}"))
+                Ok(format!("ok|{id}|{h}|{activity}"))
             })
             .await
             .map_err(|_| "incomplete")?
