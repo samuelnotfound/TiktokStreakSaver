@@ -91,12 +91,26 @@ struct SettingsView: View {
     var body: some View {
         Form {
             Section("TikTok account") {
-                HStack {
-                    AccountPhoto()
-                    Text(store.signedIn ? (store.accountName.isEmpty ? "Signed in" : store.accountName) : "Sign in required")
-                }
+                HStack(spacing: 14) {
+                    AccountPhoto(size: 60)
+                    VStack(alignment: .leading, spacing: 3) {
+                        if store.signedIn {
+                            Text(store.displayName.isEmpty ? (store.accountName.isEmpty ? "Signed in" : store.accountName) : store.displayName).font(.headline)
+                            if !store.displayName.isEmpty && !store.accountName.isEmpty {
+                                Text(store.accountName).font(.subheadline).foregroundStyle(.secondary).textSelection(.enabled)
+                            }
+                        } else { Text("Sign in required") }
+                    }
+                    Spacer()
+                    if store.importing { ProgressView() }
+                }.padding(.vertical, 4)
                 if store.signedIn {
-                    Button("Refresh profile") { login = true }
+                    Button("Refresh profile") {
+                        Task {
+                            await store.importStreaks(force: true)
+                            if store.accountName.isEmpty || store.photo == nil { login = true }
+                        }
+                    }.disabled(store.importing)
                     Button("Sign out", role: .destructive) { logout = true }
                 } else {
                     Button("Sign in to TikTok") { login = true }
@@ -182,6 +196,7 @@ struct LoginView: View {
                                 defer { capturing = false }
                                 guard (try? await LoginSession.capture(browser)) == true else { error = true; return }
                                 await AccountProfile.capture(browser)
+                                store.nextImport = .distantPast
                                 store.signedIn = true
                                 store.refresh()
                                 dismiss()

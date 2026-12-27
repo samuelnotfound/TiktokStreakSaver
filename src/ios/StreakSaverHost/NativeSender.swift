@@ -56,7 +56,7 @@ actor NativeSender {
         guard !name.contains("\0") else { return ("missing", "", "", nil) }
         let pointer = name.withCString { value in
             (friend.tikTokID ?? "").withCString { peer in
-                streak_prepare(session, value, peer, friend.isGroup ? 1 : 0)
+                streak_prepare(session, value, peer, friend.isGroup ? 1 : 0, Int64(Calendar.current.startOfDay(for: Date()).timeIntervalSince1970))
             }
         }
         guard let pointer else { return ("incomplete", "", "", nil) }
@@ -65,6 +65,11 @@ actor NativeSender {
             return (fields[0] == "ok" ? "incomplete" : fields[0], "", "", nil)
         }
         return ("ok", fields[1], fields[2], snapshot)
+    }
+
+    func directory() -> StreakDirectory? {
+        guard let session, let reply = streak_directory(session) else { return nil }
+        return try? JSONDecoder().decode(StreakDirectory.self, from: Data(String(cString: reply).utf8))
     }
 
     func send(_ text: String) -> String {

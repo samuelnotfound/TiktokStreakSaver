@@ -38,6 +38,27 @@ pub fn can_check_group(chat: &Chat, rows: &[MessageBody]) -> bool {
         })
 }
 
+// If TikTok only returned part of today, older outgoing messages may be hidden.
+pub fn covers_today(chat: &Chat, rows: &[MessageBody], owner: Option<i64>, midnight: i64) -> bool {
+    rows.iter().any(|row| {
+        let t = if row.create_time > 100_000_000_000 {
+            row.create_time / 1000
+        } else {
+            row.create_time
+        };
+        row.conversation_id == chat.conversation_id
+            && row.conversation_type == chat.conversation_type
+            && row.conversation_short_id == chat.conversation_short_id
+            && t > 0
+            && (t < midnight
+                || (row.status == 0
+                    && row.server_message_id > 0
+                    && row.sender > 0
+                    && (1..1000).contains(&row.message_type)
+                    && (chat.conversation_type == 2 || Some(row.sender) == owner)))
+    })
+}
+
 pub fn summary(
     chat: &Chat,
     owner: Option<i64>,
@@ -110,6 +131,27 @@ mod tests {
             ..Default::default()
         };
         assert!(!can_check_group(&c, &[]));
+        let dm = Chat {
+            conversation_type: 1,
+            ..c.clone()
+        };
+        let incoming = MessageBody {
+            conversation_type: 1,
+            ..m.clone()
+        };
+        assert!(!covers_today(
+            &dm,
+            &[incoming.clone()],
+            Some(45),
+            1_800_000_000
+        ));
+        assert!(covers_today(
+            &dm,
+            &[incoming.clone()],
+            Some(32),
+            1_800_000_000
+        ));
+        assert!(covers_today(&dm, &[incoming], Some(45), 1_800_000_002));
         assert!(can_check_group(&c, &[m.clone()]));
         assert!(!can_check_group(
             &c,

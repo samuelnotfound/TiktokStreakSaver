@@ -12,7 +12,7 @@ public struct MaintainStreakIntent: AppIntent {
 
     public func perform() async throws -> some IntentResult {
         #if STREAK_APP
-        await StreakStore.shared.run()
+        await StreakStore.shared.run(scheduled: true)
         #else
         PendingStreakRun.request()
         #endif

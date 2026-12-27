@@ -11,7 +11,7 @@ public struct MaintainStreakShortcutIntent: AppIntent {
     public init() {}
 
     public func perform() async throws -> some IntentResult {
-        await StreakStore.shared.run()
+        await StreakStore.shared.run(scheduled: true)
         return .result()
     }
 }
@@ -22,7 +22,7 @@ public struct EveningCheckIntent: AppIntent {
     public static var openAppWhenRun: Bool = true
     public init() {}
     public func perform() async throws -> some IntentResult {
-        await StreakStore.shared.run(evening: true)
+        await StreakStore.shared.run(evening: true, scheduled: true)
         return .result()
     }
 }

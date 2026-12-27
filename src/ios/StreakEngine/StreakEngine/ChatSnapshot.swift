@@ -31,6 +31,7 @@ struct ChatSnapshot: Codable {
     }
     func subtitle(group: Bool) -> String {
         if let deadline = restoreDeadline { return "Restore by " + deadline.formatted(date: .abbreviated, time: .shortened) }
+        if checked.timeIntervalSince1970 == 0 { return "Pull down to check replies" }
         if !Calendar.current.isDateInToday(checked) { return "Last checked " + checked.formatted(date: .abbreviated, time: .shortened) }
         if group { return activeToday ? "Active today" : "Quiet at last check" }
         if waiting { return "Waiting for a reply" }

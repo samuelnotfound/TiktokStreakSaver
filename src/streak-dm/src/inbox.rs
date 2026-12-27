@@ -1,6 +1,8 @@
 // Adapted from etrnkz/tiktok-api-rs e76afef (MIT, see LICENSE.tiktok-api-rs).
 // Preserve the tested protobuf request format. Validate both the acknowledgement
 // and the persisted outgoing message before reporting success.
+#[path = "directory.rs"]
+mod directory;
 use crate::proto::*;
 use prost::Message;
 use reqwest::{header, Client};
@@ -395,7 +397,7 @@ impl Inbox {
         response.body.ok_or("incomplete")
     }
 
-    pub async fn history(&self, c: &Chat) -> Result<Vec<MessageBody>> {
+    pub async fn history(&self, c: &Chat, midnight: Option<i64>) -> Result<Vec<MessageBody>> {
         let query = MessagesInConversationRequestBody {
             conversation_id: c.conversation_id.clone(),
             conversation_type: c.conversation_type,
@@ -414,10 +416,14 @@ impl Inbox {
                 c.inbox_type,
             )
             .await?;
-        Ok(response
-            .messages_in_conversation_body
-            .ok_or("incomplete")?
-            .messages)
+        let page = response.messages_in_conversation_body.ok_or("incomplete")?;
+        if let Some(start) = midnight {
+            if page.has_more && !crate::activity::covers_today(c, &page.messages, self.owner, start)
+            {
+                return Err("incomplete");
+            }
+        }
+        Ok(page.messages)
     }
 
     pub async fn send(&mut self, c: Chat, before: Vec<MessageBody>, text: &str) -> Result<()> {
@@ -464,7 +470,7 @@ impl Inbox {
         let id = receipt(&ack, &uuid, &before)?;
         for delay in [500, 1200, 2400] {
             tokio::time::sleep(Duration::from_millis(delay)).await;
-            if let Ok(rows) = self.history(&c).await {
+            if let Ok(rows) = self.history(&c, None).await {
                 if rows.iter().any(|m| confirmed(&c, m, self.owner, id, text)) {
                     return Ok(());
                 }

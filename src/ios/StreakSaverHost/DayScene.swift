@@ -88,13 +88,14 @@ private struct FlameFace: View {
 }
 
 struct AccountPhoto: View {
+    var size: CGFloat = 38
     @EnvironmentObject private var store: StreakStore
     var body: some View {
         Group {
             if let data = store.photo, let image = UIImage(data: data) {
                 Image(uiImage: image).resizable().scaledToFill()
             } else { Image(systemName: "person.crop.circle.fill").resizable() }
-        }.frame(width: 38, height: 38).clipShape(Circle()).accessibilityLabel("TikTok account")
+        }.frame(width: size, height: size).clipShape(Circle()).accessibilityLabel("TikTok account")
     }
 }
 

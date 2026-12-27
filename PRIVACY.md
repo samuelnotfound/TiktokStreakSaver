@@ -21,10 +21,10 @@ also use the app's shared container.
 
 - TikTok session data: cookies and the browser user-agent string captured at
   login, so background runs can send streak messages without re-logging in.
-- The friends/groups list you add: TikTok user IDs, usernames, display names,
+- Saved friends and groups, including automatically imported streaks: TikTok user IDs, usernames, display names,
   group names, enable/disable state, and counters (last-sent timestamp,
   success/failure counts).
-- Streak status, recent activity timestamps, and pending sends. Android also stores conversation IDs, remaining restores when available, and restore attempts to avoid repeats.
+- Streak status, recent activity timestamps, pending sends, and the IDs or usernames of removed friends so they stay excluded from automatic imports. Android also stores conversation IDs, remaining restores when available, and restore attempts to avoid repeats.
 - Your custom message text and the randomized-messages toggle.
 - Scheduling preferences: interval or fixed daily time, retry counter for
   the day, the "Send streaks if battery is running low" toggle, and similar
@@ -51,7 +51,7 @@ this traffic.
    The app looks up public profiles to match usernames and account IDs. It can download your profile photo from TikTok’s image servers without sending a session cookie with the image request. TikTok’s privacy policy applies.
 2. **TikTok mobile API** (`api-va.tiktokv.com`) — the app sends
    your `sessionid` cookie directly to TikTok's unofficial mobile API over
-   HTTPS to check streaks. Android can also import and restore streaks. To check eligibility, it sends the friend’s user ID and conversation ID. Restore requests include the friend’s user ID. Auto-restore is on by default on Android. Manual and scheduled runs can use a limited restore for eligible friends. Groups are excluded. You can turn this off in Settings.
+   HTTPS to check streaks. The app automatically imports active and fading private streaks and enables new friends for scheduled sends. You can turn off individual friends in Friends. Android can also restore streaks. To check eligibility, it sends the friend’s user ID and conversation ID. Restore requests include the friend’s user ID. Auto-restore is on by default on Android. Manual and scheduled runs can use a limited restore for eligible friends. Groups are excluded. You can turn this off in Settings.
 3. **GitHub** (`api.github.com`, `github.com`, and release download URLs) —
    the Android app checks public releases for `Jon2G/TiktokStreakSaver` and can
    download updates. It sends `User-Agent: TiktokStreakSaver/1.0`. It does

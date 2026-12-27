@@ -65,11 +65,30 @@ unsafe fn call(
 }
 
 #[no_mangle]
+unsafe extern "C" fn streak_directory(handle: *mut Session) -> *const c_char {
+    call(handle, |s| {
+        s.prepared = None;
+        s.rt.block_on(async {
+            timeout(Duration::from_secs(55), async {
+                if !s.ready {
+                    s.api.load().await?;
+                    s.ready = true;
+                }
+                s.api.directory().await
+            })
+            .await
+            .map_err(|_| "incomplete")?
+        })
+    })
+}
+
+#[no_mangle]
 unsafe extern "C" fn streak_prepare(
     handle: *mut Session,
     name: *const c_char,
     pin: *const c_char,
     group: i32,
+    midnight: i64,
 ) -> *const c_char {
     call(handle, |s| {
         s.prepared = None;
@@ -81,7 +100,7 @@ unsafe extern "C" fn streak_prepare(
                     s.ready = true;
                 }
                 let (chat, id, h) = s.api.resolve(name, pin, group != 0).await?;
-                let before = s.api.history(&chat).await?;
+                let before = s.api.history(&chat, Some(midnight)).await?;
                 if group != 0 && !activity::can_check_group(&chat, &before) {
                     return Err("incomplete");
                 }

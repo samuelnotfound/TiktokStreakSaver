@@ -17,7 +17,12 @@ internal sealed class NativeMessenger : IDisposable
     private static extern IntPtr Open([MarshalAs(UnmanagedType.LPUTF8Str)] string cookies);
     [DllImport(Library, EntryPoint = "streak_prepare")]
     private static extern IntPtr Prepare(IntPtr session, [MarshalAs(UnmanagedType.LPUTF8Str)] string name,
-        [MarshalAs(UnmanagedType.LPUTF8Str)] string peer, int group);
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string peer, int group, long midnight);
+    [DllImport(Library, EntryPoint = "streak_directory")]
+    private static extern IntPtr DirectoryJson(IntPtr session);
+
+    internal Task<string?> ReadDirectoryAsync() => Task.Run(() => Marshal.PtrToStringUTF8(DirectoryJson(_handle)));
+
     [DllImport(Library, EntryPoint = "streak_send")]
     private static extern IntPtr Send(IntPtr session, [MarshalAs(UnmanagedType.LPUTF8Str)] string message);
     [DllImport(Library, EntryPoint = "streak_close")]
@@ -39,7 +44,7 @@ internal sealed class NativeMessenger : IDisposable
         if (string.IsNullOrWhiteSpace(name) || name.Contains('\0')) return ("missing", "", "");
         if (!Connected) return ("login", "", "");
         var result = await Task.Run(() => Marshal.PtrToStringUTF8(
-            Prepare(_handle, name.Trim(), friend.TikTokId ?? "", friend.IsGroup ? 1 : 0)));
+            Prepare(_handle, name.Trim(), friend.TikTokId ?? "", friend.IsGroup ? 1 : 0, ChatActivity.Midnight)));
         var fields = result?.Split('|');
         if (fields is ["ok", var id, var handle, ..] && ChatActivity.TryParse(fields, out var activity))
         {

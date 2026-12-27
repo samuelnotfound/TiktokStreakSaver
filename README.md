@@ -12,7 +12,7 @@
   <a href="PRIVACY.md">Privacy</a>
 </p>
 
-Streak Saver sends a daily TikTok message to the friends you choose. Already sent a message yourself? If it shows up in the recent chat history, Streak Saver skips that friend for the day.
+Streak Saver finds your existing TikTok streaks and sends a daily message to enabled friends. Already sent a message yourself? If it shows up in the recent chat history, Streak Saver skips that friend for the day.
 
 A streak takes both of you. In the evening, Streak Saver checks who still hasn’t written back and reminds **you**. Your friend won’t get another message. Groups get just one check in the evening, and only quiet groups get a message.
 
@@ -21,7 +21,7 @@ A streak takes both of you. In the evening, Streak Saver checks who still hasn�
 You need a TikTok account, an internet connection and an existing conversation with each person or group. A conversation can be added before it has a streak.
 
 1. **Sign in to TikTok** in the app. Check the account name and photo in **Settings**.
-2. **Choose your chats.** In **Friends**, add a TikTok username or the exact name of a group. On Android, **Import from TikTok** finds existing streaks and brings in names and usernames. Review the selection before importing. Importing sends no messages.
+2. **Review your chats in Friends.** Both apps automatically add active and fading one-to-one streaks with their TikTok usernames, names when available and day counts. **New friends are enabled for scheduled runs.** Turn off anyone you want to skip. Removing a friend excludes them from future automatic imports. Add other chats by username or exact group name.
 3. **Choose your message.** Write your own or turn on **Randomize messages** to pick from the built-in list for each chat.
 4. **Set a schedule** using the instructions below. Enable only the chats you want included.
 5. **Check History** after the first run. Open a run to see which sends TikTok confirmed and which need attention.
@@ -57,7 +57,7 @@ This fork builds on [Jon2G’s Streak Saver](https://github.com/Jon2G/TiktokStre
 | Streak length | Feener estimates days from chat milestones and message history. This fork reads the day count TikTok returns through its unofficial mobile API. If a count is unavailable, the app doesn’t estimate one. |
 | Changed usernames | Once a friend is linked to a TikTok account ID, the app can follow that account through a rename. It stops if it can’t verify the match. Group names must match a single conversation. |
 | Send confirmation | The sender checks for a server message ID and looks for the outgoing message in that same conversation. An uncertain result is marked **unconfirmed** and held back from automatic resending that day. |
-| Home screen | The sky changes with local time. Your TikTok photo appears when available, and times follow your device’s 12-hour or 24-hour setting. The calendar shows successful app runs, separate from each friend’s TikTok streak. |
+| Home screen | The sky changes with local time. Settings shows your TikTok profile photo, display name and @username when available. Times follow your device’s 12-hour or 24-hour setting. The calendar shows successful app runs, separate from each friend’s TikTok streak. |
 | iPhone | A native SwiftUI app uses the same sender as Android. Shortcuts handles scheduling. |
 
 ### Reading your streaks
@@ -67,7 +67,9 @@ This fork builds on [Jon2G’s Streak Saver](https://github.com/Jon2G/TiktokStre
 - **Could not verify the original TikTok account** means the sender stopped before sending. You can select just one friend, but TikTok must return enough inbox data to identify your account. A single one-to-one conversation in the entire inbox is insufficient. Check the signed-in account and the saved username.
 - **Unconfirmed** means the app couldn’t verify the send. Check the conversation in TikTok before trying again. A confirmed send shows that the message appeared in the chat. It doesn’t tell you whether your friend read it.
 
-On Android you can also import streaks, restore eligible friendships, see the remaining restores when TikTok reports them, and export your friends or diagnostic logs. On iPhone, add chats manually and use TikTok itself to restore an eligible streak.
+Automatic import runs after sign-in and refreshes periodically when you open the app or a scheduled run starts. Import itself sends no messages and uses no restores. It keeps your custom names and disabled switches. **Import from TikTok** in Friends lets you check again.
+
+On Android you can restore eligible friendships, see remaining restores when TikTok reports them and export friends or diagnostic logs. On iPhone, use TikTok itself to restore an eligible streak.
 
 ## Build from source
 

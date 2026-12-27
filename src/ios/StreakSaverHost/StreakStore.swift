@@ -14,6 +14,11 @@ final class StreakStore: ObservableObject {
     static let shared = StreakStore()
     private let settings = SharedSettings.shared
     @Published var accountName = AccountProfile.name
+    @Published var displayName = AccountProfile.displayName
+    @Published var importing = false
+    @Published var importStatus = ""
+    var importTask: Task<Void, Never>?
+    var nextImport = Date.distantPast
     @Published var photo = AccountProfile.photo
     @Published var friends = SharedSettings.shared.getFriends()
     @Published var history = SharedSettings.shared.getRunHistory()
@@ -47,13 +52,20 @@ final class StreakStore: ObservableObject {
     func refresh() {
         photo = AccountProfile.photo
         accountName = AccountProfile.name
+        displayName = AccountProfile.displayName
         WidgetCenter.shared.reloadAllTimelines()
-        if !running && PendingStreakRun.consume() { Task { await run() } }
+        if !running && PendingStreakRun.consume() { Task { await run(scheduled: true) } }
+        else if signedIn { Task { await importStreaks() } }
+        else { nextImport = .distantPast; importStatus = "" }
     }
 
-    func run(only: Set<String>? = nil, evening: Bool = false, inspect: Bool = false) async {
+    func run(only: Set<String>? = nil, evening: Bool = false, inspect: Bool = false, scheduled: Bool = false) async {
+        let selected = (!scheduled && !inspect && !evening && only == nil) ? Set(due.map(\.id)) : nil
+        if scheduled || inspect { await importStreaks(force: inspect) }
+        else if let current = importTask { await current.value }
         guard !running else { return }
         var queue = only.map { ids in enabled.filter { ids.contains($0.id) } } ?? (evening || inspect ? enabled : due.filter { !$0.isGroup })
+        if let selected { queue.removeAll { !selected.contains($0.id) } }
         guard !queue.isEmpty else {
             progress = "No messages due today."
             return

@@ -46,9 +46,9 @@
                         <VerticalStackLayout Spacing="6">
                             <Label Text="• TikTok session data: cookies and the browser user-agent string captured at login, so background runs can send streak messages without re-logging in."
                                    Style="{StaticResource ValueLabel}" LineBreakMode="WordWrap"/>
-                            <Label Text="• The friends/groups list you add: TikTok user IDs, usernames, display names, group names, enable/disable state, and counters (last-sent timestamp, success/failure counts)."
+                            <Label Text="• Saved friends and groups, including automatically imported streaks: TikTok user IDs, usernames, display names, group names, enable/disable state, and counters (last-sent timestamp, success/failure counts)."
                                    Style="{StaticResource ValueLabel}" LineBreakMode="WordWrap"/>
-                            <Label Text="• Streak status, recent activity timestamps, and pending sends. Android also stores conversation IDs, remaining restores when available, and restore attempts to avoid repeats."
+                            <Label Text="• Streak status, recent activity timestamps, pending sends, and the IDs or usernames of removed friends so they stay excluded from automatic imports. Android also stores conversation IDs, remaining restores when available, and restore attempts to avoid repeats."
                                    Style="{StaticResource ValueLabel}" LineBreakMode="WordWrap"/>
                             <Label Text="• Your custom message text and the randomized-messages toggle."
                                    Style="{StaticResource ValueLabel}" LineBreakMode="WordWrap"/>
@@ -85,7 +85,7 @@
                             <VerticalStackLayout Spacing="2">
                                 <Label Text="2. TikTok mobile API (api-va.tiktokv.com)"
                                        Style="{StaticResource ControlTitleLabel}"/>
-                                <Label Text="The app sends your sessionid cookie directly to TikTok's unofficial mobile API over HTTPS to check streaks. Android can also import and restore streaks. To check eligibility, it sends the friend’s user ID and conversation ID. Restore requests include the friend’s user ID. Auto-restore is on by default on Android. Manual and scheduled runs can use a limited restore for eligible friends. Groups are excluded. You can turn this off in Settings."
+                                <Label Text="The app sends your sessionid cookie directly to TikTok's unofficial mobile API over HTTPS to check streaks. The app automatically imports active and fading private streaks and enables new friends for scheduled sends. You can turn off individual friends in Friends. Android can also restore streaks. To check eligibility, it sends the friend’s user ID and conversation ID. Restore requests include the friend’s user ID. Auto-restore is on by default on Android. Manual and scheduled runs can use a limited restore for eligible friends. Groups are excluded. You can turn this off in Settings."
                                        Style="{StaticResource ValueLabel}"
                                        LineBreakMode="WordWrap"/>
                             </VerticalStackLayout>

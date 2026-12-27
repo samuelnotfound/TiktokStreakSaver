@@ -49,7 +49,21 @@ struct FriendsView: View {
                 Text("Friends").tag(false)
                 Text("Groups").tag(true)
             }.pickerStyle(.segmented).listRowBackground(Color.clear).listRowInsets(EdgeInsets())
-            if matches.isEmpty {
+            if !groups && store.signedIn && query.isEmpty {
+                Section {
+                    Button { Task { await store.importStreaks(force: true) } } label: {
+                        HStack {
+                            Label(store.importing ? "Finding streaks…" : "Import from TikTok", systemImage: "arrow.triangle.2.circlepath")
+                            Spacer()
+                            if store.importing { ProgressView() }
+                        }
+                    }.disabled(store.running || store.importing)
+                    if !store.importStatus.isEmpty { Text(store.importStatus).font(.footnote).foregroundStyle(.secondary) }
+                } footer: {
+                    Text("New streaks are added automatically. Scheduled runs skip friends you already messaged today.")
+                }
+            }
+            if matches.isEmpty && !store.importing {
                 ContentUnavailableView(query.isEmpty ? (groups ? "Add a group" : "Add a friend") : "No matches",
                     systemImage: query.isEmpty ? "person.badge.plus" : "magnifyingglass",
                     description: Text(query.isEmpty ? "Tap + to add an existing TikTok chat." : "Try another name."))
@@ -85,8 +99,7 @@ struct FriendsView: View {
             isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
             titleVisibility: .visible, presenting: removing) { f in
             Button("Remove", role: .destructive) {
-                store.friends.removeAll { $0.id == f.id }
-                store.saveFriends()
+                store.remove(f)
             }
         }
     }
