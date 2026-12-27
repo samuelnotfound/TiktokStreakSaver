@@ -53,7 +53,7 @@ This fork builds on [Jon2G’s Streak Saver](https://github.com/Jon2G/TiktokStre
 
 | Feature | How it works here |
 | --- | --- |
-| Sending | Android and iOS share a Rust client that talks directly to TikTok. Sending no longer depends on finding buttons or typing into a hidden web page. An in-app browser is still used for sign-in. |
+| Sending | The original app and Feener send through TikTok’s website. Here, Android and iOS share a Rust client that talks directly to TikTok. Sending no longer depends on finding buttons or typing into a hidden web page. An in-app browser is still used for sign-in. |
 | Streak length | Feener estimates days from chat milestones and message history. This fork reads the day count TikTok returns through its unofficial mobile API. If a count is unavailable, the app doesn’t estimate one. |
 | Changed usernames | Once a friend is linked to a TikTok account ID, the app can follow that account through a rename. It stops if it can’t verify the match. Group names must match a single conversation. |
 | Send confirmation | The sender checks for a server message ID and looks for the outgoing message in that same conversation. An uncertain result is marked **unconfirmed** and held back from automatic resending that day. |
@@ -64,6 +64,7 @@ This fork builds on [Jon2G’s Streak Saver](https://github.com/Jon2G/TiktokStre
 
 - **A flame and a number** show the last streak length reported by TikTok. A gray flame can appear as a streak fades. Check the reply status and any restore deadline alongside it.
 - **Waiting for a reply** means the app saw a message from you today and hasn’t seen one from your friend today. The evening reminder goes to you.
+- **Could not verify the original TikTok account** means the sender stopped before sending. You can select just one friend, but TikTok must return enough inbox data to identify your account. A single one-to-one conversation in the entire inbox is insufficient. Check the signed-in account and the saved username.
 - **Unconfirmed** means the app couldn’t verify the send. Check the conversation in TikTok before trying again. A confirmed send shows that the message appeared in the chat. It doesn’t tell you whether your friend read it.
 
 On Android you can also import streaks, restore eligible friendships, see the remaining restores when TikTok reports them, and export your friends or diagnostic logs. On iPhone, add chats manually and use TikTok itself to restore an eligible streak.
