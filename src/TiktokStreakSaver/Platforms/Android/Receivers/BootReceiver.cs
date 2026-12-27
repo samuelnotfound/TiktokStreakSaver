@@ -8,12 +8,20 @@ namespace TiktokStreakSaver.Platforms.Android.Receivers;
 
 [Microsoft.Maui.Controls.Internals.Preserve(AllMembers = true)]
 [BroadcastReceiver(Name = AppConstants.PackageName + ".Receivers.BootReceiver", Enabled = true, Exported = true)]
-[IntentFilter(new[] { Intent.ActionBootCompleted, "android.intent.action.QUICKBOOT_POWERON" })]
+[IntentFilter(new[] { Intent.ActionBootCompleted, "android.intent.action.QUICKBOOT_POWERON", Intent.ActionMyPackageReplaced })]
 public class BootReceiver : BroadcastReceiver
 {
     public override void OnReceive(Context? context, Intent? intent)
     {
         if (context == null || intent == null) return;
+
+        // Upgrades keep the existing send alarm. Add the evening check without
+        // changing a fixed time, interval or retry that is already scheduled.
+        if (intent.Action == Intent.ActionMyPackageReplaced)
+        {
+            StreakScheduler.UpdateEveningAlarm(context);
+            return;
+        }
 
         if (intent.Action == Intent.ActionBootCompleted || 
             intent.Action == "android.intent.action.QUICKBOOT_POWERON")
