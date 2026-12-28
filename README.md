@@ -15,9 +15,6 @@
 
 Streak Saver finds your TikTok streaks, sends a daily message to friends you haven’t messaged yet and can remind you who hasn’t replied. Your friends still need to write back to keep each streak going.
 
-> [!IMPORTANT]
-> **Newly imported friends start enabled. Auto-restore is on by default.** A send run can use one of your limited TikTok restores. Review **Friends** and **Settings → Auto-restore streaks** before scheduling your first run.
-
 ## What this fork adds
 
 [Jon2G’s original Streak Saver](https://github.com/Jon2G/TiktokStreakSaver/blob/ee50c6ce556b1a269af738e4363db52d4fb568ba/README.md) opens TikTok’s web inbox to send messages. This fork uses an embedded browser for sign-in, then sends through TikTok’s unofficial messaging service. Changes to the web page’s buttons and text fields no longer affect the sender.
@@ -32,14 +29,12 @@ Streak Saver finds your TikTok streaks, sends a daily message to friends you hav
 
 ### Why not fork Feener?
 
-[Feener](https://github.com/eulfn/tiktok-streak-saver/tree/v5.4.1#how-it-works) inspired the evening check and quiet-group messaging. It uses TikTok’s web inbox and estimates streak lengths from milestone notices and chat activity.
-
-We built around TikTok’s streak records so both platforms can read the reported day count, fading time and restore deadline even when older notices are missing. TikTok can change these unofficial services. If a refresh fails, the last known count may stay visible.
+We wanted to maintain one sender for Android and iPhone. Keeping both apps here lets us fix messaging, streak detection and recovery in one place. [Feener](https://github.com/eulfn/tiktok-streak-saver) inspired the evening check and the option to message quiet groups.
 
 ## Get started
 
 1. Tap **Log in to TikTok**. Check the signed-in account in **Settings → TikTok account**.
-2. Open **Friends** and turn off anyone you want to exclude. Use **+** to add a username or an exact group name. An existing conversation can receive messages even before it has a streak.
+2. Newly imported friends are enabled by default. In **Friends**, turn off anyone you want to skip. Use **+** to add a username or an exact group name, even for a chat without a streak.
 3. Write your **Streak message** on Home or turn on **Randomize messages**. Use **Choose recipients** for a one-time selection.
 4. Schedule each account on one device to avoid duplicates. Pending sends are tracked locally.
 
@@ -69,6 +64,8 @@ Both actions open Streak Saver. Choose times when your phone is usually unlocked
 ### Finding friends and reading flames
 
 The app matches saved account IDs against TikTok’s private streak list before loading names, photos or chat history. That’s why a flame can appear while a reply check is still pending. A missing photo won’t block import. An unverified new account stays out of scheduled sends.
+
+The app reads the day count, fading time and restore deadline directly from TikTok. If a refresh fails, you may still see the last known count.
 
 In **Friends**, tap a row to edit it. Swipe left, tap **Delete**, then **Remove** to exclude it from automatic imports. Your TikTok chat stays intact. **Import from TikTok** adds eligible removed friends back and enables them again. Importing alone sends nothing.
 
@@ -102,7 +99,7 @@ The evening check can remind you about missing replies and restore deadlines. It
 
 ### Restoring a streak
 
-A daily send run can attempt **Auto-restore** for a lost one-to-one streak. To choose manually, turn it off in **Settings** and tap **Restore streak** beside an eligible friend.
+Auto-restore is on by default. A send run can use one of your limited TikTok restores to recover an eligible one-to-one streak. If you prefer to choose which streaks to restore, turn off **Settings → Auto-restore streaks** and use **Restore streak** in **Friends**.
 
 The app verifies both accounts, checks when the streak ended and requires an open restore window and at least one remaining restore. It records the attempt to avoid spending another restore on the same loss. It reports success only after TikTok shows the streak active again with at least its previous day count. Groups are excluded.
 
