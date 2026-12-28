@@ -1,5 +1,21 @@
 import Foundation
 
+extension FriendConfig {
+    var live: Bool {
+        guard !isGroup, let a = activity else { return false }
+        return a.days >= 3 && a.ended > Date()
+    }
+    var fading: Bool { live && (activity?.activeBefore ?? .distantFuture) <= Date() }
+    var sentToday: Bool {
+        (lastMessageSent.map { Calendar.current.isDateInToday($0) } ?? false) ||
+            (isGroup && activity?.activeToday == true)
+    }
+    // A yellow flame only filters the manual picker. It doesn't confirm a send.
+    var inRecipientPicker: Bool {
+        isEnabled && !isGroup && !sentToday && activity?.wroteToday != true && (!live || fading)
+    }
+}
+
 struct ChatSnapshot: Codable {
     var mine: Date
     let theirs: Date

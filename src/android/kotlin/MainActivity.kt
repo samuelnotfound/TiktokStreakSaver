@@ -22,27 +22,21 @@ class MainActivity : Surface() {
     lateinit var scroll: ScrollView
     lateinit var root: LinearLayout
     lateinit var body: LinearLayout
+    var updateCheck: (() -> Unit)? = null
     var tab = 0
     private val tabs = listOf("Home", "Friends", "Settings")
     private val tabIcons =
         listOf(R.drawable.ic_flame, R.drawable.ic_friends, R.drawable.ic_settings)
 
-    private enum class Detail(val title: String) {
-        RUNS("History"),
-        AUTOMATION("Daily automation"),
-    }
-
-    private var detail: Detail? = null
     private var previousY = 0
-    private val closeDetail =
+    private val closeHistory =
         object : OnBackPressedCallback(false) {
             override fun handleOnBackPressed() = backToTab()
         }
 
-    private fun openDetail(destination: Detail) {
+    fun runResults() {
         previousY = scroll.scrollY
-        detail = destination
-        closeDetail.isEnabled = true
+        closeHistory.isEnabled = true
         draw(false)
     }
 
@@ -50,10 +44,6 @@ class MainActivity : Surface() {
         go(tab)
         scroll.apply { post { scrollTo(0, previousY) } }
     }
-
-    fun runResults() = openDetail(Detail.RUNS)
-
-    fun automationSettings() = openDetail(Detail.AUTOMATION)
 
     var lastCheck = 0L
     private var active = false
@@ -77,10 +67,9 @@ class MainActivity : Surface() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         tab = (state?.getInt("page") ?: 0).coerceIn(tabs.indices)
-        detail = Detail.entries.firstOrNull { it.name == state?.getString("detail") }
         previousY = state?.getInt("previousY") ?: 0
-        closeDetail.isEnabled = detail != null
-        onBackPressedDispatcher.addCallback(this, closeDetail)
+        closeHistory.isEnabled = state?.getBoolean("history") == true
+        onBackPressedDispatcher.addCallback(this, closeHistory)
         root =
             box().apply {
                 setBackgroundColor(page)
@@ -98,7 +87,7 @@ class MainActivity : Surface() {
 
     override fun onSaveInstanceState(out: Bundle) {
         out.putInt("page", tab)
-        out.putString("detail", detail?.name)
+        out.putBoolean("history", closeHistory.isEnabled)
         out.putInt("previousY", previousY)
         super.onSaveInstanceState(out)
     }
@@ -107,7 +96,9 @@ class MainActivity : Surface() {
         super.onResume()
         active = true
         Schedule.arm(this)
-        Engine.updated = { if (currentFocus !is EditText) draw() }
+        Engine.updated = {
+            if (Engine.refreshing || currentFocus is EditText) updateCheck?.invoke() else draw()
+        }
         draw()
         refresh()
         root.postDelayed(ticker, 30000)
@@ -126,12 +117,11 @@ class MainActivity : Surface() {
         lastCheck = now()
         Engine.progress = if (force) "Finding streaks…" else ""
         Engine.submit(this, if (force) IMPORT else READ)
-        if (currentFocus !is EditText) draw()
+        updateCheck?.invoke()
     }
 
     fun go(index: Int) {
-        detail = null
-        closeDetail.isEnabled = false
+        closeHistory.isEnabled = false
         tab = index
         draw(false)
         if (index == 1) refresh()
@@ -206,8 +196,7 @@ class MainActivity : Surface() {
         body.put(stack)
     }
 
-    fun draw(keep: Boolean = true) {
-        val y = if (keep && ::scroll.isInitialized) scroll.scrollY else 0
+    private fun resetPage() {
         root.removeAllViews()
         root.setBackgroundColor(page)
         scroll =
@@ -223,23 +212,36 @@ class MainActivity : Surface() {
             }
         scroll.addView(body, MATCH_PARENT, WRAP_CONTENT)
         root.addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-        if (!loggedIn()) {
+    }
+
+    fun draw(keep: Boolean = true) {
+        updateCheck = null
+        val signedIn = loggedIn()
+        // Keep the existing scroll position and navigation when refreshing the same tab.
+        val reuse = keep && signedIn && root.getChildAt(1) is BottomNavigationView
+        if (reuse) body.removeAllViews() else resetPage()
+        if (!signedIn) {
             clearPhotos()
             tab = 0
-            detail = null
-            closeDetail.isEnabled = false
+            closeHistory.isEnabled = false
             welcome()
             return
         }
-        if (tab != 0 || detail != null)
+        val showingHistory = closeHistory.isEnabled
+        if (tab != 0 || showingHistory)
             body.put(
                 box(true).apply {
-                    if (detail != null)
+                    if (showingHistory)
                         put(iconButton(R.drawable.ic_back, "Back to " + tabs[tab]) { backToTab() })
                     put(
-                        label(detail?.title ?: tabs[tab], if (detail == null) 34 else 23, fg, true),
+                        label(
+                            if (showingHistory) "History" else tabs[tab],
+                            if (showingHistory) 23 else 34,
+                            fg,
+                            true,
+                        ),
                         1f,
-                        if (detail != null) 10 else 0,
+                        if (showingHistory) 10 else 0,
                     )
                     if (tab == 1) {
                         val plus =
@@ -264,7 +266,7 @@ class MainActivity : Surface() {
                         }
                         put(plus)
                     }
-                    if (detail == Detail.RUNS && store.history().isNotEmpty())
+                    if (showingHistory && store.history().isNotEmpty())
                         put(
                             label("Clear", 16, accent).apply {
                                 pad(6, 12)
@@ -283,14 +285,13 @@ class MainActivity : Surface() {
                 }
             )
         when {
-            detail == Detail.RUNS -> history()
-            detail == Detail.AUTOMATION -> dailyAutomation()
+            showingHistory -> history()
             tab == 0 -> home()
             tab == 1 -> friends()
             else -> settings()
         }
-        root.addView(navigation(), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        if (y > 0) scroll.apply { post { scrollTo(0, y) } }
+        if (!reuse)
+            root.addView(navigation(), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
     }
 
     private fun iconButton(
@@ -328,7 +329,7 @@ class MainActivity : Surface() {
             selectedItemId = tab + 1
             setOnItemSelectedListener {
                 val destination = it.itemId - 1
-                if (destination != tab || detail != null) go(destination)
+                if (destination != tab || closeHistory.isEnabled) go(destination)
                 true
             }
         }

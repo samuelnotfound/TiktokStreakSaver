@@ -111,9 +111,9 @@ The activity summary checks the conversation ID, short ID, chat type, sender, se
 | **Last checked** | A previous check is available from an earlier day. |
 | **Active today** or **Quiet at last check** | Group activity considers any participant. |
 
-### What Friends can recover from a partial inbox
+### What a partial inbox can tell you
 
-A read-only refresh has two extra ways to find positive evidence of activity. It can use a recent message included with the inbox, or it can look up a saved friend through a unique private conversation ID in the streak list. The recovered message must belong to that chat and fall within the current day. The private lookup also checks the participant IDs.
+A read-only refresh has two extra ways to find positive evidence of activity. It can use a recent message included with the inbox, or it can look up a saved friend through a unique private conversation ID in the streak list. The recovered message must belong to that chat and fall within the current day. The private lookup also checks the participant IDs. Private evening checks use the same read-only lookup. If the inbox or history is incomplete or the connection fails, the app can try a fresh read once. This retry never sends a message.
 
 These fallbacks can show a reply time. They cannot establish silence, prepare a send or spend a restore. A missing chat can therefore have a valid day count and a visible reply time while a subsequent send check still fails.
 
@@ -121,7 +121,7 @@ These fallbacks can show a reply time. They cannot establish silence, prepare a 
 
 The [Android engine](../src/android/kotlin/Engine.kt) and [iPhone store](../src/ios/StreakSaverHost/StreakStore.swift) choose which friends to process. The shared client checks each conversation separately.
 
-1. **Choose the queue.** A manual run starts with enabled private friends still due, or the selected subset. A scheduled run can import newly discovered streaks first. With auto-restore enabled, it can also check friends already messaged today for a lost streak.
+1. **Choose the queue.** A manual run starts with enabled private friends still due, or the selected subset. A scheduled run can import newly discovered streaks first. With auto-restore enabled, it can also check friends already messaged today for a lost streak. **Choose chats** also hides yellow streaks. **Send now** and scheduled runs still check messages since local midnight because a flame can stay yellow overnight.
 2. **Prepare the chat.** Verify the account and conversation, read activity and check restore eligibility. If a restore consumes the prepared conversation, prepare it again before considering a message.
 3. **Skip duplicates.** An outgoing message since local midnight covers the friend for the day, including one sent in TikTok. A pending attempt on this device can also block a repeat. With **Continue after a failed chat** enabled, the app can move on to the next friend.
 4. **Record the attempt.** Choose the saved text or a built-in random message. Save a pending marker against the local row and the verified peer ID or group name. This also protects against deleting and re-importing a verified friend on the same device.
@@ -136,7 +136,7 @@ The [Android engine](../src/android/kotlin/Engine.kt) and [iPhone store](../src/
 | **Unconfirmed** | The app submitted a request but could not verify the receipt or find the message. | Keeps the pending markers. Check the conversation in TikTok. |
 | **On hold** | A previous attempt is still unresolved today. | Skips resubmission. A later read can establish that an outgoing message exists. |
 
-**Home → Sent today** counts enabled friends with a recorded outgoing message for the local day. **Last run** describes a particular run. If you wrote to three of ten friends in TikTok and the app confirmed seven more, Home can show ten sent while that run shows seven confirmed. Both apps retain up to 50 run records. Pending markers are local to each installation, so two phones cannot coordinate simultaneous runs.
+**Home** shows the total number of live streaks and how many are fading. A fading streak counts toward both numbers. Messages sent directly in TikTok may take time to appear in the inbox, so Home does not estimate how many friends still need a message. **Last run** shows the results of a single run. Both apps retain up to 50 run records. Pending markers are local to each installation, so two phones cannot coordinate simultaneous runs.
 
 ## Restoring a streak
 
@@ -174,7 +174,7 @@ TikTok decides whether to grant the restore. Group chats are excluded. A success
 
 [Shortcuts](../src/ios/SharedAppIntents/MaintainStreakShortcutIntent.swift) opens the app for **Maintain TikTok Streaks** or **Check Streak Replies**. The first invokes the scheduled daily run. The second invokes the evening check. A locked device or an interrupted foreground session can prevent completion. See [iPhone scheduling](ios-limitations.md).
 
-The [widget](../src/ios/StreakSaverExtension/StreakSaverExtension/StreakWidget.swift) reads enabled private friends and their last send times from shared storage. It requests another timeline at the earlier of local midnight and 30 minutes from now. The system chooses the actual refresh time. A [widget send request](../src/ios/SharedAppIntents/MaintainStreakIntent.swift) opens the host app to do the work. Incompatible signing or App Group settings can leave the widget without the app’s data.
+The [widget](../src/ios/StreakSaverExtension/StreakSaverExtension/StreakWidget.swift) shows the same streak and fading counts as Home. It uses saved send times for enabled friends to decide whether to offer **Send now**. It requests another timeline at the earlier of local midnight and 30 minutes from now. The system chooses the actual refresh time. A [widget send request](../src/ios/SharedAppIntents/MaintainStreakIntent.swift) opens the host app to do the work. Incompatible signing or App Group settings can leave the widget without the app’s data.
 
 ## Troubleshooting
 

@@ -16,6 +16,14 @@ const val RESTORE = "restore"
 const val RETRY = "retry"
 const val LOW_BATTERY = "low_battery"
 
+fun readOnlyCheck(mode: String, group: Boolean) =
+    mode == READ || mode == IMPORT || (mode == CHECK && !group)
+
+fun retryPrivateRead(mode: String, group: Boolean, reason: String) =
+    !group &&
+        readOnlyCheck(mode, group) &&
+        reason in setOf("inbox", "unavailable", "network", "partial")
+
 fun now() = System.currentTimeMillis() / 1000
 
 fun midnight() =
@@ -85,8 +93,13 @@ val JSONObject.enabled
     get() = optBoolean("IsEnabled", true)
 val JSONObject.live
     get() = !group && optInt("days") >= 3 && optLong("end") > now()
+val JSONObject.activeStreak
+    get() = live && optLong("active") > now()
 val JSONObject.sent
     get() = optLong("mine") >= midnight()
+// A yellow flame only filters the manual picker. It doesn't confirm a send.
+val JSONObject.inRecipientPicker
+    get() = enabled && !group && !sent && !activeStreak
 val JSONObject.covered
     get() = sent || group && optLong("last") >= midnight()
 val JSONObject.restorable
@@ -181,6 +194,9 @@ class Store(val prefs: SharedPreferences) {
     fun save(rows: List<JSONObject>) {
         check(prefs.edit().putString("friends_list", JSONArray(rows).toString()).commit())
     }
+
+    fun pickerIds(selected: Set<String>): Set<String> =
+        friends().filter { it.id in selected && it.inRecipientPicker }.map { it.id }.toSet()
 
     fun lowBatteryTargets(day: Long): Set<String> {
         if (

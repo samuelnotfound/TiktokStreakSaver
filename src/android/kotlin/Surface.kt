@@ -163,22 +163,19 @@ open class Surface : AppCompatActivity() {
 
     fun LinearLayout.note(value: String) = line(value, 13, muted, gap = 4)
 
+    fun TextView.showValue(value: String) {
+        if (text.toString() != value) text = value
+        visibility = if (value.isEmpty()) View.GONE else View.VISIBLE
+    }
+
     fun LinearLayout.section(value: String) =
-        put(label(value, 14, muted, true).apply { pad(14, 0) }, gap = 22)
+        label(value, 14, muted, true).apply { pad(14, 0) }.also { put(it, gap = 22) }
 
     fun LinearLayout.footer(value: String) =
         put(label(value, 13, muted).apply { pad(14, 0) }, gap = 7)
 
     fun LinearLayout.form(block: LinearLayout.() -> Unit) {
-        card(vertical = 5, gap = 8) {
-            dividerDrawable =
-                GradientDrawable().apply {
-                    setColor(if (dark) 0x33ffffff else 0x22222222)
-                    setSize(1, 1)
-                }
-            showDividers = LinearLayout.SHOW_DIVIDER_MIDDLE
-            block()
-        }
+        card(vertical = 5, gap = 8, body = block)
     }
 
     fun LinearLayout.card(vertical: Int = 14, gap: Int = 16, body: LinearLayout.() -> Unit) {
@@ -261,11 +258,18 @@ open class Surface : AppCompatActivity() {
         action: () -> Unit,
     ) = put(pill(title, primary, icon, action), gap = 11)
 
-    fun LinearLayout.action(title: String, value: String = "", color: Int = fg, onTap: () -> Unit) {
+    fun LinearLayout.action(
+        title: String,
+        value: String = "",
+        color: Int = fg,
+        icon: Int = 0,
+        onTap: () -> Unit,
+    ) {
         put(
             box(true).apply {
-                minimumHeight = dp(51)
-                put(label(title, 16, color), 1f)
+                minimumHeight = dp(58)
+                if (icon != 0) put(symbol(icon, accent, 22))
+                put(label(title, 16, color), 1f, if (icon != 0) 13 else 0)
                 if (value.isNotEmpty()) put(label(value, 15, muted), gap = 8)
                 if (color == fg)
                     put(
@@ -291,11 +295,13 @@ open class Surface : AppCompatActivity() {
             setOnCheckedChangeListener { _, on -> change(on) }
         }
 
-    fun LinearLayout.option(title: String, on: Boolean, change: (Boolean) -> Unit) {
+    fun LinearLayout.option(title: String, on: Boolean, icon: Int = 0, change: (Boolean) -> Unit) {
         val toggle = switch(on, title, change)
         put(
             box(true).apply {
-                put(label(title), 1f)
+                minimumHeight = dp(58)
+                if (icon != 0) put(symbol(icon, accent, 22))
+                put(label(title), 1f, if (icon != 0) 13 else 0)
                 put(toggle, gap = 10)
                 press { toggle.toggle() }
             }

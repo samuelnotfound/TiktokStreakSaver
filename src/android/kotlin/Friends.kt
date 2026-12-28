@@ -9,28 +9,48 @@ import org.json.*
 
 fun MainActivity.friends() {
     val rows = store.friends()
-    val quotas =
-        rows.filterNot { it.group }.map { it.optInt("remaining", -1) }.filter { it >= 0 }.distinct()
+    val streakCount = label("", 15, orange, true)
+    val restores = label("", 15, muted, true)
+    val updates = mutableMapOf<String, (JSONObject) -> Unit>()
+    val importButton =
+        textButton("Import from TikTok", R.drawable.ic_import_chats) { refresh(true) }
+            .apply {
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                iconGravity = com.google.android.material.button.MaterialButton.ICON_GRAVITY_START
+                pad(0, 8)
+            }
+    fun updateSummary(current: List<JSONObject>) {
+        importButton.isEnabled = !Engine.busy
+        streakCount.showValue("${current.count { it.live }} streaks")
+        val quotas =
+            current
+                .filterNot { it.group }
+                .map { it.optInt("remaining", -1) }
+                .filter { it >= 0 }
+                .distinct()
+        restores.showValue(quotas.singleOrNull()?.let { "$it restores left" }.orEmpty())
+    }
+    updateSummary(rows)
+    updateCheck = {
+        val current = store.friends()
+        if (current.size != rows.size || current.any { it.id !in updates }) {
+            // A directory import added or removed rows.
+            draw()
+        } else {
+            updateSummary(current)
+            for (f in current) updates[f.id]?.invoke(f)
+        }
+    }
     body.form {
         put(
             box(true).apply {
                 minimumHeight = dp(46)
                 put(flame(orange, 19))
-                put(label("${rows.count { it.live }} streaks", 15, orange, true), 1f, 6)
-                if (quotas.size == 1)
-                    put(label("${quotas.single()} restores left", 15, muted, true))
+                put(streakCount, 1f, 6)
+                put(restores)
             }
         )
-        put(
-            textButton("Import from TikTok", R.drawable.ic_import_chats) { refresh(true) }
-                .apply {
-                    isEnabled = !Engine.busy
-                    gravity = Gravity.START or Gravity.CENTER_VERTICAL
-                    iconGravity =
-                        com.google.android.material.button.MaterialButton.ICON_GRAVITY_START
-                    pad(0, 8)
-                }
-        )
+        put(importButton)
         val issues = p.getString("import_issues", "").orEmpty()
         if (issues.isNotEmpty())
             action("Review missing streaks") {
@@ -51,6 +71,21 @@ fun MainActivity.friends() {
     body.card {
         for ((i, f) in rows.withIndex()) {
             if (i > 0) rule()
+            val icon = flame(orange, 17)
+            val days = label("", 15, fg, true)
+            val status = label("", 13, muted)
+            val remaining = label("", 13, muted)
+            fun update(current: JSONObject) {
+                val live = current.live
+                icon.visibility = if (live) View.VISIBLE else View.GONE
+                if (live) icon.setColorFilter(if (current.activeStreak) orange else muted)
+                days.showValue(if (live) current.optInt("days").toString() else "")
+                status.showValue(current.subtitle({ clock(it) }, { stamp(it) }))
+                val left = current.optInt("remaining", -1)
+                remaining.showValue(if (!current.group && left >= 0) "$left restores left" else "")
+            }
+            updates[f.id] = ::update
+            update(f)
             val row =
                 box(true).apply {
                     pad(0, 6)
@@ -66,26 +101,16 @@ fun MainActivity.friends() {
                                         },
                                         1f,
                                     )
-                                    if (f.live) {
-                                        val color =
-                                            if (f.optLong("active") <= now()) muted else orange
-                                        put(flame(color, 17))
-                                        put(
-                                            label(f.optInt("days").toString(), 15, fg, true),
-                                            gap = 3,
-                                        )
-                                    }
+                                    put(icon)
+                                    put(days, gap = 3)
                                 }
                             )
                             if (!f.group && f.str("DisplayName").isNotEmpty())
                                 line("@" + f.handle, 14, muted)
                             if (f.str("PreviousUsername").isNotEmpty())
                                 note("Previously @" + f.str("PreviousUsername"))
-                            f.subtitle({ clock(it) }, { stamp(it) })
-                                .takeIf { it.isNotBlank() }
-                                ?.let { note(it) }
-                            if (!f.group && f.optInt("remaining", -1) >= 0)
-                                note("${f.optInt("remaining")} restores left")
+                            put(status, gap = 4)
+                            put(remaining, gap = 4)
                         },
                         1f,
                         10,

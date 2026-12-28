@@ -34,6 +34,20 @@ private fun memory(): SharedPreferences {
 }
 
 fun main() {
+    check(readOnlyCheck(CHECK, false) && !readOnlyCheck(CHECK, true))
+    check(readOnlyCheck(READ, true) && readOnlyCheck(IMPORT, false))
+    for (mode in listOf(READ, IMPORT, CHECK)) {
+        check(retryPrivateRead(mode, false, "inbox"))
+        check(!retryPrivateRead(mode, true, "inbox"))
+        for (reason in
+            listOf("ok", "login", "rejected", "membership", "account", "ambiguous")) check(
+            !retryPrivateRead(mode, false, reason)
+        )
+    }
+    for (mode in listOf(SEND, RETRY, LOW_BATTERY, RESTORE)) {
+        check(!readOnlyCheck(mode, false) && !retryPrivateRead(mode, false, "inbox"))
+    }
+    println("Private evening checks can recover read-only activity without retrying writes.")
     val blocked = DeliveryOutcome.failure("inbox", false)
     check(DeliveryOutcome.summary(List(4) { blocked }) == "4 not sent")
     check(DeliveryOutcome.failure("unconfirmed", false) == DeliveryOutcome.HELD)
@@ -137,7 +151,27 @@ fun main() {
     check(label() == "Replied 1:44 AM")
     check(group.subtitle({ "" }, { "" }) == "Active today")
     val sample = friend("sun", "Sunny", false)
-    db.save(listOf(sample, group, chat, friend("off", "", false).put("IsEnabled", false)))
+    val yellow =
+        friend("lake", "Lake", false)
+            .put("days", 12)
+            .put("active", now() + 3600)
+            .put("end", now() + 86400)
+            .put("readIssue", "Only part of the inbox loaded")
+    check(yellow.activeStreak && !yellow.sent && !yellow.inRecipientPicker)
+    val gray =
+        friend("rain", "Rain", false).put("days", 5).put("active", now()).put("end", now() + 3600)
+    check(gray.live && gray.inRecipientPicker && sample.inRecipientPicker)
+    val disabled = friend("off", "", false).put("IsEnabled", false)
+    val choices = listOf(sample, yellow, gray, disabled, group, chat)
+    db.save(choices)
+    check(db.pickerIds(choices.map { it.id }.toSet()) == setOf(sample.id, gray.id))
+    check(db.lowBatteryTargets(midnight()) == setOf(sample.id, yellow.id, gray.id))
+    gray.put("active", now() + 120)
+    db.save(choices)
+    check(db.pickerIds(setOf(gray.id)).isEmpty())
+    check(db.pickerIds(setOf(gray.id, sample.id)) == setOf(sample.id))
+    println("Choose chats excludes yellow streaks even with an incomplete inbox.")
+    db.save(listOf(sample, group, chat, disabled))
     val day = midnight()
     check(db.lowBatteryTargets(day) == setOf(sample.id))
     check(db.lowBatteryTargets(day - 86400).isEmpty())

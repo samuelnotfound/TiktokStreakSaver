@@ -33,6 +33,22 @@ print("Manual re-import, automatic exclusions, expiry, duplicate and identity ch
 let imported = ChatSnapshot(importing: data.friends[0], previous: nil)
 precondition(imported.subtitle(group: false).isEmpty)
 precondition(imported.subtitle(group: false, sentToday: true) == "Waiting for a reply")
+var yellow = FriendConfig(group: false)
+yellow.activity = imported
+precondition(yellow.live && !yellow.fading && !yellow.sentToday && !yellow.inRecipientPicker)
+let plain = FriendConfig(group: false)
+var gray = FriendConfig(group: false)
+gray.activity = ChatSnapshot(["ok", "13", "avery", "0", "0", "0", "18", "1", "4000000000", "0", "-1"])
+precondition(gray.fading && gray.inRecipientPicker)
+var disabled = FriendConfig(group: false)
+disabled.isEnabled = false
+var sent = FriendConfig(group: false)
+sent.lastMessageSent = Date()
+let choices = [plain, yellow, gray, disabled, FriendConfig(group: true), sent]
+precondition(choices.filter(\.inRecipientPicker).map(\.id) == [plain.id, gray.id])
+gray.activity = imported
+precondition(!gray.inRecipientPicker && !gray.sentToday)
+print("Choose chats excludes yellow streaks even with an incomplete inbox.")
 let now = String(Int64(Date().timeIntervalSince1970))
 let fields = ["ok", "12", "river", now, "0", now, "-1", "0", "0", "0", "-1"]
 let waiting = ChatSnapshot(fields, previous: imported)!

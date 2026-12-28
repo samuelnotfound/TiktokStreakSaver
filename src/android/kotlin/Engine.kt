@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import org.json.JSONArray
 import org.json.JSONObject
@@ -26,11 +27,14 @@ object Engine {
     @Volatile var stop = false
     var updated: (() -> Unit)? = null
 
-    private val publish = Runnable { updated?.invoke() }
+    private val pendingUpdate = AtomicBoolean()
+    private val publish = Runnable {
+        pendingUpdate.set(false)
+        if (refreshing) updated?.invoke()
+    }
 
     fun showPartialResults() {
-        if (android.os.Build.VERSION.SDK_INT >= 29 && main.hasCallbacks(publish)) return
-        main.postDelayed(publish, 550)
+        if (pendingUpdate.compareAndSet(false, true)) main.postDelayed(publish, 550)
     }
 
     fun submit(
@@ -55,6 +59,7 @@ object Engine {
             jobs.decrementAndGet()
             main.post {
                 main.removeCallbacks(publish)
+                pendingUpdate.set(false)
                 progress = run.summary
                 complete(run)
                 updated?.invoke()
@@ -73,6 +78,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
     var retry = false
     val outcomes = mutableListOf<DeliveryOutcome>()
     var ptr = 0L
+    private var retryReader = 0L
     val session = cookies()
 
     fun valid() =
@@ -91,7 +97,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
         if (ptr == 0L) return Run("Log in to TikTok")
         try {
             var status = ""
-            if (read) {
+            if (read || evening) {
                 val pins =
                     rows
                         .filterNot { it.group }
@@ -104,7 +110,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                     if (!valid()) return Run("Session changed")
                     if (fresh?.startsWith("[") == true) {
                         db.applyCounts(rows, JSONArray(fresh))
-                        Engine.showPartialResults()
+                        if (read) Engine.showPartialResults()
                     }
                 }
             }
@@ -168,8 +174,37 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
             db.record(label, results)
             return Run(if (evening) (listOf(label) + results).joinToString("\n") else label, retry)
         } finally {
+            if (retryReader != 0L) Native.close(retryReader)
             Native.close(ptr)
         }
+    }
+
+    // An incomplete inbox stays cached for the lifetime of its native handle.
+    // Retry only the affected private reads with one fresh inbox for the run.
+    private fun prepare(f: JSONObject): List<String>? {
+        val readOnly = readOnlyCheck(mode, f.group)
+        val day = midnight()
+        fun lookup(handle: Long) =
+            Native.prepare(
+                    handle,
+                    (if (f.group) f.title else f.handle).toByteArray(),
+                    f.peer.toByteArray(),
+                    if (f.group) 1 else 0,
+                    day,
+                    if (readOnly) 1 else 0,
+                )
+                ?.decodeToString()
+                ?.split('|')
+
+        val first = lookup(ptr) ?: return null
+        if (!valid() || !retryPrivateRead(mode, f.group, first.first())) return first
+        if (retryReader == 0L) {
+            retryReader = Native.open(session!!.toByteArray())
+            if (retryReader == 0L) return first
+            if (f.peer.isNotEmpty()) Native.counts(retryReader, f.peer.toByteArray())
+        }
+        if (!valid() || midnight() != day) return first
+        return lookup(retryReader) ?: first
     }
 
     private fun process(f: JSONObject): Boolean {
@@ -243,17 +278,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
         val priorEnd = f.optLong("end")
         val marker = "hold_" + f.id
         for (pass in 0..1) {
-            val parts =
-                Native.prepare(
-                        ptr,
-                        (if (f.group) f.title else f.handle).toByteArray(),
-                        f.peer.toByteArray(),
-                        if (f.group) 1 else 0,
-                        midnight(),
-                        if (read) 1 else 0,
-                    )
-                    ?.decodeToString()
-                    ?.split('|') ?: return failed("incomplete")
+            val parts = prepare(f) ?: return failed("incomplete")
             if (!valid()) return false
             if (parts.size != 11 || parts[0] != "ok") return failed(parts[0])
             if (!f.group) {

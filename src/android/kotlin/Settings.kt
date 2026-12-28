@@ -13,20 +13,20 @@ fun MainActivity.settings() {
     body.section("TikTok account")
     body.form {
         put(profileRow(false).apply { pad(0, 8) })
-        action("Refresh profile", color = accent) {
+        action("Refresh profile", color = accent, icon = R.drawable.ic_refresh) {
             p.edit().remove("next_import").apply()
             lastCheck = 0
             refresh()
         }
-        action("Sign out", color = accent) { logout() }
+        action("Sign out", color = accent, icon = R.drawable.ic_signout) { logout() }
     }
     body.section("Sending")
     body.form {
-        action("Message") { messageOptions() }
+        action("Message", icon = R.drawable.ic_message) { messageOptions() }
         val choices = arrayOf("Mixed", "Friends first", "Groups first")
         val keys = listOf("mixed", "friends_first", "groups_first")
         val which = keys.indexOf(p.getString("chat_priority", "mixed")).coerceAtLeast(0)
-        action("Chat order", choices[which]) {
+        action("Chat order", choices[which], icon = R.drawable.ic_order) {
             alert()
                 .setTitle("Chat order")
                 .setSingleChoiceItems(choices, which) { dlg, i ->
@@ -36,27 +36,37 @@ fun MainActivity.settings() {
                 }
                 .show()
         }
-        option("Continue after a failed chat", p.flag("skip_unreachable_users", true)) {
+        option(
+            "Continue after a failed chat",
+            p.flag("skip_unreachable_users", true),
+            icon = R.drawable.ic_skip,
+        ) {
             p.edit().putBoolean("skip_unreachable_users", it).apply()
         }
-    }
-    body.form {
-        option("Auto-restore streaks", p.flag("auto_restore", true)) {
+        option("Auto-restore streaks", p.flag("auto_restore", true), icon = R.drawable.ic_restore) {
             p.edit().putBoolean("auto_restore", it).apply()
         }
     }
     body.footer(
         "May use a limited TikTok restore for an eligible friend during a send. Groups are excluded."
     )
+    dailyAutomation()
     body.section("Evening check")
     body.form {
-        option("Remind me about missing replies", p.flag("evening_remind", true)) {
+        action("Check time", clock(atMinute(p.eveningMinutes())), icon = R.drawable.ic_clock) {
+            chooseTime(true)
+        }
+        option(
+            "Remind me about missing replies",
+            p.flag("evening_remind", true),
+            icon = R.drawable.ic_moon,
+        ) {
             p.edit().putBoolean("evening_remind", it).apply()
         }
-        option("Message quiet groups", p.flag("quiet_groups", true)) {
+        option("Message quiet groups", p.flag("quiet_groups", true), icon = R.drawable.ic_friends) {
             p.edit().putBoolean("quiet_groups", it).apply()
         }
-        action("Check now", color = accent) {
+        action("Check now", color = accent, icon = R.drawable.ic_check_circle) {
             confirm(
                 "Check now?",
                 "Check replies. Enabled quiet groups may get a message if group sending is on.",
@@ -67,10 +77,11 @@ fun MainActivity.settings() {
         }
     }
     body.footer("Checking now can send to enabled groups with no messages today.")
+    backgroundSettings()
+    body.section("About")
     body.form {
-        action("Daily automation") { automationSettings() }
-        action("Privacy policy") { privacy() }
-        action("GitHub", color = accent) {
+        action("Privacy policy", icon = R.drawable.ic_privacy) { privacy() }
+        action("GitHub", color = accent, icon = R.drawable.ic_external) {
             runCatching {
                 startActivity(
                     Intent(
@@ -83,7 +94,9 @@ fun MainActivity.settings() {
         put(
             box(true).apply {
                 minimumHeight = dp(48)
-                put(label("Version"), 1f)
+                minimumHeight = dp(58)
+                put(symbol(R.drawable.ic_info, accent, 22))
+                put(label("Version"), 1f, 13)
                 put(
                     label(
                         packageManager.getPackageInfo(packageName, 0).versionName.orEmpty(),
@@ -96,9 +109,10 @@ fun MainActivity.settings() {
     }
 }
 
-fun MainActivity.dailyAutomation() {
+private fun MainActivity.dailyAutomation() {
+    body.section("Daily automation")
     body.form {
-        option("Scheduled runs", p.flag("is_scheduled")) { on ->
+        option("Scheduled runs", p.flag("is_scheduled"), icon = R.drawable.ic_bell) { on ->
             p.edit().putBoolean("is_scheduled", on).apply()
             rearm()
             if (
@@ -108,14 +122,20 @@ fun MainActivity.dailyAutomation() {
             )
                 requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 10)
         }
-        option("Fixed daily time", p.flag("use_fixed_time")) { on ->
+        option("Fixed daily time", p.flag("use_fixed_time"), icon = R.drawable.ic_timer) { on ->
             p.edit().putBoolean("use_fixed_time", on).apply()
             rearm()
         }
         if (p.flag("use_fixed_time"))
-            action("Send time", clock(atMinute(p.dailyMinutes()))) { chooseTime(false) }
+            action("Send time", clock(atMinute(p.dailyMinutes())), icon = R.drawable.ic_clock) {
+                chooseTime(false)
+            }
         else
-            action("Run interval", "${p.number("interval_hours",23)} h") {
+            action(
+                "Run interval",
+                "${p.number("interval_hours",23)} h",
+                icon = R.drawable.ic_repeat,
+            ) {
                 val picker =
                     NumberPicker(this@dailyAutomation).apply {
                         minValue = 1
@@ -132,7 +152,11 @@ fun MainActivity.dailyAutomation() {
                     .setNegativeButton("Cancel", null)
                     .show()
             }
-        option("Send on low battery", p.flag("send_on_battery_low", true)) { on ->
+        option(
+            "Send on low battery",
+            p.flag("send_on_battery_low", true),
+            icon = R.drawable.ic_power,
+        ) { on ->
             p.edit().putBoolean("send_on_battery_low", on).apply()
             if (!on) getSystemService(android.app.job.JobScheduler::class.java).cancel(LOW_JOB)
         }
@@ -140,9 +164,6 @@ fun MainActivity.dailyAutomation() {
     body.footer(
         "When scheduled runs are on, Android’s low-battery warning can trigger an early send to friends still due today."
     )
-    body.section("Evening check")
-    body.form { action("Check time", clock(atMinute(p.eveningMinutes()))) { chooseTime(true) } }
-    backgroundSettings()
 }
 
 private fun MainActivity.messageOptions() {
@@ -164,7 +185,7 @@ private fun MainActivity.messageOptions() {
         box().apply {
             pad(22, 8)
             put(message)
-            option("Randomize messages", randomize) { on ->
+            option("Randomize messages", randomize, icon = R.drawable.ic_shuffle) { on ->
                 randomize = on
                 message.isEnabled = !on
             }

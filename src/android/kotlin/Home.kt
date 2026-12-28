@@ -11,20 +11,26 @@ fun MainActivity.home() {
     val contacts = store.friends()
     val enabledFriends = contacts.filter { it.enabled && !it.group }
     val due = enabledFriends.filterNot { it.sent }
+    val streaks = label("", 21, fg, true)
+    val fading = label("", 21, fg, true)
+    val status = label("", 13, muted)
+    fun updateProgress(rows: List<JSONObject>) {
+        streaks.showValue(rows.count { it.live }.toString())
+        fading.showValue(rows.count { it.live && !it.activeStreak }.toString())
+        status.showValue(Engine.progress.lineSequence().first())
+    }
     body.put(profileRow(true))
     body.card(vertical = 20, gap = 18) {
         line("Daily Automation Progress", 17, fg, true)
         put(
             box(true).apply {
-                fun metric(name: String, value: Int, tint: Int) {
+                fun metric(name: String, value: TextView, tint: Int) {
                     put(
                         box().apply {
                             put(
                                 box(true).apply {
-                                    if (name == "Sent today")
-                                        put(symbol(R.drawable.ic_check, tint, 21))
-                                    else put(flame(tint, 21))
-                                    put(label(value.toString(), 21, fg, true), gap = 4)
+                                    put(flame(tint, 23))
+                                    put(value, gap = 4)
                                 }
                             )
                             line(name, 12, muted, gap = 6)
@@ -32,65 +38,32 @@ fun MainActivity.home() {
                         1f,
                     )
                 }
-                metric("Streaks", contacts.count { it.live }, orange)
-                metric("Sent today", enabledFriends.size - due.size, success)
-                metric("Fading", contacts.count { it.live && it.optLong("active") <= now() }, muted)
+                metric("Streaks", streaks, orange)
+                metric("Fading", fading, muted)
             },
             gap = 18,
         )
-        put(
-            com.google.android.material.progressindicator.LinearProgressIndicator(context).apply {
-                isIndeterminate = false
-                trackThickness = dp(4)
-                trackCornerRadius = dp(2)
-                trackColor = inset
-                max = maxOf(1, enabledFriends.size)
-                progress = enabledFriends.size - due.size
-                setIndicatorColor(accent)
-            },
-            gap = 18,
-        )
-        fun info(a: String, b: String, c: String, d: String) {
+        fun info(title: String, value: String, tap: (() -> Unit)? = null) {
             put(
                 box(true).apply {
-                    put(
-                        box().apply {
-                            line(a, 12, muted)
-                            line(b, 15, if (a == "Remaining") accent else fg, true, 4)
-                        },
-                        1f,
-                    )
-                    put(
-                        box().apply {
-                            put(label(c, 12, muted).apply { gravity = Gravity.END })
-                            put(label(d, 15, fg).apply { gravity = Gravity.END }, gap = 3)
-                        },
-                        1f,
-                    )
-                },
-                gap = 10,
+                    minimumHeight = dp(46)
+                    put(label(title, 15, muted), 1f)
+                    put(label(value, 15, fg, true))
+                    if (tap != null) {
+                        put(symbol(R.drawable.ic_chevron, muted, 16), gap = 4)
+                        press(tap)
+                    }
+                }
             )
         }
         val last = store.history().firstOrNull()?.runTime() ?: p.legacyTime("last_run")
-        val next = listOf(SEND, RETRY).map { p.number("alarm_" + it) }.filter { it > 0 }.minOrNull()
-        info(
-            "Remaining",
-            if (due.size == 1) "1 chat" else "${due.size} chats",
-            "Last run",
-            stamp(last) + "  ›",
-        )
-        getChildAt(childCount - 1).apply {
-            minimumHeight = dp(54)
-            contentDescription = "Last run, " + stamp(last) + ". Open history"
-            press { runResults() }
+        info("Last run", stamp(last)) { runResults() }
+        if (p.flag("is_scheduled")) {
+            val next =
+                listOf(SEND, RETRY).map { p.number("alarm_" + it) }.filter { it > 0 }.minOrNull()
+            info("Next scheduled run", next?.let { stamp(it) } ?: "Pending")
+            info("Evening check", clock(atMinute(p.eveningMinutes())))
         }
-        if (p.flag("is_scheduled"))
-            info(
-                "Next scheduled run",
-                next?.let { stamp(it) } ?: "Pending",
-                "Evening check",
-                clock(atMinute(p.eveningMinutes())),
-            )
     }
     body.card(vertical = 18, gap = 18) {
         line("Streak message", 17, fg, true)
@@ -125,13 +98,15 @@ fun MainActivity.home() {
             field.isEnabled = !on
         }
     }
-    if (Engine.progress.isNotEmpty()) body.note(Engine.progress.lineSequence().first())
+    body.put(status, gap = 4)
+    updateCheck = { updateProgress(store.friends()) }
+    updateProgress(contacts)
     if (Engine.busy && !Engine.refreshing)
         body.button("Stop after this chat") { if (Engine.busy) Engine.stop = true else draw() }
     else if (enabledFriends.isEmpty()) body.button("Add a friend", true) { go(1) }
     else if (due.isEmpty()) body.button("See who got it", true) { runResults() }
     else {
-        fun send(ids: Set<String>) {
+        fun send(ids: Set<String>, fromPicker: Boolean = false) {
             if (!ready()) return
             if (ids.isEmpty()) {
                 tip("Choose at least one friend")
@@ -140,35 +115,56 @@ fun MainActivity.home() {
             val restore =
                 if (p.flag("auto_restore", true)) " Eligible streaks may use a restore." else ""
             confirm(
-                "Send to ${ids.size} chats?",
-                "Check ${ids.size} chats and skip anyone already messaged today.$restore",
+                if (fromPicker) "Send to selected chats (${ids.size})?"
+                else "Check chats and send?",
+                "Skip anyone you already messaged today, including directly in TikTok.$restore",
                 "Send now",
             ) {
-                execute(SEND, ids)
+                val targets = if (fromPicker) store.pickerIds(ids) else ids
+                // An empty ID set would ask the engine to send to everyone.
+                if (targets.isEmpty()) tip("No selected chats are available")
+                else execute(SEND, targets)
             }
         }
         body.button("Send now", true) { send(due.map { it.id }.toSet()) }
-        body.put(
-            textButton("Choose recipients") {
-                val checked = BooleanArray(due.size)
-                alert()
-                    .setTitle("Choose chats")
-                    .setMultiChoiceItems(due.map { it.title }.toTypedArray(), checked) { _, i, on ->
-                        checked[i] = on
+        if (due.any { it.inRecipientPicker })
+            body.put(
+                textButton("Choose recipients") {
+                    val choices = store.friends().filter { it.inRecipientPicker }
+                    if (choices.isEmpty()) {
+                        draw()
+                        return@textButton
                     }
-                    .setPositiveButton("Continue") { _, _ ->
-                        send(due.filterIndexed { i, _ -> checked[i] }.map { it.id }.toSet())
-                    }
-                    .setNegativeButton("Cancel", null)
-                    .show()
-            },
-            gap = 5,
-        )
+                    val checked = BooleanArray(choices.size)
+                    alert()
+                        .setTitle("Choose chats")
+                        .setMultiChoiceItems(choices.map { it.title }.toTypedArray(), checked) {
+                            _,
+                            i,
+                            on ->
+                            checked[i] = on
+                        }
+                        .setPositiveButton("Continue") { _, _ ->
+                            val ids =
+                                choices.filterIndexed { i, _ -> checked[i] }.map { it.id }.toSet()
+                            send(store.pickerIds(ids), fromPicker = true)
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                },
+                gap = 5,
+            )
     }
-    body.put(textButton("Daily automation", R.drawable.ic_clock) { automationSettings() }, gap = 4)
     if (p.flag("is_scheduled") && BackgroundStatus(this).needsReview)
         body.put(
-            textButton("Review background settings", R.drawable.ic_battery) { automationSettings() }
+            textButton("Review background settings", R.drawable.ic_battery) {
+                go(2)
+                scroll.post {
+                    body.findViewWithTag<View>(BACKGROUND_SECTION)?.let {
+                        scroll.scrollTo(0, it.top)
+                    }
+                }
+            }
         )
 }
 

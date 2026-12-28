@@ -44,6 +44,7 @@ private class LowBatteryReceiver : BroadcastReceiver() {
 }
 
 internal const val LOW_JOB = 203
+internal const val BACKGROUND_SECTION = "background_activity"
 
 class BackgroundStatus(ctx: Context) {
     private val power = ctx.getSystemService(PowerManager::class.java)
@@ -85,24 +86,36 @@ private fun MainActivity.openSystem(action: String, app: Boolean = false) {
 
 fun MainActivity.backgroundSettings() {
     val state = BackgroundStatus(this)
-    body.section("Background activity")
+    body.section("Background activity").tag = BACKGROUND_SECTION
     body.form {
-        action("Battery Saver", if (state.saver) "On" else "Off") {
+        action("Battery Saver", if (state.saver) "On" else "Off", icon = R.drawable.ic_leaf) {
             openSystem(Settings.ACTION_BATTERY_SAVER_SETTINGS)
         }
-        action("Battery optimization", if (state.optimized) "Optimized" else "Unrestricted") {
+        action(
+            "Battery optimization",
+            if (state.optimized) "Optimized" else "Unrestricted",
+            icon = R.drawable.ic_battery,
+        ) {
             openSystem(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
         }
         if (Build.VERSION.SDK_INT >= 28)
-            action("Background use", if (state.restricted) "Restricted" else "Allowed") {
+            action(
+                "Background use",
+                if (state.restricted) "Restricted" else "Allowed",
+                icon = R.drawable.ic_layers,
+            ) {
                 openSystem(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, true)
             }
-        action("Exact alarms", if (state.exact) "Allowed" else "Off") {
+        action("Exact alarms", if (state.exact) "Allowed" else "Off", icon = R.drawable.ic_timer) {
             if (Build.VERSION.SDK_INT >= 31)
                 openSystem(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, true)
             else openSystem(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, true)
         }
-        action("Notifications", if (state.notifications) "On" else "Off") {
+        action(
+            "Notifications",
+            if (state.notifications) "On" else "Off",
+            icon = R.drawable.ic_bell,
+        ) {
             if (Build.VERSION.SDK_INT >= 26) openSystem(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
             else openSystem(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, true)
         }

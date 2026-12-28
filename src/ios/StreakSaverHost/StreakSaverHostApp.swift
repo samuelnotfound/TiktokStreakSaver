@@ -93,11 +93,6 @@ struct Metric: View {
     }
 }
 
-extension FriendConfig {
-    var live: Bool { guard !isGroup, let a = activity else { return false }; return a.days >= 3 && a.ended > Date() }
-    var fading: Bool { live && (activity?.activeBefore ?? .distantFuture) <= Date() }
-}
-
 struct TodayView: View {
     @EnvironmentObject private var store: StreakStore
     @Binding var tab: Int
@@ -107,7 +102,6 @@ struct TodayView: View {
     @FocusState private var writing: Bool
     private var due: [FriendConfig] { store.due.filter { !$0.isGroup } }
     private var dailyCount: Int { store.enabled.filter { !$0.isGroup }.count }
-    private var sent: Int { dailyCount - due.count }
     private var action: String {
         if dailyCount == 0 { return "Add a friend" }
         return due.isEmpty ? "See who got it" : "Send now"
@@ -117,28 +111,18 @@ struct TodayView: View {
             Text("Daily Automation Progress").font(.headline)
             HStack {
                 Metric(label: "Streaks", count: "\(store.friends.filter(\.live).count)", icon: "flame.fill", color: .orange)
-                Metric(label: "Sent today", count: "\(sent)", icon: "checkmark.circle.fill", color: .green)
                 Metric(label: "Fading", count: "\(store.friends.filter(\.fading).count)", icon: "flame.fill", color: .gray)
             }
-            ProgressView(value: Double(sent), total: Double(max(1, dailyCount))).tint(.streak)
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Remaining").font(.caption).foregroundStyle(.secondary)
-                    Text(due.count == 1 ? "1 chat" : "\(due.count) chats").bold().foregroundStyle(Color.streak)
-                }
-                Spacer()
-                Button { showRuns = true } label: {
-                    VStack(alignment: .trailing, spacing: 4) {
-                        Text("Last run").font(.caption).foregroundStyle(.secondary)
-                        HStack(spacing: 5) {
-                            if let last = store.history.first {
-                                Text(last.runTime, format: .dateTime.month().day().hour().minute())
-                            } else { Text("Never") }
-                            Image(systemName: "chevron.right").font(.caption2.bold()).foregroundStyle(.secondary)
-                        }
-                    }.contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityHint("Show run results")
-            }.font(.subheadline)
+            Button { showRuns = true } label: {
+                HStack(spacing: 6) {
+                    Text("Last run").foregroundStyle(.secondary)
+                    Spacer()
+                    if let last = store.history.first {
+                        Text(last.runTime, format: .dateTime.month().day().hour().minute())
+                    } else { Text("Never") }
+                    Image(systemName: "chevron.right").font(.caption2.bold()).foregroundStyle(.secondary)
+                }.font(.subheadline).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityHint("Show run results")
         }.padding(20).progressCard()
     }
     var body: some View {
@@ -174,7 +158,7 @@ struct TodayView: View {
                     } label: {
                         Text(action).font(.headline).frame(maxWidth: .infinity, alignment: .center).padding(.vertical, 9)
                     }.streakButton().disabled(!due.isEmpty && !store.randomize && store.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    if !due.isEmpty { Button("Choose recipients") { selection = true } }
+                    if !store.pickerFriends.isEmpty { Button("Choose recipients") { selection = true } }
                 }
                 NavigationLink { ShortcutGuide() } label: { Label("Daily automation", systemImage: "clock") }
             }.padding(20)
@@ -184,9 +168,12 @@ struct TodayView: View {
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(isPresented: $showRuns) { HistoryView() }
         .sheet(isPresented: $selection) { RecipientPicker() }
-        .confirmationDialog("Send to \(due.count) chats?", isPresented: $confirm, titleVisibility: .visible) {
+        .confirmationDialog("Check chats and send?", isPresented: $confirm, titleVisibility: .visible) {
             Button("Send now") { Task { await store.run() } }
-        } message: { Text(store.randomize ? "Each chat will receive a random streak message." : store.message) }
+        } message: {
+            let preview = store.randomize ? "A random message will be chosen for each chat." : store.message
+            Text("\(preview)\n\nSkip anyone you already messaged today, including directly in TikTok.")
+        }
     }
 }
 
@@ -197,7 +184,8 @@ struct RecipientPicker: View {
     @State private var confirm = false
     var body: some View {
         NavigationStack {
-            List(store.due.filter { !$0.isGroup }) { f in
+            let choices = store.pickerFriends
+            List(choices) { f in
                 Button {
                     if !ids.insert(f.id).inserted { ids.remove(f.id) }
                 } label: {
@@ -205,9 +193,15 @@ struct RecipientPicker: View {
                         Image(systemName: ids.contains(f.id) ? "checkmark.circle.fill" : "circle")
                         FriendLabel(friend: f).foregroundStyle(.primary)
                         Spacer()
-                        if f.sentToday { Text("Sent today").font(.caption).foregroundStyle(.secondary) }
                     }
                 }
+            }
+            .onChange(of: choices.map(\.id), initial: true) { _, available in
+                if !ids.isSubset(of: available) {
+                    confirm = false
+                    ids.formIntersection(available)
+                }
+                if available.isEmpty { dismiss() }
             }
             .navigationTitle("Choose chats").navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -216,9 +210,9 @@ struct RecipientPicker: View {
                     Button("Send (\(ids.count))") { confirm = true }.disabled(ids.isEmpty || store.running)
                 }
             }
-            .confirmationDialog("Send to \(ids.count) selected chats?", isPresented: $confirm, titleVisibility: .visible) {
+            .confirmationDialog("Send to selected chats (\(ids.count))?", isPresented: $confirm, titleVisibility: .visible) {
                 Button("Send now") { let chosen = ids; dismiss(); Task { await store.run(only: chosen) } }
-            } message: { Text("Active chats are skipped.") }
+            } message: { Text("Skip anyone you already messaged today, including directly in TikTok.") }
         }
     }
 }

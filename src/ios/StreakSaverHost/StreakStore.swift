@@ -3,10 +3,6 @@ import WidgetKit
 
 extension FriendConfig: Identifiable {
     var target: String { isGroup ? displayName : "@\(username)" }
-    var sentToday: Bool {
-        (lastMessageSent.map { Calendar.current.isDateInToday($0) } ?? false) ||
-            (isGroup && activity?.activeToday == true)
-    }
 }
 
 final class FriendPhoto {
@@ -61,6 +57,7 @@ final class StreakStore: ObservableObject {
     @Published var stop = false
     var enabled: [FriendConfig] { friends.filter(\.isEnabled) }
     var due: [FriendConfig] { enabled.filter { !$0.sentToday } }
+    var pickerFriends: [FriendConfig] { friends.filter(\.inRecipientPicker) }
 
     func saveFriends() {
         settings.saveFriends(friends)
@@ -97,7 +94,7 @@ final class StreakStore: ObservableObject {
         if scheduled || inspect { await importStreaks(force: inspect) }
         else if let current = importTask { await current.value }
         guard !running else { return }
-        var queue = only.map { ids in enabled.filter { ids.contains($0.id) } } ?? (evening || inspect ? enabled : (scheduled && autoRestore ? enabled : due).filter { !$0.isGroup })
+        var queue = only.map { ids in pickerFriends.filter { ids.contains($0.id) } } ?? (evening || inspect ? enabled : (scheduled && autoRestore ? enabled : due).filter { !$0.isGroup })
         if let selected { queue.removeAll { !selected.contains($0.id) } }
         if evening && !quietGroups { queue.removeAll { $0.isGroup } }
         guard !queue.isEmpty else {
@@ -118,6 +115,7 @@ final class StreakStore: ObservableObject {
         defer { running = false; WidgetCenter.shared.reloadAllTimelines() }
         let start = Date()
         let client = NativeSender(cookies: cookies)
+        var retryReader: NativeSender?
         var pool = settings.builtInMessages().shuffled()
         var results: [FriendMessageResult] = []
         var reminders: [String] = []
@@ -132,7 +130,18 @@ final class StreakStore: ObservableObject {
             var pending = false
             var status = "unconfirmed"
             do {
-                var match = await client.prepare(f)
+                let readOnly = inspect || (evening && !f.isGroup)
+                var match = await client.prepare(f, readOnly: readOnly)
+                if readOnly && !f.isGroup && ["inbox", "unavailable", "network", "partial"].contains(match.status) {
+                    guard !stop, !Task.isCancelled, LoginSession.cookies == cookies else { break }
+                    if retryReader == nil {
+                        let fresh = NativeSender(cookies: cookies)
+                        if let id = f.tikTokID { _ = await fresh.counts([id]) }
+                        retryReader = fresh
+                    }
+                    guard !stop, !Task.isCancelled, LoginSession.cookies == cookies else { break }
+                    if let retryReader { match = await retryReader.prepare(f, readOnly: true) }
+                }
                 guard !stop, !Task.isCancelled, LoginSession.cookies == cookies else { break }
                 status = match.status
                 if status == "ok" && !f.isGroup {

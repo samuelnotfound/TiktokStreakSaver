@@ -7,13 +7,13 @@ struct StreakStatusEntry: TimelineEntry {
     let shared: Bool
     let signedIn: Bool
     let total: Int
-    let sent: Int
-    let due: Int
+    let fading: Int
+    let canSend: Bool
 }
 
 struct StreakStatusProvider: TimelineProvider {
     func placeholder(in context: Context) -> StreakStatusEntry {
-        .init(date: .now, shared: true, signedIn: true, total: 8, sent: 6, due: 2)
+        .init(date: .now, shared: true, signedIn: true, total: 8, fading: 2, canSend: true)
     }
 
     func getSnapshot(in context: Context, completion: @escaping (StreakStatusEntry) -> Void) {
@@ -31,10 +31,10 @@ struct StreakStatusProvider: TimelineProvider {
         let active = !settings.getBool(SharedConstants.authRequiredKey) && CookieImporter.loadExportedCookies().contains {
             $0.name == "sessionid" && !$0.value.isEmpty && ($0.expiresDate ?? .infinity) > Date().timeIntervalSince1970
         }
-        let friends = settings.getFriends().filter { $0.isEnabled && !$0.isGroup }
-        let sent = friends.filter { $0.lastMessageSent.map(Calendar.current.isDateInToday) == true }.count
+        let friends = settings.getFriends().filter { !$0.isGroup }
         return .init(date: .now, shared: AppGroupSupport.isAvailable, signedIn: active,
-                     total: friends.count, sent: sent, due: friends.count - sent)
+                     total: friends.filter(\.live).count, fading: friends.filter(\.fading).count,
+                     canSend: friends.contains { $0.isEnabled && !$0.sentToday })
     }
 }
 
@@ -47,17 +47,14 @@ struct StreakWidgetView: View {
             if !entry.shared {
                 Text("Open the app. Widget sharing needs the App Group.").font(.caption)
             } else if !entry.signedIn { Text("Log in to TikTok in Streak Saver.").font(.caption) }
-            else if entry.total == 0 { Text("Add friends in Streak Saver.").font(.caption) }
             else {
-                Text("\(entry.sent) of \(entry.total) sent today").font(.caption).monospacedDigit()
-                ProgressView(value: Double(entry.sent), total: Double(entry.total))
+                Label("\(entry.total) streaks", systemImage: "flame.fill").foregroundStyle(.orange)
+                Label("\(entry.fading) fading", systemImage: "flame.fill").foregroundStyle(.secondary)
                 Spacer(minLength: 0)
-                if entry.due > 0 {
+                if entry.canSend {
                     Button(intent: MaintainStreakIntent()) {
                         Text("Send now").font(.caption.bold()).frame(maxWidth: .infinity)
                     }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-                } else {
-                    Label("All sent", systemImage: "checkmark.circle.fill").font(.subheadline.bold())
                 }
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
@@ -72,7 +69,7 @@ struct StreakWidget: Widget {
             StreakWidgetView(entry: entry).containerBackground(.fill.tertiary, for: .widget)
         }
         .configurationDisplayName("Streak Saver")
-        .description("Today’s direct messages and friends still due.")
+        .description("Your streaks and how many are fading.")
         .supportedFamilies([.systemSmall, .systemMedium])
     }
 }
