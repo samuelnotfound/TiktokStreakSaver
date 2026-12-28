@@ -15,6 +15,11 @@ final class StreakStore: ObservableObject {
     private let settings = SharedSettings.shared
     @Published var accountName = AccountProfile.name
     @Published var displayName = AccountProfile.displayName
+    @Published var checking = false
+    @Published var unresolved: [String] = []
+    @Published var autoRestore = SharedSettings.shared.getBool("auto_restore")
+    @Published var remind = SharedSettings.shared.getBool("evening_remind", default: true)
+    @Published var quietGroups = SharedSettings.shared.getBool("quiet_groups", default: true)
     @Published var importing = false
     @Published var importStatus = ""
     var importTask: Task<Void, Never>?
@@ -36,9 +41,13 @@ final class StreakStore: ObservableObject {
 
     func saveFriends() {
         settings.saveFriends(friends)
+        WidgetCenter.shared.reloadTimelines(ofKind: "StreakSaverWidget")
     }
 
     func saveOptions() {
+        settings.setBool("auto_restore", autoRestore)
+        settings.setBool("evening_remind", remind)
+        settings.setBool("quiet_groups", quietGroups)
         settings.setString(SharedConstants.messageTextKey, message)
         settings.setBool(SharedConstants.randomizeMessagesKey, randomize)
         settings.setBool(SharedConstants.skipUnreachableKey, skipFailures)
@@ -50,13 +59,14 @@ final class StreakStore: ObservableObject {
     }
 
     func refresh() {
+        signedIn = LoginSession.cookies != nil && !settings.getBool(SharedConstants.authRequiredKey)
         photo = AccountProfile.photo
         accountName = AccountProfile.name
         displayName = AccountProfile.displayName
         WidgetCenter.shared.reloadAllTimelines()
         if !running && PendingStreakRun.consume() { Task { await run(scheduled: true) } }
-        else if signedIn { Task { await importStreaks() } }
-        else { nextImport = .distantPast; importStatus = "" }
+        else if signedIn { Task { await checkActivity() } }
+        else { nextImport = .distantPast; importStatus = ""; unresolved = [] }
     }
 
     func run(only: Set<String>? = nil, evening: Bool = false, inspect: Bool = false, scheduled: Bool = false) async {
@@ -66,6 +76,7 @@ final class StreakStore: ObservableObject {
         guard !running else { return }
         var queue = only.map { ids in enabled.filter { ids.contains($0.id) } } ?? (evening || inspect ? enabled : due.filter { !$0.isGroup })
         if let selected { queue.removeAll { !selected.contains($0.id) } }
+        if evening && !quietGroups { queue.removeAll { $0.isGroup } }
         guard !queue.isEmpty else {
             progress = "No messages due today."
             return
@@ -97,7 +108,7 @@ final class StreakStore: ObservableObject {
             let pending = Double(held).map { Calendar.current.isDateInToday(Date(timeIntervalSince1970: $0)) } ?? false
             var status = "unconfirmed"
             do {
-                let match = await client.prepare(f)
+                var match = await client.prepare(f)
                 guard !stop, !Task.isCancelled, LoginSession.cookies == cookies else { break }
                 status = match.status
                 if status == "ok" && !f.isGroup {
@@ -107,6 +118,14 @@ final class StreakStore: ObservableObject {
                     else if duplicate { status = "duplicate" }
                 }
                 checked += 1
+                if status == "ok", !inspect, !evening, autoRestore, !f.isGroup, f.tikTokID == match.id,
+                   let snapshot = match.activity, snapshot.restoreDeadline != nil, (snapshot.remaining ?? 0) > 0 {
+                    let outcome = await attemptRestore(f, snapshot: snapshot, client: client)
+                    reminders.append("\(f.target) · \(outcome)")
+                    match = await client.prepare(f)
+                    guard !stop, !Task.isCancelled, LoginSession.cookies == cookies else { break }
+                    status = match.status
+                }
                 if status == "ok", let snapshot = match.activity {
                     f.activity = snapshot
                     if snapshot.wroteToday {
@@ -120,10 +139,10 @@ final class StreakStore: ObservableObject {
                     if !f.isGroup && evening {
                         if let deadline = snapshot.restoreDeadline {
                             reminders.append("\(f.target) · Restore by \(deadline.formatted(date: .abbreviated, time: .shortened))")
-                        } else if snapshot.waiting { reminders.append("\(f.target) has not replied") }
+                        } else if remind && snapshot.waiting { reminders.append("\(f.target) has not replied") }
                     }
-                    if inspect || (f.isGroup ? (!evening || snapshot.activeToday || f.sentToday) : (evening || snapshot.wroteToday)) { continue }
-                    if pending && only == nil { status = "unconfirmed" }
+                    if inspect || (f.isGroup ? (!evening || snapshot.activeToday || f.sentToday) : (evening || snapshot.wroteToday || f.sentToday)) { continue }
+                    if pending { status = "unconfirmed" }
                 }
                 if inspect || (evening && !f.isGroup) {
                     checkFailed = true
@@ -134,6 +153,7 @@ final class StreakStore: ObservableObject {
                 if status == "ok" {
                     if pool.isEmpty { pool = settings.builtInMessages().shuffled() }
                     let text = randomize ? (pool.popLast() ?? message) : message
+                    guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { notice = "Write a message first."; break }
                     settings.setString(key, String(Date().timeIntervalSince1970))
                     status = await client.send(text)
                     if status == "ok" && !f.isGroup {

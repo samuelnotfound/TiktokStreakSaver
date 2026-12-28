@@ -1,5 +1,4 @@
 import SwiftUI
-import WebKit
 
 @MainActor enum AccountProfile {
     private static let file = SharedSettings.shared.containerURL.appendingPathComponent("account-avatar")
@@ -12,31 +11,6 @@ import WebKit
         SharedSettings.shared.setString("account_display_name", "")
         try? FileManager.default.removeItem(at: file)
         SharedSettings.shared.setString("account_handle", "")
-    }
-
-    // Read only the signed-in owner from TikTok's app context after interactive login.
-    static func capture(_ browser: WKWebView) async {
-        clear()
-        guard let session = LoginSession.cookies else { return }
-        let script = """
-        (() => {
-          if (location.origin !== 'https://www.tiktok.com') return [];
-          const user = JSON.parse(document.getElementById('__UNIVERSAL_DATA_FOR_REHYDRATION__')?.textContent || '{}')
-            .__DEFAULT_SCOPE__?.['webapp.app-context']?.user;
-          if (!user) return [];
-          return [user.uniqueId || user.unique_id || '', user.nickname || user.nickName || '', user.avatarLarger || user.avatarMedium || user.avatarThumb || user.avatarUrl || user.avatar || ''];
-        })()
-        """
-        browser.load(URLRequest(url: URL(string: "https://www.tiktok.com/foryou")!))
-        for _ in 0..<20 {
-            try? await Task.sleep(for: .milliseconds(300))
-            guard LoginSession.cookies == session else { return }
-            if browser.isLoading { continue }
-            guard let result = try? await browser.evaluateJavaScript(script) as? [String],
-                  result.count == 3, !result[0].isEmpty else { continue }
-            await update(username: result[0], nickname: result[1], avatar: result[2], session: session)
-            return
-        }
     }
 
     static func update(username: String, nickname: String, avatar: String, session: String) async {

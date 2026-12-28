@@ -1,0 +1,54 @@
+import Foundation
+import WidgetKit
+
+extension StreakStore {
+    func checkActivity(force: Bool = false) async {
+        guard signedIn, !running, !checking else { return }
+        checking = true
+        defer { checking = false }
+        await importStreaks(force: force)
+        guard !running, let session = LoginSession.cookies else { return }
+        let client = NativeSender(cookies: session)
+        for f in friends {
+            guard !running, !Task.isCancelled, signedIn, LoginSession.cookies == session else { return }
+            if !force, let date = f.activity?.checked, Date().timeIntervalSince(date) < 90 { continue }
+            let match = await client.prepare(f)
+            guard !running, !Task.isCancelled, signedIn, LoginSession.cookies == session else { return }
+            if match.status == "login" { signedIn = false; SharedSettings.shared.setBool(SharedConstants.authRequiredKey, true); return }
+            guard match.status == "ok", let snapshot = match.activity,
+                  let i = friends.firstIndex(where: { $0.id == f.id && $0.username == f.username && $0.displayName == f.displayName && $0.tikTokID == f.tikTokID }) else { continue }
+            if !f.isGroup && f.tikTokID != nil && f.tikTokID != match.id { continue }
+            friends[i].activity = snapshot
+            if snapshot.wroteToday { friends[i].lastMessageSent = snapshot.mine }
+            saveFriends()
+        }
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    func attemptRestore(_ f: FriendConfig, snapshot: ChatSnapshot, client: NativeSender) async -> String {
+        guard !f.isGroup, let peer = f.tikTokID, let id = Int64(peer),
+              snapshot.restoreDeadline != nil, (snapshot.remaining ?? 0) > 0 else { return "Not eligible" }
+        let key = "restore_" + peer
+        let end = Int64(snapshot.ended.timeIntervalSince1970)
+        if SharedSettings.shared.getString(key) == String(end) { return "Already attempted. Check TikTok." }
+        SharedSettings.shared.setString(key, String(end))
+        let status = await client.restore(peer: id, end: end)
+        if ["ineligible","network","login","account"].contains(status) { SharedSettings.shared.setString(key,"") }
+        return status == "ok" ? "Streak restored" : "Restore not confirmed. Check TikTok."
+    }
+
+    func restore(_ friend: FriendConfig) async {
+        guard !running, let session = LoginSession.cookies else { return }
+        running = true
+        defer { running = false }
+        let client = NativeSender(cookies: session)
+        let match = await client.prepare(friend)
+        guard match.status == "ok", friend.tikTokID == match.id, let snapshot = match.activity,
+              snapshot.ended == friend.activity?.ended, LoginSession.cookies == session else { notice = "Check this streak in TikTok."; return }
+        notice = await attemptRestore(friend, snapshot: snapshot, client: client)
+        if let fresh = await client.prepare(friend).activity, let i = friends.firstIndex(where: { $0.id == friend.id }) {
+            friends[i].activity = fresh
+            saveFriends()
+        }
+    }
+}

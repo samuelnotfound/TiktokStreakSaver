@@ -7,6 +7,8 @@ struct StreakDirectory: Decodable {
     }
     struct Entry: Decodable {
         let id, username, name: String
+        let remaining: Int?
+        let avatar, reason: String?
         let days: Int
         let active, end, until: Int64
     }
@@ -14,6 +16,7 @@ struct StreakDirectory: Decodable {
     let available: Bool
     let friends: [Entry]
     let skipped: Int
+    let missing: [Entry]
 }
 
 extension StreakStore {
@@ -50,11 +53,22 @@ extension StreakStore {
                 importStatus = "Couldn’t check your streaks. Your saved friends are unchanged."
                 return
             }
-            var skipped = directory.skipped
+            unresolved = []
+            var skipped = directory.skipped - directory.missing.count
+            for item in directory.missing {
+                if item.reason == "username", let i = friends.firstIndex(where: { !$0.isGroup && $0.tikTokID == item.id }) {
+                    let old = friends[i].activity
+                    friends[i].activity = ChatSnapshot(importing: item, previous: old)
+                    saveFriends()
+                } else if !SharedSettings.shared.getBool("excluded_streak_" + item.id) {
+                    let reason = item.reason == "username" ? "Username unavailable. Try importing again." : "Conflicting account details."
+                    unresolved.append("\(item.days) days · \(reason)")
+                }
+            }
             let count = merge(directory.friends, skipped: &skipped)
-            if skipped == 0 { nextImport = Date().addingTimeInterval(6 * 3600) }
+            if skipped == 0 && unresolved.isEmpty { nextImport = Date().addingTimeInterval(6 * 3600) }
             importStatus = count == 0 ? "No new streaks" : "Added \(count) \(count == 1 ? "friend" : "friends")"
-            if skipped > 0 { importStatus += " · \(skipped) couldn’t be verified" }
+            if skipped > 0 { unresolved.append("\(skipped) conflicting or invalid account records. Check saved usernames.") }
         }
         await importTask?.value
     }
@@ -80,11 +94,13 @@ extension StreakStore {
                 updated[index].tikTokID = item.id
                 updated[index].username = item.username
                 if old.displayName.isEmpty { updated[index].displayName = item.name }
+                if let image = item.avatar, !image.isEmpty { updated[index].avatar = image }
                 updated[index].activity = ChatSnapshot(importing: item, previous: old.activity)
             } else {
                 guard !settings.getBool("excluded_streak_" + item.id),
                       !settings.getBool("excluded_streak_handle_" + item.username.lowercased()) else { continue }
                 var friend = FriendConfig(group: false)
+                friend.avatar = item.avatar
                 friend.tikTokID = item.id
                 friend.username = item.username
                 friend.displayName = item.name
@@ -111,6 +127,7 @@ private extension ChatSnapshot {
         theirs = previous?.theirs ?? epoch
         last = previous?.last ?? epoch
         checked = previous?.checked ?? epoch
+        remaining = item.remaining
         days = item.days
         activeBefore = Date(timeIntervalSince1970: TimeInterval(item.active))
         ended = Date(timeIntervalSince1970: TimeInterval(item.end))

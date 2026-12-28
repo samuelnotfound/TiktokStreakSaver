@@ -3,6 +3,8 @@
 // and the persisted outgoing message before reporting success.
 #[path = "directory.rs"]
 mod directory;
+#[path = "restore.rs"]
+mod restore;
 use crate::proto::*;
 use prost::Message;
 use reqwest::{header, Client};
@@ -58,9 +60,24 @@ fn pair(c: &Chat) -> Option<[i64; 2]> {
     if c.conversation_type != 1 {
         return None;
     }
-    let (a, b) = c.conversation_id.strip_prefix("0:1:")?.split_once(':')?;
+    private_ids(&c.conversation_id)
+}
+fn private_ids(chat: &str) -> Option<[i64; 2]> {
+    let (a, b) = chat.strip_prefix("0:1:")?.split_once(':')?;
+    if [a, b]
+        .iter()
+        .any(|v| v.starts_with('0') || !v.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return None;
+    }
     let (a, b) = (a.parse().ok()?, b.parse().ok()?);
     (a > 0 && b > 0 && a != b).then_some([a, b])
+}
+pub(crate) fn same_chat(a: &str, b: &str) -> bool {
+    match (private_ids(a), private_ids(b)) {
+        (Some(x), Some(y)) => x == y || x == [y[1], y[0]],
+        _ => false,
+    }
 }
 fn owner(chats: &[Chat]) -> Option<i64> {
     let mut ids = chats.iter().filter_map(pair);
@@ -91,7 +108,10 @@ async fn handle(http: Client, id: i64) -> Option<String> {
     if !r.status().is_redirection() {
         return None;
     }
-    let url = reqwest::Url::parse(r.headers().get(header::LOCATION)?.to_str().ok()?).ok()?;
+    let url = r
+        .url()
+        .join(r.headers().get(header::LOCATION)?.to_str().ok()?)
+        .ok()?;
     if url.origin().ascii_serialization() != "https://www.tiktok.com" {
         return None;
     }
@@ -180,7 +200,7 @@ impl Inbox {
 
     // The mobile streak endpoint accepts the session cookie only. Never forward
     // the inbox cookie collection or follow redirects to other hosts.
-    async fn streaks(&self) -> Option<crate::activity::Streaks> {
+    fn mobile_cookie(&self) -> Option<header::HeaderValue> {
         let cookie = self
             .cookie
             .to_str()
@@ -190,6 +210,10 @@ impl Inbox {
             .find(|v| v.starts_with("sessionid="))?;
         let mut header = header::HeaderValue::from_str(cookie).ok()?;
         header.set_sensitive(true);
+        Some(header)
+    }
+    async fn streaks(&self) -> Option<crate::activity::Streaks> {
+        let header = self.mobile_cookie()?;
         let mut response = self
             .http
             .get("https://api-va.tiktokv.com/tiktok/v1/im/streaks/get")
@@ -224,6 +248,7 @@ impl Inbox {
         let mut cursor = 0;
         let mut seen = HashSet::new();
         let mut chats = vec![];
+        let mut cursors = HashSet::new();
         for page in 0..25 {
             let msg = DmRestRequest {
                 seqid: 203,
@@ -261,7 +286,7 @@ impl Inbox {
                 .ok()
                 .and_then(|w| w.init_body)
                 .ok_or("incomplete")?;
-            let old = chats.len();
+
             for c in batch.conversations {
                 if c.conversation_short_id > 0
                     && !c.conversation_id.is_empty()
@@ -274,13 +299,32 @@ impl Inbox {
                 self.complete = true;
                 break;
             }
-            if batch.cursor <= 0 || batch.cursor == cursor || chats.len() == old {
+            if batch.cursor <= 0 || !cursors.insert(batch.cursor) {
                 break;
             }
             cursor = batch.cursor;
         }
-        self.owner = owner(&chats);
         self.stats = self.streaks().await;
+        self.owner = owner(&chats).or_else(|| {
+            let extra: Vec<_> = self
+                .stats
+                .as_ref()?
+                .records
+                .iter()
+                .filter(|r| r.kind == 1)
+                .map(|r| Chat {
+                    conversation_id: r.chat.clone(),
+                    conversation_type: 1,
+                    ..Default::default()
+                })
+                .collect();
+            let me = owner(&extra)?;
+            chats
+                .iter()
+                .filter_map(pair)
+                .all(|p| p.contains(&me))
+                .then_some(me)
+        });
         self.chats = chats;
         Ok(())
     }

@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
+if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
+  export DEVELOPER_DIR="$(python3 -c 'import glob; print(sorted(glob.glob("/Applications/Xcode_26*.app"))[-1])')/Contents/Developer"
+  xcodebuild -version
+fi
 rustup target add aarch64-apple-ios
 if [[ "${DEVICE_ONLY:-0}" != 1 ]]; then
   rustup target add aarch64-apple-ios-sim x86_64-apple-ios

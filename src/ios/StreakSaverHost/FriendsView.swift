@@ -2,105 +2,119 @@ import SwiftUI
 
 struct FriendLabel: View {
     let friend: FriendConfig
+    @State private var image: UIImage?
     var body: some View {
         HStack(spacing: 12) {
             let name = friend.displayName.isEmpty ? friend.username : friend.displayName
-            let index = Int(name.utf8.first ?? 0) % 6
-            let colors: [Color] = [.orange, .mint, .purple, .blue, .yellow, .pink]
-            Text(name.prefix(1).uppercased()).font(.headline)
-                .frame(width: 40, height: 40).background(colors[index].opacity(0.24), in: Circle())
+            ZStack {
+                Circle().fill(Color.streak.opacity(0.12))
+                if let image { Image(uiImage: image).resizable().scaledToFill() }
+                else if friend.isGroup { Image(systemName: "person.2.fill").foregroundStyle(Color.streak) }
+                else { Text(name.prefix(1).uppercased()).font(.headline).foregroundStyle(Color.streak) }
+            }.frame(width: 44, height: 44).clipShape(Circle())
+                .task(id: friend.avatar) {
+                    image = nil
+                    guard let avatar = friend.avatar, let url = URL(string: avatar), let host = url.host,
+                          url.scheme == "https", ["tiktokcdn.com","tiktokcdn-us.com","tiktokcdn-eu.com","byteimg.com","ibyteimg.com","tiktokv.com","tiktok.com"].contains(where: { host == $0 || host.hasSuffix("." + $0) }) else { return }
+                    if let (data, _) = try? await Self.images.data(from: url), !Task.isCancelled, data.count < 4194304 { image = UIImage(data: data) }
+                }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
-                    Text(friend.displayName.isEmpty ? friend.target : friend.displayName)
-                        .font(.headline).lineLimit(1)
-                    if let snapshot = friend.activity, snapshot.days >= 3 {
-                        Image(systemName: "flame.fill")
-                            .foregroundStyle(snapshot.activeBefore > Date() ? Color.orange : Color.secondary)
-                        Text(String(snapshot.days)).font(.subheadline.bold()).monospacedDigit()
+                    Text(friend.displayName.isEmpty ? friend.target : friend.displayName).font(.headline).lineLimit(1)
+                    if friend.live, let a = friend.activity {
+                        Image(systemName: "flame.fill").foregroundStyle(friend.fading ? Color.gray : Color.orange)
+                        Text(String(a.days)).font(.subheadline.bold()).monospacedDigit()
                     }
                 }
+                if !friend.isGroup && !friend.displayName.isEmpty { Text(friend.target).font(.subheadline).foregroundStyle(.secondary) }
                 if let activity = friend.activity {
                     Text(activity.subtitle(group: friend.isGroup)).font(.caption).foregroundStyle(.secondary)
-                }
-                if !friend.isGroup && !friend.displayName.isEmpty {
-                    Text(friend.target).font(.subheadline).foregroundStyle(.secondary)
+                    if !friend.isGroup, let left = activity.remaining { Text("\(left) restores left").font(.caption).foregroundStyle(.secondary) }
                 }
             }
         }
     }
+    private static let images: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.httpShouldSetCookies = false
+        c.httpCookieStorage = nil
+        c.timeoutIntervalForRequest = 8
+        return URLSession(configuration: c)
+    }()
 }
 
 struct FriendsView: View {
     @EnvironmentObject private var store: StreakStore
-    @State private var groups = false
-    @State private var query = ""
     @State private var editing: FriendConfig?
     @State private var removing: FriendConfig?
-    private var matches: [FriendConfig] {
-        store.friends.filter { $0.isGroup == groups && (query.isEmpty ||
-            $0.target.localizedCaseInsensitiveContains(query) ||
-            $0.displayName.localizedCaseInsensitiveContains(query)) }
+    @State private var restoring: FriendConfig?
+    private var summary: String {
+        let values = Set(store.friends.filter { !$0.isGroup }.compactMap { $0.activity?.remaining })
+        if values.isEmpty { return "Restores unavailable" }
+        if values.count == 1 { return "\(values.first!) restores left" }
+        return "Restores shown per friend"
     }
     var body: some View {
         List {
-            DayScene(complete: !store.enabled.isEmpty && store.due.isEmpty, compact: true)
-                .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
-            Picker("Chat type", selection: $groups) {
-                Text("Friends").tag(false)
-                Text("Groups").tag(true)
-            }.pickerStyle(.segmented).listRowBackground(Color.clear).listRowInsets(EdgeInsets())
-            if !groups && store.signedIn && query.isEmpty {
-                Section {
-                    Button { Task { await store.importStreaks(force: true) } } label: {
-                        HStack {
-                            Label(store.importing ? "Finding streaks…" : "Import from TikTok", systemImage: "arrow.triangle.2.circlepath")
-                            Spacer()
-                            if store.importing { ProgressView() }
-                        }
-                    }.disabled(store.running || store.importing)
-                    if !store.importStatus.isEmpty { Text(store.importStatus).font(.footnote).foregroundStyle(.secondary) }
-                } footer: {
-                    Text("New streaks are added automatically. Scheduled runs skip friends you already messaged today.")
-                }
-            }
-            if matches.isEmpty && !store.importing {
-                ContentUnavailableView(query.isEmpty ? (groups ? "Add a group" : "Add a friend") : "No matches",
-                    systemImage: query.isEmpty ? "person.badge.plus" : "magnifyingglass",
-                    description: Text(query.isEmpty ? "Tap + to add an existing TikTok chat." : "Try another name."))
-                    .listRowBackground(Color.clear)
-            }
-            ForEach(matches) { f in
+            Section {
                 HStack {
-                    Button { editing = f } label: { FriendLabel(friend: f) }
-                        .buttonStyle(.plain)
+                    Label("\(store.friends.filter(\.live).count) streaks", systemImage: "flame.fill").foregroundStyle(.orange)
                     Spacer()
-                    Toggle("Enabled", isOn: Binding(get: { f.isEnabled }, set: { value in
-                        guard let i = store.friends.firstIndex(where: { $0.id == f.id }) else { return }
-                        store.friends[i].isEnabled = value
-                        store.saveFriends()
-                    })).labelsHidden()
+                    Text(summary).foregroundStyle(.secondary)
+                }.font(.subheadline.bold())
+                Button {
+                    Task { await store.checkActivity(force: true) }
+                } label: {
+                    HStack {
+                        Label(store.importing ? "Finding streaks…" : "Import from TikTok", systemImage: "arrow.triangle.2.circlepath")
+                        Spacer()
+                        if store.importing || store.checking { ProgressView() }
+                    }
+                }.disabled(store.running || store.importing || store.checking)
+                if !store.importStatus.isEmpty { Text(store.importStatus).font(.footnote).foregroundStyle(.secondary) }
+                if !store.unresolved.isEmpty {
+                    DisclosureGroup("\(store.unresolved.count) to check") {
+                        ForEach(store.unresolved.indices,id: \.self) { i in Text(store.unresolved[i]).font(.footnote) }
+                    }
                 }
-                .disabled(store.running)
-                .swipeActions {
-                    Button("Remove", role: .destructive) { removing = f }.disabled(store.running)
+            }
+            if store.friends.isEmpty && !store.importing {
+                ContentUnavailableView("Add a chat", systemImage: "person.badge.plus", description: Text("Tap + for a username or group."))
+            }
+            Section {
+                ForEach(store.friends) { f in
+                    VStack(alignment: .leading) {
+                        HStack {
+                            Button { editing = f } label: { FriendLabel(friend: f).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle()) }
+                                .buttonStyle(.plain)
+                            Toggle("Enabled", isOn: Binding(get: { f.isEnabled }, set: { value in
+                                guard let i = store.friends.firstIndex(where: { $0.id == f.id }) else { return }
+                                store.friends[i].isEnabled = value
+                                store.saveFriends()
+                            })).labelsHidden()
+                        }
+                        if !f.isGroup && f.activity?.restoreDeadline != nil && (f.activity?.remaining ?? 0) > 0 && f.tikTokID != nil {
+                            Button("Restore streak") { restoring = f }.buttonStyle(.bordered).buttonBorderShape(.capsule)
+                        }
+                    }.disabled(store.running)
+                    .swipeActions { Button("Remove", role: .destructive) { removing = f }.disabled(store.running) }
                 }
             }
         }
-        .searchable(text: $query, prompt: "Search chats")
         .navigationTitle("Friends")
-        .refreshable { await store.run(inspect: true) }
+        .task { await store.checkActivity() }
         .toolbar {
-            Button { editing = FriendConfig(group: groups) } label: {
-                Label("Add chat", systemImage: "plus")
-            }.disabled(store.running)
+            Menu {
+                Button("Add username", systemImage: "person.badge.plus") { editing = FriendConfig(group: false) }
+                Button("Add group", systemImage: "person.2") { editing = FriendConfig(group: true) }
+            } label: { Label("Add chat", systemImage: "plus") }.disabled(store.running)
         }
         .sheet(item: $editing) { EditFriend(friend: $0) }
-        .confirmationDialog("Remove \(removing?.target ?? "") from Streak Saver?",
-            isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-            titleVisibility: .visible, presenting: removing) { f in
-            Button("Remove", role: .destructive) {
-                store.remove(f)
-            }
+        .confirmationDialog("Use one restore for \(restoring?.target ?? "")?", isPresented: Binding(get: { restoring != nil }, set: { if !$0 { restoring = nil } }), titleVisibility: .visible, presenting: restoring) { friend in
+            Button("Use restore") { Task { await store.restore(friend) } }
+        }
+        .confirmationDialog("Remove \(removing?.target ?? "") from Streak Saver?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { f in
+            Button("Remove", role: .destructive) { store.remove(f) }
         }
     }
 }

@@ -116,7 +116,7 @@ struct SettingsView: View {
                     Button("Sign in to TikTok") { login = true }
                 }
             }.disabled(store.running)
-            Section("Messaging") {
+            Section("Sending") {
                 NavigationLink("Message") { OptionsView() }
                 Picker("Chat order", selection: $store.priority) {
                     Text("Mixed").tag(SharedConstants.chatPriorityMixed)
@@ -128,6 +128,18 @@ struct SettingsView: View {
             .disabled(store.running)
             .onChange(of: store.skipFailures) { _, _ in store.saveOptions() }
             .onChange(of: store.priority) { _, _ in store.saveOptions() }
+            Section {
+                Toggle("Auto-restore streaks", isOn: $store.autoRestore)
+            } footer: { Text("May use a limited TikTok restore for an eligible friend during a send. Groups are excluded.") }
+            .onChange(of: store.autoRestore) { _, _ in store.saveOptions() }
+            Section("Evening check") {
+                Toggle("Remind me about missing replies", isOn: $store.remind)
+                Toggle("Message quiet groups", isOn: $store.quietGroups)
+                Button("Check now") { Task { await store.run(evening: true) } }.disabled(store.running)
+                Text("Checking now can send to enabled groups with no messages today.").font(.footnote).foregroundStyle(.secondary)
+            }
+            .onChange(of: store.remind) { _, _ in store.saveOptions() }
+            .onChange(of: store.quietGroups) { _, _ in store.saveOptions() }
             Section {
                 NavigationLink { ShortcutGuide() } label: { Label("Daily automation", systemImage: "clock") }
                 NavigationLink("Privacy policy") {
@@ -142,7 +154,7 @@ struct SettingsView: View {
         .confirmationDialog("Sign out of TikTok on this device?", isPresented: $logout, titleVisibility: .visible) {
             Button("Sign out", role: .destructive) {
                 Task {
-                    do { try await LoginSession.logout(); AccountProfile.clear(); store.signedIn = false; store.refresh() }
+                    do { try await LoginSession.logout(); AccountProfile.clear(); store.signedIn = false; store.autoRestore = false; store.saveOptions(); store.refresh() }
                     catch { store.notice = "Could not clear the TikTok session." }
                 }
             }
@@ -190,28 +202,37 @@ struct LoginView: View {
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") {
-                            Task {
-                                capturing = true
-                                defer { capturing = false }
-                                guard (try? await LoginSession.capture(browser)) == true else { error = true; return }
-                                await AccountProfile.capture(browser)
-                                store.nextImport = .distantPast
-                                store.signedIn = true
-                                store.refresh()
-                                dismiss()
-                            }
-                        }
+                        Button("Done") { Task { await finish(manual: true) } }
                     }
                 }
-                .disabled(capturing)
-                .interactiveDismissDisabled(capturing)
-                .overlay { if capturing { ProgressView("Loading profile").padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16)) } }
+                .task {
+                    while !Task.isCancelled {
+                        if await finish(manual: false) { return }
+                        do { try await Task.sleep(for: .milliseconds(650)) } catch { return }
+                    }
+                }
                 .alert("Sign-in incomplete", isPresented: $error) {
                     Button("OK") {}
-                } message: { Text("Finish signing in to TikTok, then tap Done.") }
+                } message: { Text("Finish signing in to TikTok.") }
         }
     }
+    @MainActor @discardableResult
+    private func finish(manual: Bool) async -> Bool {
+        guard !capturing, !Task.isCancelled else { return false }
+        capturing = true
+        defer { capturing = false }
+        guard (try? await LoginSession.capture(browser)) == true, !Task.isCancelled else {
+            if manual { error = true }
+            return false
+        }
+        browser.stopLoading()
+        store.nextImport = .distantPast
+        store.signedIn = true
+        dismiss()
+        store.refresh()
+        return true
+    }
+
 }
 
 // The only embedded browser in the iOS app is for interactive sign-in.

@@ -5,4 +5,5 @@ StreakSession *streak_open(const char *cookies);
 const char *streak_directory(StreakSession *session);
 const char *streak_prepare(StreakSession *session, const char *name, const char *peer, int32_t group, int64_t midnight);
 const char *streak_send(StreakSession *session, const char *message);
+const char *streak_restore(StreakSession *session, int64_t peer, int64_t end);
 void streak_close(StreakSession *session);

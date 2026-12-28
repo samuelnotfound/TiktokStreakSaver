@@ -14,6 +14,8 @@ pub struct Streak {
     pub days: i32,
     #[prost(int64, tag = "5")]
     pub restore_until: i64,
+    #[prost(int32, optional, tag = "6")]
+    pub remaining: Option<i32>,
     #[prost(int64, tag = "11")]
     pub active_before: i64,
     #[prost(int64, tag = "12")]
@@ -94,18 +96,25 @@ pub fn summary(
     let mut snapshot = format!("{mine}|{theirs}|{last}");
     if let Some(streak) = stats.and_then(|s| {
         s.records.iter().find(|r| {
-            r.chat == chat.conversation_id && r.kind == chat.conversation_type && r.days >= 3
+            r.kind == chat.conversation_type
+                && r.days >= 3
+                && (r.chat == chat.conversation_id
+                    || (r.kind == 1 && crate::inbox::same_chat(&r.chat, &chat.conversation_id)))
         })
     }) {
         snapshot.push_str(&format!(
-            "|{}|{}|{}|{}",
-            streak.days, streak.active_before, streak.end_at, streak.restore_until
+            "|{}|{}|{}|{}|{}",
+            streak.days,
+            streak.active_before,
+            streak.end_at,
+            streak.restore_until,
+            streak.remaining.unwrap_or(-1)
         ));
     } else {
         snapshot.push_str(if stats.is_some() {
-            "|0|0|0|0"
+            "|0|0|0|0|-1"
         } else {
-            "|-1|0|0|0"
+            "|-1|0|0|0|-1"
         });
     }
     snapshot
@@ -212,7 +221,7 @@ mod tests {
         });
         assert_eq!(
             summary(&c, Some(11), &rows, None),
-            "1800000001|1800000002|1800000002|-1|0|0|0"
+            "1800000001|1800000002|1800000002|-1|0|0|0|-1"
         );
         let stats = Streaks {
             records: vec![Streak {
@@ -222,8 +231,9 @@ mod tests {
                 active_before: 2,
                 end_at: 3,
                 restore_until: 4,
+                remaining: Some(0),
             }],
         };
-        assert!(summary(&c, Some(11), &rows, Some(&stats)).ends_with("|44|2|3|4"));
+        assert!(summary(&c, Some(11), &rows, Some(&stats)).ends_with("|44|2|3|4|0"));
     }
 }

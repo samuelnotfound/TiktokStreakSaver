@@ -61,7 +61,7 @@ actor NativeSender {
         }
         guard let pointer else { return ("incomplete", "", "", nil) }
         let fields = String(cString: pointer).components(separatedBy: "|")
-        guard fields.count == 10, fields[0] == "ok", let snapshot = ChatSnapshot(fields) else {
+        guard fields.count == 11, fields[0] == "ok", let snapshot = ChatSnapshot(fields) else {
             return (fields[0] == "ok" ? "incomplete" : fields[0], "", "", nil)
         }
         return ("ok", fields[1], fields[2], snapshot)
@@ -70,6 +70,11 @@ actor NativeSender {
     func directory() -> StreakDirectory? {
         guard let session, let reply = streak_directory(session) else { return nil }
         return try? JSONDecoder().decode(StreakDirectory.self, from: Data(String(cString: reply).utf8))
+    }
+
+    func restore(peer: Int64, end: Int64) -> String {
+        guard let session, let reply = streak_restore(session, peer, end) else { return "unconfirmed" }
+        return String(cString: reply)
     }
 
     func send(_ text: String) -> String {

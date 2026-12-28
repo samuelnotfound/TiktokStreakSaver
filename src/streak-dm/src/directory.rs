@@ -1,28 +1,13 @@
 //! Read-only account and private-streak discovery. No send or restore requests.
-use super::{handle, pair, valid_handle, Chat, Inbox, Result};
+use super::{handle, private_ids, Chat, Inbox, Result};
 use crate::activity::{Streak, Streaks};
 use reqwest::Client;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-fn live_pairs<'a>(
-    me: i64,
-    chats: &[Chat],
-    stats: &'a Streaks,
-    now: i64,
-) -> (Vec<(i64, &'a Streak)>, usize) {
-    let peers: HashMap<_, _> = chats
-        .iter()
-        .filter_map(|c| {
-            let ids = pair(c)?;
-            if !ids.contains(&me) {
-                return None;
-            }
-            let peer = ids.into_iter().find(|id| *id != me)?;
-            Some((c.conversation_id.as_str(), peer))
-        })
-        .collect();
+fn live_pairs<'a>(me: i64, stats: &'a Streaks, now: i64) -> (Vec<(i64, &'a Streak)>, usize) {
+    // The authenticated streak list covers private chats outside the current inbox page.
     let mut rows = HashMap::new();
     let mut skipped = 0;
     let mut conflicts = HashSet::new();
@@ -35,11 +20,14 @@ fn live_pairs<'a>(
         {
             continue;
         }
-        let Some(&peer) = peers.get(s.chat.as_str()) else {
+        let Some(peer) = private_ids(&s.chat)
+            .filter(|pair| pair.contains(&me))
+            .and_then(|pair| pair.into_iter().find(|id| *id != me))
+        else {
             skipped += 1;
             continue;
         };
-        if rows.insert(peer, s).is_some() {
+        if rows.insert(peer, s).is_some_and(|old| old != s) {
             conflicts.insert(peer);
         }
     }
@@ -50,17 +38,31 @@ fn live_pairs<'a>(
 }
 
 fn profile(html: &str, id: i64, username: &str) -> Option<(String, String)> {
-    let Some((_, after)) = html.split_once("id=\"__UNIVERSAL_DATA_FOR_REHYDRATION__\"") else {
-        // A public shell can lack the nickname. The canonical handle came from the ID redirect.
+    let user = html
+        .split_once("id=\"__UNIVERSAL_DATA_FOR_REHYDRATION__\"")
+        .and_then(|(_, after)| {
+            let data = after.split_once('>')?.1.split_once("</script>")?.0;
+            let doc: Value = serde_json::from_str(data).ok()?;
+            doc.pointer("/__DEFAULT_SCOPE__/webapp.user-detail/userInfo/user")
+                .cloned()
+        });
+    let Some(user) = user else {
         return Some(Default::default());
     };
-    let data = after.split_once('>')?.1.split_once("</script>")?.0;
-    let doc: Value = serde_json::from_str(data).ok()?;
-    let user = doc.pointer("/__DEFAULT_SCOPE__/webapp.user-detail/userInfo/user")?;
-    if user["id"].as_str()? != id.to_string()
-        || !user["uniqueId"].as_str()?.eq_ignore_ascii_case(username)
+    let uid = user["id"]
+        .as_str()
+        .map(str::to_owned)
+        .or_else(|| user["id"].as_i64().map(|n| n.to_string()));
+    let handle = user["uniqueId"]
+        .as_str()
+        .or_else(|| user["unique_id"].as_str());
+    if uid.as_ref().is_some_and(|v| v != &id.to_string())
+        || handle.is_some_and(|h| !h.eq_ignore_ascii_case(username))
     {
         return None;
+    }
+    if uid.is_none() || handle.is_none() {
+        return Some(Default::default());
     }
     let name = user["nickname"]
         .as_str()
@@ -77,11 +79,7 @@ fn profile(html: &str, id: i64, username: &str) -> Option<(String, String)> {
     Some((name, photo.to_owned()))
 }
 
-async fn read_profile(client: Client, id: i64) -> Option<(String, String, String)> {
-    let username = handle(client.clone(), id).await?;
-    if !valid_handle(&username) {
-        return None;
-    }
+async fn details(client: Client, username: &str) -> Option<String> {
     // Public requests have no cookies. Redirects are disabled on this client.
     let mut response = client
         .get(format!("https://www.tiktok.com/@{username}"))
@@ -99,69 +97,137 @@ async fn read_profile(client: Client, id: i64) -> Option<(String, String, String
         }
         html.extend_from_slice(&chunk);
     }
-    let (name, avatar) = profile(std::str::from_utf8(&html).ok()?, id, &username)?;
-    Some((username, name, avatar))
+    String::from_utf8(html).ok()
+}
+
+// Fetch canonical handles first. Cosmetic lookups cannot starve later accounts.
+async fn lookup(
+    client: Client,
+    ids: Vec<i64>,
+    until: tokio::time::Instant,
+) -> HashMap<i64, Option<(String, String, String)>> {
+    let mut results = HashMap::new();
+    let mut pending = ids.into_iter();
+    let mut tasks = tokio::task::JoinSet::new();
+    loop {
+        while tasks.len() < 4 && tokio::time::Instant::now() < until {
+            let Some(id) = pending.next() else { break };
+            let client = client.clone();
+            tasks.spawn(async move {
+                let handle = tokio::time::timeout(Duration::from_secs(5), handle(client, id))
+                    .await
+                    .ok()
+                    .flatten();
+                (id, handle)
+            });
+        }
+        match tokio::time::timeout_at(until, tasks.join_next()).await {
+            Ok(Some(Ok((id, Some(h))))) => {
+                results.insert(id, Some((h, String::new(), String::new())));
+            }
+            Ok(Some(_)) => continue,
+            _ => break,
+        }
+    }
+    drop(tasks);
+    let mut tasks = tokio::task::JoinSet::new();
+    let mut names: Vec<_> = results
+        .iter()
+        .filter_map(|(&id, item)| Some((id, item.as_ref()?.0.clone())))
+        .collect();
+    names.sort_by_key(|(id, _)| *id);
+    let mut pending = names.into_iter();
+    loop {
+        while tasks.len() < 4 && tokio::time::Instant::now() < until {
+            let Some((id, h)) = pending.next() else { break };
+            let client = client.clone();
+            tasks.spawn(async move { (id, h.clone(), details(client, &h).await) });
+        }
+        match tokio::time::timeout_at(until, tasks.join_next()).await {
+            Ok(Some(Ok((id, h, Some(html))))) => {
+                results.insert(
+                    id,
+                    profile(&html, id, &h).map(|(name, photo)| (h, name, photo)),
+                );
+            }
+            Ok(Some(_)) => continue,
+            _ => break,
+        }
+    }
+    results
 }
 
 impl Inbox {
-    pub async fn directory(&self) -> Result<String> {
-        let me = self.owner.ok_or("account")?;
-        let now = super::now() / 1000;
-        let (rows, mut skipped) = self
+    // Import is independent of the paged DM inbox whenever the streak list
+    // itself has enough distinct private pairs to establish the owner.
+    pub async fn discover(&mut self) -> Result<String> {
+        self.stats = self.streaks().await;
+        let chats: Vec<_> = self
             .stats
             .as_ref()
-            .map(|s| live_pairs(me, &self.chats, s, now))
-            .unwrap_or_default();
+            .ok_or("incomplete")?
+            .records
+            .iter()
+            .filter(|s| s.kind == 1)
+            .map(|r| Chat {
+                conversation_id: r.chat.clone(),
+                conversation_type: 1,
+                ..Default::default()
+            })
+            .collect();
+        let me = if let Some(me) = super::owner(&chats) {
+            me
+        } else {
+            let original = self.stats.take();
+            self.load().await?;
+            self.stats = original;
+            self.owner.ok_or("account")?
+        };
+        let (rows, mut skipped) = live_pairs(
+            me,
+            self.stats.as_ref().ok_or("incomplete")?,
+            super::now() / 1000,
+        );
         let mut friends = Vec::new();
-        let mut account = Value::Null;
-        let mut ids = vec![me];
-        ids.extend(rows.iter().map(|(id, _)| *id));
-        let mut profiles = HashMap::new();
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(32);
-        for batch in ids.chunks(4) {
-            if tokio::time::Instant::now() >= deadline {
-                break;
-            }
-            let mut tasks = tokio::task::JoinSet::new();
-            for &id in batch {
-                let client = self.http.clone();
-                tasks.spawn(async move {
-                    (
-                        id,
-                        tokio::time::timeout_at(deadline, read_profile(client, id))
-                            .await
-                            .ok()
-                            .flatten(),
-                    )
-                });
-            }
-            while let Some(completed) = tasks.join_next().await {
-                if let Ok((id, Some((username, name, photo)))) = completed {
-                    if id == me {
-                        account = json!({"id":id.to_string(),"username":username,"name":name,"avatar":photo});
-                    } else {
-                        profiles.insert(id, (username, name));
-                    }
-                }
-            }
-        }
+        let ids = std::iter::once(me)
+            .chain(rows.iter().map(|(id, _)| *id))
+            .collect();
+        let mut profiles = lookup(
+            self.http.clone(),
+            ids,
+            tokio::time::Instant::now() + Duration::from_secs(30),
+        )
+        .await;
+        let account=profiles.remove(&me).flatten().map(|(username,name,avatar)|json!({"id":me.to_string(),"username":username,"name":name,"avatar":avatar}));
+        let mut missing = Vec::new();
         let mut counts = HashMap::new();
-        for (username, _) in profiles.values() {
+        for (username, _, _) in profiles.values().flatten() {
             *counts.entry(username.to_ascii_lowercase()).or_insert(0) += 1;
         }
         for (id, s) in rows {
-            let Some((username, name)) = profiles.remove(&id) else {
-                skipped += 1;
-                continue;
+            let profile = profiles.remove(&id);
+            let reason = if profile.is_none() {
+                "username"
+            } else {
+                "conflict"
             };
-            if counts[&username.to_ascii_lowercase()] != 1 {
+            let value = profile
+                .flatten()
+                .filter(|(h, _, _)| counts[&h.to_ascii_lowercase()] == 1);
+            let data = |username: String, name: String, avatar: String| {
+                json!({"id":id.to_string(),"username":username,"name":name,"avatar":avatar,
+                "days":s.days,"active":s.active_before,"end":s.end_at,"until":s.restore_until,"chat":s.chat,"remaining":s.remaining})
+            };
+            if let Some((h, n, p)) = value {
+                friends.push(data(h, n, p));
+            } else {
+                let mut record = data(String::new(), String::new(), String::new());
+                record["reason"] = json!(reason);
+                missing.push(record);
                 skipped += 1;
-                continue;
             }
-            friends.push(json!({"id":id.to_string(),"username":username,"name":name,
-                "days":s.days,"active":s.active_before,"end":s.end_at,"until":s.restore_until,"chat":s.chat}));
         }
-        Ok(json!({"account":account,"available":self.stats.is_some(),"friends":friends,"skipped":skipped}).to_string())
+        Ok(json!({"account":account,"available":true,"friends":friends,"missing":missing,"skipped":skipped}).to_string())
     }
 }
 
@@ -180,14 +246,6 @@ mod tests {
     }
     #[test]
     fn includes_only_verified_bright_and_fading_private_chats() {
-        let chats: Vec<_> = ["0:1:9:1", "0:1:2:9", "0:1:3:9", "0:1:1:4", "0:1:9:5"]
-            .iter()
-            .map(|chat| Chat {
-                conversation_type: 1,
-                conversation_id: chat.to_string(),
-                ..Default::default()
-            })
-            .collect();
         let mut stats = Streaks {
             records: vec![
                 row("0:1:9:1", 101, 200),
@@ -201,17 +259,29 @@ mod tests {
                 },
             ],
         };
-        let (rows, skipped) = live_pairs(9, &chats, &stats, 100);
+        let (rows, skipped) = live_pairs(9, &stats, 100);
         assert_eq!(
             rows.iter().map(|(id, _)| *id).collect::<HashSet<_>>(),
             HashSet::from([1, 2])
         );
         assert_eq!(skipped, 1);
-        stats.records.push(stats.records[0].clone());
-        let (rows, skipped) = live_pairs(9, &chats, &stats, 100);
+        stats.records.push(row("0:1:9:1", 102, 200));
+        let (rows, skipped) = live_pairs(9, &stats, 100);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].0, 2);
         assert_eq!(skipped, 2);
+    }
+    #[test]
+    fn four_missing_inbox_rows_do_not_hide_four_streaks() {
+        let stats = Streaks {
+            records: (1..=4)
+                .map(|id| row(&format!("0:1:9:{id}"), 150, 200))
+                .collect(),
+        };
+        let (rows, skipped) = live_pairs(9, &stats, 100);
+        assert_eq!((rows.len(), skipped), (4, 0));
+        assert_eq!(profile("", 1, "test"), Some(Default::default()));
+        assert!(private_ids("0:1:9:09").is_none());
     }
     #[test]
     fn name_and_avatar_require_matching_id_and_handle() {

@@ -70,11 +70,8 @@ unsafe extern "C" fn streak_directory(handle: *mut Session) -> *const c_char {
         s.prepared = None;
         s.rt.block_on(async {
             timeout(Duration::from_secs(55), async {
-                if !s.ready {
-                    s.api.load().await?;
-                    s.ready = true;
-                }
-                s.api.directory().await
+                s.ready = false;
+                s.api.discover().await
             })
             .await
             .map_err(|_| "incomplete")?
@@ -125,6 +122,18 @@ unsafe extern "C" fn streak_send(handle: *mut Session, message: *const c_char) -
                 .map_err(|_| "unconfirmed")?
         })?;
         Ok("ok".into())
+    })
+}
+
+#[no_mangle]
+unsafe extern "C" fn streak_restore(handle: *mut Session, peer: i64, end: i64) -> *const c_char {
+    call(handle, |s| {
+        let (chat, _) = s.prepared.take().ok_or("missing")?;
+        s.rt.block_on(async {
+            timeout(Duration::from_secs(36), s.api.restore(chat, peer, end))
+                .await
+                .map_err(|_| "unconfirmed")?
+        })
     })
 }
 
