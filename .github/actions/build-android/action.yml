@@ -18,13 +18,14 @@ runs:
       with:
         distribution: temurin
         java-version: '17'
-    - uses: android-actions/setup-android@v3
     - name: Prepare Kotlin and Android targets
       shell: bash
       run: |
         set -euo pipefail
-        sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358" >/dev/null
-        echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+        sdk="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+        echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+        "$sdk/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358" >/dev/null
+        echo "ANDROID_NDK_HOME=$sdk/ndk/28.2.13676358" >> "$GITHUB_ENV"
         rustup target add aarch64-linux-android x86_64-linux-android
         cd "$RUNNER_TEMP"
         curl -fLsS --retry 3 https://github.com/JetBrains/kotlin/releases/download/v2.1.20/kotlin-compiler-2.1.20.zip -o kotlin.zip
