@@ -13,15 +13,20 @@ import SwiftUI
         SharedSettings.shared.setString("account_handle", "")
     }
 
+    static func photoURL(_ avatar: String) -> URL? {
+        guard let url = URL(string: avatar), url.scheme == "https", let host = url.host?.lowercased(),
+              url.user == nil, url.password == nil, url.port == nil || url.port == 443,
+              ["tiktokcdn.com","tiktokcdn-us.com","tiktokcdn-eu.com","byteimg.com","ibyteimg.com","tiktok.com","tiktokv.com","byteoversea.com"]
+                .contains(where: { host == $0 || host.hasSuffix("." + $0) }) else { return nil }
+        return url
+    }
+
     static func update(username: String, nickname: String, avatar: String, session: String) async {
         guard LoginSession.cookies == session, !username.isEmpty else { return }
         if name.lowercased() != "@" + username.lowercased() { clear() }
         SharedSettings.shared.setString("account_handle", "@" + username)
         if !nickname.isEmpty { SharedSettings.shared.setString("account_display_name", nickname) }
-        guard let url = URL(string: avatar), url.scheme == "https", let host = url.host?.lowercased(),
-              url.user == nil, url.password == nil, url.port == nil || url.port == 443,
-              ["tiktokcdn.com","tiktokcdn-us.com","tiktokcdn-eu.com","byteimg.com","ibyteimg.com","tiktok.com","tiktokv.com","byteoversea.com"]
-                .contains(where: { host == $0 || host.hasSuffix("." + $0) }) else { return }
+        guard let url = photoURL(avatar) else { return }
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
         config.httpCookieStorage = nil

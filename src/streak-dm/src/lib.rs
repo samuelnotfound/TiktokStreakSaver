@@ -102,14 +102,27 @@ unsafe extern "C" fn streak_prepare(
         let (name, pin) = (input(name)?, input(pin)?);
         s.rt.block_on(async {
             timeout(Duration::from_secs(50), async {
-                if !s.ready {
-                    s.api
-                        .load()
-                        .await
-                        .map_err(|err| if err == "incomplete" { "inbox" } else { err })?;
-                    s.ready = true;
+                let resolved = async {
+                    if !s.ready {
+                        s.api.load().await.map_err(|err| {
+                            if err == "incomplete" {
+                                "unavailable"
+                            } else {
+                                err
+                            }
+                        })?;
+                        s.ready = true;
+                    }
+                    s.api.resolve(name, pin, group != 0).await
                 }
-                let (chat, id, h) = s.api.resolve(name, pin, group != 0).await?;
+                .await;
+                let (chat, id, h) = match resolved {
+                    Ok(found) => found,
+                    Err(err) if read_only != 0 && group == 0 && !pin.is_empty() => {
+                        return s.api.recover_activity(name, pin, midnight, err).await
+                    }
+                    Err(err) => return Err(err),
+                };
                 let before = match s.api.history(&chat, Some(midnight), read_only != 0).await {
                     Ok(rows) if !rows.is_empty() || read_only == 0 => rows,
                     result if read_only != 0 && !matches!(result, Err("login" | "rejected")) => {

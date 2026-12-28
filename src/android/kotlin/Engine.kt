@@ -175,6 +175,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                         "network" -> "Couldn’t reach TikTok"
                         "missing" -> "Chat missing from inbox"
                         "username" -> "TikTok didn’t return a username"
+                        "unavailable" -> "Could not load the inbox. Try again."
                         "inbox" -> "Only part of the inbox loaded"
                         "membership" -> "TikTok didn’t confirm chat membership"
                         "partial" -> "Only part of today’s chat loaded"
@@ -194,6 +195,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                             "unconfirmed" -> "Send unconfirmed. Check TikTok."
                             "missing" -> "Chat not in inbox"
                             "username" -> "TikTok didn’t return a username"
+                            "unavailable" -> "Could not load the inbox. Try again."
                             "inbox" -> "Only part of the inbox loaded"
                             "membership" -> "TikTok didn’t confirm chat membership"
                             "account",

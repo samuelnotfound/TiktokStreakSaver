@@ -8,6 +8,7 @@ extension StreakStore {
             let key = friend.tikTokID ?? "handle_" + friend.username.lowercased()
             SharedSettings.shared.setBool("excluded_streak_" + key, true)
         }
+        readIssues.removeValue(forKey: friend.id)
         friends.removeAll { $0.id == friend.id }
         saveFriends()
         WidgetCenter.shared.reloadAllTimelines()
@@ -62,7 +63,10 @@ extension StreakStore {
                 saveFriends()
                 WidgetCenter.shared.reloadAllTimelines()
             }
-            if skipped == 0 && unresolved.isEmpty { nextImport = Date().addingTimeInterval(6 * 3600) }
+            if force { photoRevision += 1 }
+            if skipped == 0 && unresolved.isEmpty && !directory.missingPhoto(in: friends) {
+                nextImport = Date().addingTimeInterval(6 * 3600)
+            }
             importStatus = ""
             if skipped > 0 { unresolved.append("\(skipped) conflicting or invalid account records. Check saved usernames.") }
         }

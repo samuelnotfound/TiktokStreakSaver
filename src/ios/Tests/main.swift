@@ -57,3 +57,21 @@ StreakDirectory.refreshCounts([changed], in: &saved)
 precondition(saved[0].activity?.days == 44 && saved[0].username == oldName)
 precondition(saved[0].activity?.mine == waiting.mine && saved[1].activity?.days == 18)
 print("Saved streaks refresh independently of profile and inbox lookups.")
+
+let photoEntry = StreakDirectory.Entry(id: "12", username: "river", name: "River", remaining: 1,
+    avatar: "https://example.test/new", reason: nil, days: 44, active: 3_999_000_000, end: 4_000_000_000, until: 4_000_003_600)
+let photos = StreakDirectory(account: nil, available: true, friends: [photoEntry], skipped: 0, missing: [])
+let previousID = saved[0].id
+saved.removeAll()
+excluded.insert("excluded_streak_12")
+precondition(!data.missingPhoto(in: saved))
+precondition(importChats(true) == 2 && saved[0].id != previousID)
+precondition(data.missingPhoto(in: saved))
+func refreshPhoto() {
+    _ = photos.merge(into: &saved, skipped: &skipped, includeRemoved: false,
+                     excluded: { _ in false }, clear: { _ in }, renamed: { _ in })
+}
+refreshPhoto()
+precondition(!photos.missingPhoto(in: saved) && saved[0].avatar == photoEntry.avatar)
+precondition(importChats(true) == 0 && saved[0].avatar == photoEntry.avatar)
+print("Re-import retries missing photos and keeps a verified photo on partial results.")

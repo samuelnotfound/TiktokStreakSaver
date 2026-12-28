@@ -32,7 +32,7 @@ Either write consumes the prepared chat. After a restore the app has to prepare 
 
 TikTok handles sign-in inside [Android WebView](../src/android/kotlin/LoginActivity.kt) or [WKWebView on iPhone](../src/ios/StreakSaverHost/SettingsView.swift). The login screen closes when the app finds a usable session cookie. iPhone also checks for an existing session when the browser opens. A stored cookie can expire or be revoked between checks. TikTok can still require another login.
 
-The client sends applicable cookies to TikTok’s messaging service. The mobile streak requests receive only the session cookie. Public profile requests omit login cookies. The apps display a profile photo when TikTok supplies a usable image, with a fallback initial. See [the privacy policy](../PRIVACY.md) for storage and sign-out behavior.
+The client sends applicable cookies to TikTok’s messaging service. The mobile streak requests receive only the session cookie. Public profile requests omit login cookies. The apps display a profile photo when TikTok supplies a usable image, with a fallback initial. iPhone keeps a small in-memory photo cache by verified TikTok ID until sign-out. Manual import refreshes the photo even if its URL is unchanged. A missing photo makes the profile eligible for another lookup after five minutes. See [the privacy policy](../PRIVACY.md) for storage and sign-out behavior.
 
 ## Finding friends and groups
 
@@ -52,6 +52,8 @@ The [Kotlin merge](../src/android/kotlin/Model.kt) and [Swift merge](../src/ios/
 ## Day counts, replies and sending
 
 The flame number comes directly from TikTok’s streak record. A live private streak has at least three days and a future end time. Its flame turns gray after the active period and before the end time. A failed lookup can leave a previous count visible. A flame alone can’t tell you whether anyone messaged today.
+
+If an inbox page stalls or fails to load, the client retries it once and keeps earlier pages. When a saved friend is missing from the inbox, Friends can use the private conversation ID from a unique streak record to look for activity. It requires a matching message from today and checks both participants and the returned conversation IDs. This fallback cannot mark a chat as quiet, send a message or restore a streak.
 
 Each app supplies midnight in the device’s local time. The Rust client starts with 20 recent messages in the selected conversation. It retries a partial page with a limit of 100. For display only, it can fall back to a matching message from today’s inbox when the individual chat read fails. That fallback cannot authorize a message or restore. If older history is available, it checks whether the page reaches before midnight or already contains enough evidence to skip a send. Incomplete history is not treated as an empty chat.
 

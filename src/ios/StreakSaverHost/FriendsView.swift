@@ -13,11 +13,8 @@ struct FriendLabel: View {
                 else if friend.isGroup { Image(systemName: "person.2.fill").foregroundStyle(Color.streak) }
                 else { Text(name.prefix(1).uppercased()).font(.headline).foregroundStyle(Color.streak) }
             }.frame(width: 44, height: 44).clipShape(Circle())
-                .task(id: friend.avatar) {
-                    image = nil
-                    guard let avatar = friend.avatar, let url = URL(string: avatar), let host = url.host,
-                          url.scheme == "https", ["tiktokcdn.com","tiktokcdn-us.com","tiktokcdn-eu.com","byteimg.com","ibyteimg.com","tiktokv.com","tiktok.com"].contains(where: { host == $0 || host.hasSuffix("." + $0) }) else { return }
-                    if let (data, _) = try? await Self.images.data(from: url), !Task.isCancelled, data.count < 4194304 { image = UIImage(data: data) }
+                .task(id: [friend.id, friend.tikTokID ?? "", friend.avatar ?? "", String(store.photoRevision)]) {
+                    await loadPhoto()
                 }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
@@ -44,6 +41,29 @@ struct FriendLabel: View {
             }
         }
     }
+    @MainActor private func loadPhoto() async {
+        guard !friend.isGroup, let id = friend.tikTokID, !id.isEmpty else { image = nil; return }
+        let key = id as NSString
+        image = store.friendPhotos.object(forKey: key)
+        guard let url = AccountProfile.photoURL(friend.avatar ?? "") else { return }
+        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        for attempt in 0...1 {
+            if attempt == 1 { try? await Task.sleep(for: .milliseconds(500)) }
+            guard !Task.isCancelled, store.signedIn else { return }
+            guard let (bytes, response) = try? await Self.images.data(for: request),
+                  (response as? HTTPURLResponse)?.statusCode == 200,
+                  bytes.count < 4_194_304, let photo = UIImage(data: bytes) else { continue }
+            guard !Task.isCancelled, store.signedIn else { return }
+            let thumbnail = photo.preparingThumbnail(of: CGSize(width: 144, height: 144)) ?? photo
+            store.friendPhotos.setObject(thumbnail, forKey: key, cost: Int(thumbnail.size.width * thumbnail.size.height) * 4)
+            image = thumbnail
+            return
+        }
+        if !Task.isCancelled, store.signedIn {
+            store.nextImport = min(store.nextImport, Date().addingTimeInterval(300))
+        }
+    }
+
     private static let images: URLSession = {
         let c = URLSessionConfiguration.ephemeral
         c.httpShouldSetCookies = false
@@ -94,7 +114,7 @@ struct FriendsView: View {
                 ForEach(store.friends) { f in
                     VStack(alignment: .leading) {
                         HStack {
-                            Button { removing = nil; editing = f } label: { FriendLabel(friend: f).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle()) }
+                            Button { editing = f } label: { FriendLabel(friend: f).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle()) }
                                 .buttonStyle(.plain)
                             Toggle("Enabled", isOn: Binding(get: { f.isEnabled }, set: { value in
                                 guard let i = store.friends.firstIndex(where: { $0.id == f.id }) else { return }
@@ -102,28 +122,13 @@ struct FriendsView: View {
                                 store.saveFriends()
                             })).labelsHidden()
                         }
-                        if removing?.id == f.id {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Text("Delete this chat from Streak Saver?").font(.subheadline.bold())
-                                Text("Scheduled messages will stop. Your TikTok chat stays intact.")
-                                    .font(.footnote).foregroundStyle(.secondary)
-                                HStack(spacing: 12) {
-                                    Button { removing = nil } label: { Text("Cancel").frame(maxWidth: .infinity) }
-                                        .buttonStyle(.bordered)
-                                    Button(role: .destructive) {
-                                        removing = nil
-                                        withAnimation { store.remove(f) }
-                                    } label: { Text("Delete").frame(maxWidth: .infinity) }
-                                        .buttonStyle(.borderedProminent).tint(.red)
-                                }.buttonBorderShape(.capsule)
-                            }.padding(.vertical, 6)
-                        } else if !f.isGroup && f.activity?.restoreDeadline != nil && (f.activity?.remaining ?? 0) > 0 && f.tikTokID != nil {
+                        if !f.isGroup && f.activity?.restoreDeadline != nil && (f.activity?.remaining ?? 0) > 0 && f.tikTokID != nil {
                             Button("Restore streak") { restoring = f }.buttonStyle(.bordered).buttonBorderShape(.capsule)
                         }
                     }.disabled(store.running)
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         // The destructive action belongs to the confirmation, not the swipe.
-                        Button { withAnimation { removing = f } } label: { Label("Delete", systemImage: "trash") }
+                        Button { removing = f } label: { Label("Delete", systemImage: "trash") }
                             .tint(.red).disabled(store.running || store.importing)
                     }
                 }
@@ -144,6 +149,17 @@ struct FriendsView: View {
             } label: { Label("Add chat", systemImage: "plus") }.disabled(store.running)
         }
         .sheet(item: $editing) { EditFriend(friend: $0) }
+        .alert("Remove \(removing?.target ?? "chat")?", isPresented: Binding(
+            get: { removing != nil },
+            set: { if !$0 { removing = nil } }
+        ), presenting: removing) { friend in
+            Button("Cancel", role: .cancel) {}
+            Button("Remove", role: .destructive) {
+                withAnimation { store.remove(friend) }
+            }
+        } message: { _ in
+            Text("Scheduled messages will stop. Your TikTok chat stays intact.")
+        }
         .confirmationDialog("Use one restore for \(restoring?.target ?? "")?", isPresented: Binding(get: { restoring != nil }, set: { if !$0 { restoring = nil } }), titleVisibility: .visible, presenting: restoring) { friend in
             Button("Use restore") { Task { await store.restore(friend) } }
         }

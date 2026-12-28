@@ -26,6 +26,13 @@ final class StreakStore: ObservableObject {
     var importTask: Task<Void, Never>?
     var nextImport = Date.distantPast
     @Published var photo = AccountProfile.photo
+    // Only reuse a photo for the same TikTok ID within this login.
+    let friendPhotos: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.totalCostLimit = 8 * 1024 * 1024
+        return cache
+    }()
+    @Published var photoRevision = 0
     @Published var friends = SharedSettings.shared.getFriends()
     @Published var history = SharedSettings.shared.getRunHistory()
     @Published var signedIn = LoginSession.cookies != nil && !SharedSettings.shared.getBool(SharedConstants.authRequiredKey)
@@ -67,7 +74,7 @@ final class StreakStore: ObservableObject {
         WidgetCenter.shared.reloadAllTimelines()
         if !running && PendingStreakRun.consume() { Task { await run(scheduled: true) } }
         else if signedIn { Task { await checkActivity() } }
-        else { nextImport = .distantPast; importStatus = ""; unresolved = [] }
+        else { friendPhotos.removeAllObjects(); nextImport = .distantPast; importStatus = ""; unresolved = [] }
     }
 
     func run(only: Set<String>? = nil, evening: Bool = false, inspect: Bool = false, scheduled: Bool = false) async {

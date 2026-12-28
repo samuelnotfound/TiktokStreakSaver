@@ -182,8 +182,9 @@ pub struct MessageBody {
     pub message_type: i32,
     #[prost(int64, tag = "7")]
     pub sender: i64,
-    #[prost(string, tag = "8")]
-    pub content: String,
+    // A single non-text payload must not invalidate a whole inbox page.
+    #[prost(bytes = "vec", tag = "8")]
+    pub content: Vec<u8>,
     #[prost(int64, tag = "10")]
     pub create_time: i64,
     #[prost(int64, tag = "11")]

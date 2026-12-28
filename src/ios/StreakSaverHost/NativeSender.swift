@@ -97,6 +97,7 @@ func failureMessage(_ code: String) -> String {
     case "login": return "Sign in to TikTok again."
     case "account": return "Could not verify the original account."
     case "username": return "TikTok didn’t return a username."
+    case "unavailable": return "Could not load the inbox. Try again."
     case "inbox": return "Only part of the inbox loaded."
     case "membership": return "TikTok didn’t confirm chat membership."
     case "partial": return "Only part of today’s chat loaded."

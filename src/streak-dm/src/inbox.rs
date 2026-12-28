@@ -55,6 +55,8 @@ pub struct Inbox {
     complete: bool,
     attempted: HashSet<String>,
     stats: Option<crate::activity::Streaks>,
+    #[cfg(test)]
+    replies: std::sync::Mutex<std::collections::VecDeque<(&'static str, Result<Vec<u8>>)>>,
 }
 
 fn pair(c: &Chat) -> Option<[i64; 2]> {
@@ -164,10 +166,17 @@ impl Inbox {
             complete: false,
             attempted: HashSet::new(),
             stats: None,
+            #[cfg(test)]
+            replies: Default::default(),
         })
     }
 
     async fn post(&self, path: &str, data: Vec<u8>) -> Result<Vec<u8>> {
+        #[cfg(test)]
+        if let Some((expected, result)) = self.replies.lock().unwrap().pop_front() {
+            assert_eq!(expected, path);
+            return result;
+        }
         let mut response = self
             .http
             .post(format!("{HOST}/{path}"))
@@ -182,6 +191,9 @@ impl Inbox {
             .map_err(|_| "network")?;
         if response.status().as_u16() == 401 {
             return Err("login");
+        }
+        if response.status().as_u16() == 403 {
+            return Err("rejected");
         }
         if !response.status().is_success() {
             return Err("network");
@@ -254,87 +266,136 @@ impl Inbox {
         }
         crate::activity::Streaks::decode(bytes.as_slice()).ok()
     }
+    async fn inbox_page(&self, cursor: i64, page: u64) -> Result<GetMessagesByUserInitBody> {
+        let msg = DmRestRequest {
+            seqid: 203,
+            logid: 10001 + page,
+            version: "1.7.0".into(),
+            req_type: 3,
+            call_trace: "3035f17:feat/call-trace-plugin".into(),
+            metadata: PageRequest {
+                page: Page { cursor },
+            }
+            .encode_to_vec(),
+            device_id: CLIENT_ID.into(),
+            device_platform: "web".into(),
+            params: vec![
+                kv("aid", "1988"),
+                kv("app_name", "tiktok_web"),
+                kv("channel", "web"),
+                kv("device_platform", "web_pc"),
+                kv("device_id", CLIENT_ID),
+                kv("user_is_login", "true"),
+            ],
+            field18: 1,
+        };
+        let data = self
+            .post("v2/message/get_by_user_init", msg.encode_to_vec())
+            .await?;
+        let r = DmRestResponse::decode(&*data).map_err(|_| "incomplete")?;
+        if r.status_code == 200005 {
+            return Err("login");
+        }
+        if r.status_code != 0 {
+            return Err("rejected");
+        }
+        if r.seqid != 203 {
+            return Err("incomplete");
+        }
+        InitPayloadWrapper::decode(&*r.payload)
+            .ok()
+            .and_then(|w| w.init_body)
+            .ok_or("incomplete")
+    }
+
+    fn merge_page(&mut self, batch: GetMessagesByUserInitBody, seen: &mut HashSet<String>) {
+        for mut msg in batch.messages {
+            // Only keep matching evidence for display, never inbox message text.
+            if msg.create_time > 0
+                && msg.server_message_id > 0
+                && msg.status == 0
+                && msg.sender > 0
+                && (1..1000).contains(&msg.message_type)
+            {
+                msg.content = Vec::new();
+                self.recent
+                    .entry(msg.conversation_id.clone())
+                    .or_default()
+                    .push(msg);
+            }
+        }
+        for c in batch.conversations {
+            if c.conversation_short_id > 0
+                && !c.conversation_id.is_empty()
+                && seen.insert(c.conversation_id.clone())
+            {
+                self.chats.push(c)
+            }
+        }
+    }
+
     pub async fn load(&mut self) -> Result<()> {
         self.complete = false;
+        self.owner = None;
         self.recent.clear();
+        self.chats.clear();
         let mut cursor = 0;
         let mut seen = HashSet::new();
-        let mut chats = vec![];
-        let mut cursors = HashSet::new();
-        for page in 0..25 {
-            let msg = DmRestRequest {
-                seqid: 203,
-                logid: 10001 + page,
-                version: "1.7.0".into(),
-                req_type: 3,
-                call_trace: "3035f17:feat/call-trace-plugin".into(),
-                metadata: PageRequest {
-                    page: Page { cursor },
+        let mut cursors = HashSet::from([0]);
+        // Leave time for the actual conversation read within the per-chat timeout.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        for page in 0..100 {
+            let mut result = Err("network");
+            for attempt in 0..=1 {
+                if attempt == 1 {
+                    tokio::time::sleep(Duration::from_millis(350)).await;
                 }
-                .encode_to_vec(),
-                device_id: CLIENT_ID.into(),
-                device_platform: "web".into(),
-                params: vec![
-                    kv("aid", "1988"),
-                    kv("app_name", "tiktok_web"),
-                    kv("channel", "web"),
-                    kv("device_platform", "web_pc"),
-                    kv("device_id", CLIENT_ID),
-                    kv("user_is_login", "true"),
-                ],
-                field18: 1,
+                result =
+                    tokio::time::timeout_at(deadline, self.inbox_page(cursor, page * 2 + attempt))
+                        .await
+                        .unwrap_or(Err("network"));
+                let stalled = result
+                    .as_ref()
+                    .is_ok_and(|b| b.has_more != 0 && cursors.contains(&b.cursor));
+                if !stalled && !matches!(result, Err("network" | "incomplete")) {
+                    break;
+                }
+                if stalled && attempt == 0 {
+                    // Keep useful rows even if the next cursor is stale.
+                    if let Ok(batch) = result {
+                        self.merge_page(batch, &mut seen);
+                    }
+                    result = Err("incomplete");
+                }
+                if tokio::time::Instant::now() >= deadline {
+                    break;
+                }
+            }
+            let batch = match result {
+                Ok(batch) => batch,
+                Err("network" | "incomplete")
+                    if page > 0 || !self.chats.is_empty() || !self.recent.is_empty() =>
+                {
+                    break
+                }
+                Err(e) => return Err(e),
             };
-            let data = self
-                .post("v2/message/get_by_user_init", msg.encode_to_vec())
-                .await?;
-            let r = DmRestResponse::decode(&*data).map_err(|_| "incomplete")?;
-            if r.status_code == 200005 {
-                return Err("login");
-            }
-            if r.status_code != 0 || r.seqid != 203 {
-                return Err("incomplete");
-            }
-            let batch = InitPayloadWrapper::decode(&*r.payload)
-                .ok()
-                .and_then(|w| w.init_body)
-                .ok_or("incomplete")?;
-
-            for mut msg in batch.messages {
-                // Only keep matching evidence for display, never inbox message text.
-                if msg.create_time > 0
-                    && msg.server_message_id > 0
-                    && msg.status == 0
-                    && msg.sender > 0
-                    && (1..1000).contains(&msg.message_type)
-                {
-                    msg.content = String::new();
-                    self.recent
-                        .entry(msg.conversation_id.clone())
-                        .or_default()
-                        .push(msg);
-                }
-            }
-            for c in batch.conversations {
-                if c.conversation_short_id > 0
-                    && !c.conversation_id.is_empty()
-                    && seen.insert(c.conversation_id.clone())
-                {
-                    chats.push(c)
-                }
-            }
-            if batch.has_more == 0 {
+            let done = batch.has_more == 0;
+            cursor = batch.cursor;
+            self.merge_page(batch, &mut seen);
+            if done {
                 self.complete = true;
                 break;
             }
-            if batch.cursor <= 0 || !cursors.insert(batch.cursor) {
+            if !cursors.insert(cursor) || tokio::time::Instant::now() >= deadline {
                 break;
             }
-            cursor = batch.cursor;
         }
+        let chats = &self.chats;
         if self.stats.is_none() {
             self.stats = self.streaks().await;
         }
-        self.owner = owner(&chats).or_else(|| {
+        self.owner = owner(chats).or_else(|| {
             let extra: Vec<_> = self
                 .stats
                 .as_ref()?
@@ -354,7 +415,6 @@ impl Inbox {
                 .all(|p| p.contains(&me))
                 .then_some(me)
         });
-        self.chats = chats;
         Ok(())
     }
 
@@ -500,6 +560,22 @@ impl Inbox {
         limit: i32,
         read_only: bool,
     ) -> Result<Vec<MessageBody>> {
+        let page = self.read_messages(c, limit).await?;
+        if let Some(start) = midnight {
+            if page.has_more
+                && !crate::activity::usable_page(c, &page.messages, self.owner, start, read_only)
+            {
+                return Err("partial");
+            }
+        }
+        Ok(page.messages)
+    }
+
+    async fn read_messages(
+        &self,
+        c: &Chat,
+        limit: i32,
+    ) -> Result<MessagesInConversationResponseBody> {
         let query = MessagesInConversationRequestBody {
             conversation_id: c.conversation_id.clone(),
             conversation_type: c.conversation_type,
@@ -518,15 +594,110 @@ impl Inbox {
                 c.inbox_type,
             )
             .await?;
-        let page = response.messages_in_conversation_body.ok_or("incomplete")?;
-        if let Some(start) = midnight {
-            if page.has_more
-                && !crate::activity::usable_page(c, &page.messages, self.owner, start, read_only)
-            {
-                return Err("partial");
-            }
+        response.messages_in_conversation_body.ok_or("incomplete")
+    }
+
+    // A pinned streak supplies the conversation ID even when the inbox only
+    // contained messages for this person or stopped before their page.
+    // Never return a prepared chat, ticket or permission to write from this path.
+    fn streak_pair(&self, peer: i64) -> Option<(i64, String)> {
+        let stats = self.stats.as_ref()?;
+        let pairs = stats
+            .records
+            .iter()
+            .filter(|s| s.kind == 1)
+            .filter_map(|s| private_ids(&s.chat).map(|ids| (s, ids)));
+        let mut shared = pairs.clone().next()?.1.to_vec();
+        for (_, ids) in pairs.clone() {
+            shared.retain(|id| ids.contains(id));
         }
-        Ok(page.messages)
+        let me = match (self.owner, shared.as_slice()) {
+            (Some(me), ids) if ids.contains(&me) => me,
+            (None, [me]) => *me,
+            _ => return None,
+        };
+        if me == peer
+            || self
+                .chats
+                .iter()
+                .filter_map(pair)
+                .any(|ids| !ids.contains(&me))
+        {
+            return None;
+        }
+        let mut matches = pairs.filter(|(_, ids)| ids.contains(&peer));
+        let (record, _) = matches.next()?;
+        if matches.next().is_some() || record.days < 3 || record.end_at <= 0 {
+            return None;
+        }
+        Some((me, record.chat.clone()))
+    }
+
+    async fn streak_activity(&self, peer: i64, midnight: i64) -> Result<String> {
+        let (me, id) = self.streak_pair(peer).ok_or("missing")?;
+        let recent = self.recent.get(&id).map(Vec::as_slice).unwrap_or_default();
+        if let Some(activity) = self.verified_activity(&id, me, recent, midnight) {
+            return Ok(activity);
+        }
+        // As in the Rust client, omit an unknown short ID. Require TikTok's
+        // reply to supply a single positive one and match both participants.
+        let chat = Chat {
+            conversation_id: id.clone(),
+            conversation_type: 1,
+            ..Default::default()
+        };
+        let page = self.read_messages(&chat, 100).await?;
+        self.verified_activity(&id, me, &page.messages, midnight)
+            .ok_or("missing")
+    }
+
+    fn verified_activity(
+        &self,
+        id: &str,
+        me: i64,
+        rows: &[MessageBody],
+        midnight: i64,
+    ) -> Option<String> {
+        let ids = private_ids(id)?;
+        let short = rows.first()?.conversation_short_id;
+        if short <= 0
+            || !ids.contains(&me)
+            || rows.iter().any(|r| {
+                r.conversation_id != id
+                    || r.conversation_type != 1
+                    || r.conversation_short_id != short
+                    || ((1..1000).contains(&r.message_type) && !ids.contains(&r.sender))
+            })
+        {
+            return None;
+        }
+        let chat = Chat {
+            conversation_id: id.into(),
+            conversation_short_id: short,
+            conversation_type: 1,
+            ..Default::default()
+        };
+        crate::activity::observed_today(&chat, rows, Some(me), midnight)
+            .then(|| crate::activity::summary(&chat, Some(me), rows, self.stats.as_ref()))
+    }
+
+    pub async fn recover_activity(
+        &self,
+        name: &str,
+        pin: &str,
+        midnight: i64,
+        error: &'static str,
+    ) -> Result<String> {
+        if !valid_handle(name) || !matches!(error, "missing" | "inbox" | "unavailable" | "network")
+        {
+            return Err(error);
+        }
+        let peer = pin.parse::<i64>().map_err(|_| error)?;
+        match self.streak_activity(peer, midnight).await {
+            Ok(activity) => Ok(format!("ok|{peer}|{name}|{activity}")),
+            Err("login") => Err("login"),
+            Err(_) => Err(error),
+        }
     }
 
     pub async fn send(&mut self, c: Chat, before: Vec<MessageBody>, text: &str) -> Result<()> {
@@ -603,7 +774,7 @@ fn confirmed(c: &Chat, m: &MessageBody, me: Option<i64>, id: i64, text: &str) ->
         && m.status == 0
         && m.message_type == 7
         && me.is_none_or(|sender| sender == m.sender)
-        && serde_json::from_str::<serde_json::Value>(&m.content)
+        && serde_json::from_slice::<serde_json::Value>(&m.content)
             .ok()
             .and_then(|v| v["text"].as_str().map(|s| s == text))
             == Some(true)
@@ -685,6 +856,209 @@ mod tests {
         assert!(!confirmed(&c, &m, Some(11), 99, "Hey"));
         assert!(!confirmed(&c, &m, Some(11), 98, "🔥"));
         assert!(!confirmed(&direct("0:1:11:33"), &m, Some(11), 99, "🔥"));
+    }
+    const INIT: &str = "v2/message/get_by_user_init";
+    const HISTORY: &str = "v1/message/get_by_conversation";
+    fn sample_inbox() -> Inbox {
+        let mut api = Inbox::new("sessionid=fixture").unwrap();
+        api.stats = Some(crate::activity::Streaks {
+            records: ["0:1:11:22", "0:1:33:11"]
+                .into_iter()
+                .map(|chat| crate::activity::Streak {
+                    chat: chat.into(),
+                    kind: 1,
+                    days: 14,
+                    end_at: 300,
+                    active_before: 250,
+                    ..Default::default()
+                })
+                .collect(),
+        });
+        api
+    }
+    fn reply() -> MessageBody {
+        MessageBody {
+            conversation_id: "0:1:11:22".into(),
+            conversation_type: 1,
+            conversation_short_id: 77,
+            message_type: 7,
+            create_time: 120,
+            sender: 22,
+            server_message_id: 42,
+            content: vec![0xff],
+            ..Default::default()
+        }
+    }
+    fn batch(cursor: i64, conversations: Vec<Chat>, messages: Vec<MessageBody>) -> Vec<u8> {
+        let body = GetMessagesByUserInitBody {
+            cursor,
+            has_more: i32::from(cursor != 0),
+            conversations,
+            messages,
+        };
+        DmRestResponse {
+            seqid: 203,
+            payload: InitPayloadWrapper {
+                init_body: Some(body),
+            }
+            .encode_to_vec(),
+            ..Default::default()
+        }
+        .encode_to_vec()
+    }
+    fn run<F: std::future::Future>(task: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(task)
+    }
+    #[test]
+    fn later_failure_keeps_earlier_rows_and_message_evidence() {
+        let mut api = sample_inbox();
+        api.replies.get_mut().unwrap().extend([
+            (INIT, Ok(batch(9, vec![direct("0:1:33:11")], vec![reply()]))),
+            (INIT, Err("network")),
+            (INIT, Err("incomplete")),
+        ]);
+        run(api.load()).unwrap();
+        assert!(!api.complete);
+        assert_eq!(api.chats.len(), 1);
+        assert_eq!(api.owner, Some(11));
+        assert!(api.recent["0:1:11:22"][0].content.is_empty());
+        let snapshot = run(api.recover_activity("friend", "22", 100, "inbox")).unwrap();
+        assert!(snapshot.starts_with("ok|22|friend|0|120|120|14|"));
+        assert!(api.replies.lock().unwrap().is_empty());
+    }
+    #[test]
+    fn repeated_cursor_can_recover_and_deduplicates() {
+        let mut api = sample_inbox();
+        let first = batch(42, vec![direct("0:1:11:22")], vec![]);
+        api.replies.get_mut().unwrap().extend([
+            (INIT, Ok(first.clone())),
+            (INIT, Ok(first)),
+            (INIT, Ok(batch(0, vec![direct("0:1:33:11")], vec![]))),
+        ]);
+        run(api.load()).unwrap();
+        assert!(api.complete);
+        assert_eq!(api.chats.len(), 2);
+        assert_eq!(api.owner, Some(11));
+    }
+    #[test]
+    fn pinned_streak_can_read_by_id_without_an_inbox_row() {
+        let mut api = sample_inbox();
+        let body = ResponseBody {
+            messages_in_conversation_body: Some(MessagesInConversationResponseBody {
+                messages: vec![reply()],
+                has_more: true,
+            }),
+            ..Default::default()
+        };
+        let response = Response {
+            cmd: 301,
+            body: Some(body),
+            ..Default::default()
+        };
+        api.replies
+            .get_mut()
+            .unwrap()
+            .push_back((HISTORY, Ok(response.encode_to_vec())));
+        let snapshot = run(api.recover_activity("friend", "22", 100, "missing")).unwrap();
+        assert!(snapshot.starts_with("ok|22|friend|0|120|120|14|"));
+        assert!(api.chats.is_empty());
+        for error in ["membership", "login", "rejected", "ambiguous", "account"] {
+            assert_eq!(
+                run(api.recover_activity("friend", "22", 100, error)),
+                Err(error)
+            );
+        }
+        assert_eq!(api.streak_pair(11), None);
+        assert_eq!(api.streak_pair(99), None);
+        let rows = &mut api.stats.as_mut().unwrap().records;
+        rows.push(rows[0].clone());
+        assert_eq!(api.streak_pair(22), None);
+    }
+    #[test]
+    fn only_read_checks_can_use_an_inbox_message_without_a_chat() {
+        let mut api = sample_inbox();
+        api.owner = Some(11);
+        api.merge_page(
+            GetMessagesByUserInitBody {
+                messages: vec![reply()],
+                ..Default::default()
+            },
+            &mut HashSet::new(),
+        );
+        let mut session = crate::Session {
+            rt: tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap(),
+            api,
+            ready: true,
+            prepared: None,
+            output: Default::default(),
+        };
+        for read in [1, 0] {
+            let output = unsafe {
+                let ptr = crate::streak_prepare(
+                    &mut session,
+                    c"friend".as_ptr(),
+                    c"22".as_ptr(),
+                    0,
+                    100,
+                    read,
+                );
+                assert!(!ptr.is_null());
+                std::ffi::CStr::from_ptr(ptr).to_str().unwrap()
+            };
+            if read == 1 {
+                assert!(output.starts_with("ok|22|friend|0|120|"));
+            } else {
+                assert_eq!(output, "inbox");
+            }
+            assert!(session.prepared.is_none());
+        }
+    }
+
+    #[test]
+    fn fallback_never_infers_silence_or_accepts_unrelated_messages() {
+        let api = sample_inbox();
+        let check = |rows: &[MessageBody]| api.verified_activity("0:1:11:22", 11, rows, 100);
+        assert!(check(&[reply()]).is_some());
+        assert!(check(&[]).is_none());
+        for invalid in [
+            MessageBody {
+                create_time: 99,
+                ..reply()
+            },
+            MessageBody {
+                sender: 33,
+                ..reply()
+            },
+            MessageBody {
+                conversation_type: 2,
+                ..reply()
+            },
+            MessageBody {
+                conversation_id: "0:1:11:33".into(),
+                ..reply()
+            },
+            MessageBody {
+                conversation_short_id: 0,
+                ..reply()
+            },
+        ] {
+            assert!(check(&[invalid]).is_none());
+        }
+        assert!(check(&[
+            reply(),
+            MessageBody {
+                conversation_short_id: 88,
+                ..reply()
+            }
+        ])
+        .is_none());
     }
     #[test]
     fn first_page_keeps_zero_cursor() {
