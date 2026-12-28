@@ -178,6 +178,9 @@ private struct EditFriend: View {
     @EnvironmentObject private var store: StreakStore
     @Environment(\.dismiss) private var dismiss
     @State var friend: FriendConfig
+    private var addingFriend: Bool {
+        !friend.isGroup && !store.friends.contains { $0.id == friend.id }
+    }
     private var name: String {
         friend.username.trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: "@"))
@@ -198,8 +201,10 @@ private struct EditFriend: View {
                             .textInputAutocapitalization(.never).autocorrectionDisabled()
                             .disabled(friend.tikTokID != nil)
                     }
-                    TextField(friend.isGroup ? "Exact group name" : "Display name (optional)", text: $friend.displayName)
-                    Toggle("Include in daily runs", isOn: $friend.isEnabled)
+                    if !addingFriend {
+                        TextField(friend.isGroup ? "Exact group name" : "Display name (optional)", text: $friend.displayName)
+                        Toggle("Include in daily runs", isOn: $friend.isEnabled)
+                    }
                 } footer: {
                     Text(friend.isGroup ? "Use the exact name shown in your TikTok inbox." :
                          (friend.tikTokID == nil ? "Enter a unique TikTok username from an existing conversation." :
@@ -209,7 +214,8 @@ private struct EditFriend: View {
                     LabeledContent("Last message") { Text(last, format: .dateTime.month().day().hour().minute()) }
                 }
             }
-            .navigationTitle(friend.isGroup ? "Group" : "Friend").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(addingFriend ? "Add friend" : (friend.isGroup ? "Group" : "Friend"))
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
