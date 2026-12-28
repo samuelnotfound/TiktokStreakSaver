@@ -75,3 +75,21 @@ refreshPhoto()
 precondition(!photos.missingPhoto(in: saved) && saved[0].avatar == photoEntry.avatar)
 precondition(importChats(true) == 0 && saved[0].avatar == photoEntry.avatar)
 print("Re-import retries missing photos and keeps a verified photo on partial results.")
+
+let blocked = DeliveryOutcome(status: "inbox", submitted: false)
+precondition(DeliveryOutcome.summary(Array(repeating: blocked, count: 4)) == "4 not sent")
+precondition(DeliveryOutcome(status: "unconfirmed", submitted: true) == .unconfirmed)
+precondition(DeliveryOutcome(status: "unconfirmed", submitted: false) == .held)
+precondition(DeliveryOutcome(status: "ok", submitted: true) == .confirmed)
+precondition(DeliveryOutcome(status: "rejected", submitted: true) == .rejected)
+let legacyFailure = FriendMessageResult(friendId: "a", username: "sample", success: false,
+    errorMessage: "Only part of the inbox loaded.", timestamp: Date())
+let legacyRun = StreakRunResult(runTime: Date(), success: false,
+    errorMessage: "0 of 4 messages confirmed", friendResults: Array(repeating: legacyFailure, count: 4))
+let encoded = try JSONEncoder().encode(legacyRun)
+let decoded = try JSONDecoder().decode(StreakRunResult.self, from: encoded)
+precondition(decoded.displaySummary == "4 not sent" && decoded.friendResults.first!.detail.hasPrefix("Not sent."))
+print("A failed inbox lookup is distinct from an unconfirmed submission, including earlier run history.")
+
+precondition(DeliveryOutcome.summary([.notSent, .confirmed, .unconfirmed, .confirmed]) ==
+    "2 confirmed \u{00B7} 1 not sent \u{00B7} 1 unconfirmed")

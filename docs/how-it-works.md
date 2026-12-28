@@ -67,7 +67,7 @@ Each app supplies midnight in the device’s local time. The Rust client starts 
 
 The [Android engine](../src/android/kotlin/Engine.kt) and [iPhone store](../src/ios/StreakSaverHost/StreakStore.swift) skip disabled chats and avoid a second private message after a same-day send. Before writing, the app saves a pending marker for the row and recipient. Rust checks the server acknowledgement and looks for a new matching message ID, conversation, text and sender when known. It reads the chat again up to three times without resubmitting the message.
 
-A confirmed result means the message appeared in the conversation. It does not indicate that someone opened it. If the result is uncertain, the pending marker prevents another attempt that day, including after a verified friend is deleted and re-imported. Check the TikTok conversation before taking further action. Separate devices have their own local markers, so avoid scheduling the same account on both at once.
+**Last run** separates chats that failed a check before submission (**Not sent**) from requests TikTok rejected, messages without a verified receipt (**Unconfirmed**) and previous attempts that blocked another send (**On hold**). A confirmed result means the message appeared in the conversation. It does not indicate that someone opened it. If the result is uncertain, the pending marker prevents another attempt that day, including after a verified friend is deleted and re-imported. Check the TikTok conversation before taking further action. Separate devices have their own local markers, so avoid scheduling the same account on both at once.
 
 ## Streak restorer
 

@@ -5,22 +5,14 @@ import android.content.*
 import android.net.Uri
 import android.os.Build
 import android.text.format.DateFormat
+import android.view.Gravity
+import android.widget.EditText
 import android.widget.NumberPicker
-import org.json.JSONObject
 
 fun MainActivity.settings() {
     body.section("TikTok account")
-    body.card {
-        val a = JSONObject(p.getString("profile", "{}") ?: "{}")
-        put(
-            profileRow(
-                a,
-                a.str("name").ifBlank { a.str("username").ifBlank { "TikTok account" } },
-                a.str("username"),
-                false,
-            )
-        )
-        rule()
+    body.form {
+        put(profileRow(false).apply { pad(0, 8) })
         action("Refresh profile", color = accent) {
             p.edit().remove("next_import").apply()
             lastCheck = 0
@@ -29,8 +21,8 @@ fun MainActivity.settings() {
         action("Sign out", color = accent) { logout() }
     }
     body.section("Sending")
-    body.card {
-        action("Streak message") { go(0) }
+    body.form {
+        action("Message") { messageOptions() }
         val choices = arrayOf("Mixed", "Friends first", "Groups first")
         val keys = listOf("mixed", "friends_first", "groups_first")
         val which = keys.indexOf(p.getString("chat_priority", "mixed")).coerceAtLeast(0)
@@ -48,21 +40,22 @@ fun MainActivity.settings() {
             p.edit().putBoolean("skip_unreachable_users", it).apply()
         }
     }
-    body.card {
+    body.form {
         option("Auto-restore streaks", p.flag("auto_restore", true)) {
             p.edit().putBoolean("auto_restore", it).apply()
         }
-        note("A daily run can spend a restore on an eligible friendship. Groups are excluded.")
     }
+    body.footer(
+        "May use a limited TikTok restore for an eligible friend during a send. Groups are excluded."
+    )
     body.section("Evening check")
-    body.card {
+    body.form {
         option("Remind me about missing replies", p.flag("evening_remind", true)) {
             p.edit().putBoolean("evening_remind", it).apply()
         }
         option("Message quiet groups", p.flag("quiet_groups", true)) {
             p.edit().putBoolean("quiet_groups", it).apply()
         }
-        action("Check time", clock(atMinute(p.eveningMinutes()))) { chooseTime(true) }
         action("Check now", color = accent) {
             confirm(
                 "Check now?",
@@ -73,8 +66,38 @@ fun MainActivity.settings() {
             }
         }
     }
-    body.section("Daily automation")
-    body.card {
+    body.footer("Checking now can send to enabled groups with no messages today.")
+    body.form {
+        action("Daily automation") { automationSettings() }
+        action("Privacy policy") { privacy() }
+        action("GitHub", color = accent) {
+            runCatching {
+                startActivity(
+                    Intent(
+                        Intent.ACTION_VIEW,
+                        Uri.parse("https://github.com/Jon2G/TiktokStreakSaver"),
+                    )
+                )
+            }
+        }
+        put(
+            box(true).apply {
+                minimumHeight = dp(48)
+                put(label("Version"), 1f)
+                put(
+                    label(
+                        packageManager.getPackageInfo(packageName, 0).versionName.orEmpty(),
+                        16,
+                        muted,
+                    )
+                )
+            }
+        )
+    }
+}
+
+fun MainActivity.dailyAutomation() {
+    body.form {
         option("Scheduled runs", p.flag("is_scheduled")) { on ->
             p.edit().putBoolean("is_scheduled", on).apply()
             rearm()
@@ -94,7 +117,7 @@ fun MainActivity.settings() {
         else
             action("Run interval", "${p.number("interval_hours",23)} h") {
                 val picker =
-                    NumberPicker(this@settings).apply {
+                    NumberPicker(this@dailyAutomation).apply {
                         minValue = 1
                         maxValue = 23
                         value = p.number("interval_hours", 23).toInt()
@@ -114,23 +137,57 @@ fun MainActivity.settings() {
             if (!on) getSystemService(android.app.job.JobScheduler::class.java).cancel(LOW_JOB)
         }
     }
-    body.note(
+    body.footer(
         "When scheduled runs are on, Android’s low-battery warning can trigger an early send to friends still due today."
     )
+    body.section("Evening check")
+    body.form { action("Check time", clock(atMinute(p.eveningMinutes()))) { chooseTime(true) } }
     backgroundSettings()
-    body.card {
-        action("Privacy policy") { privacy() }
-        action("GitHub") {
-            runCatching {
-                startActivity(
-                    Intent(
-                        Intent.ACTION_VIEW,
-                        Uri.parse("https://github.com/Jon2G/TiktokStreakSaver"),
-                    )
-                )
-            }
+}
+
+private fun MainActivity.messageOptions() {
+    var randomize = p.flag("randomize_normal_messages")
+    val message =
+        EditText(this).apply {
+            hint = "Streak message"
+            setText(p.getString("message_text", DEFAULT))
+            setTextColor(fg)
+            setHintTextColor(muted)
+            gravity = Gravity.START or Gravity.TOP
+            minLines = 3
+            maxLines = 8
+            pad(12, 12)
+            background = shape(inset, 16)
+            isEnabled = !randomize
         }
-        note("Version " + packageManager.getPackageInfo(packageName, 0).versionName)
+    val form =
+        box().apply {
+            pad(22, 8)
+            put(message)
+            option("Randomize messages", randomize) { on ->
+                randomize = on
+                message.isEnabled = !on
+            }
+            note("When enabled, each chat gets a message from the built-in list.")
+        }
+    val dialog =
+        alert()
+            .setTitle("Message")
+            .setView(form)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save", null)
+            .show()
+    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+        val value = message.text.toString()
+        if (!randomize && value.isBlank()) {
+            message.error = "Write a message first"
+            return@setOnClickListener
+        }
+        p.edit()
+            .putString("message_text", value.ifBlank { DEFAULT })
+            .putBoolean("randomize_normal_messages", randomize)
+            .apply()
+        dialog.dismiss()
     }
 }
 

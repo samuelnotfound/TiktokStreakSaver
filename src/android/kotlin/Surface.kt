@@ -18,7 +18,20 @@ import java.net.URL
 import java.util.concurrent.Executors
 import javax.net.ssl.HttpsURLConnection
 
-private val photos = LruCache<String, Bitmap>(60)
+private data class Photo(val url: String, val bitmap: Bitmap)
+
+private class Fetch(val url: String) {
+    val targets = java.util.WeakHashMap<ImageView, Boolean>()
+}
+
+private val photos = LruCache<String, Photo>(80)
+private val loading = mutableMapOf<String, Fetch>()
+
+fun clearPhotos() {
+    photos.evictAll()
+    loading.clear()
+}
+
 private val downloads = Executors.newFixedThreadPool(3)
 
 private fun photo(address: String): Bitmap? {
@@ -32,6 +45,7 @@ private fun photo(address: String): Bitmap? {
                     "byteimg.com",
                     "ibyteimg.com",
                     "tiktokv.com",
+                    "byteoversea.com",
                     "tiktok.com",
                 )
                 .none { url.host == it || url.host.endsWith("." + it) }
@@ -59,9 +73,10 @@ private fun photo(address: String): Bitmap? {
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
         if (opts.outWidth !in 1..8192 || opts.outHeight !in 1..8192) return null
         opts.inJustDecodeBounds = false
+        opts.inSampleSize = 1
         while (maxOf(opts.outWidth, opts.outHeight) / opts.inSampleSize > 320) opts.inSampleSize *=
             2
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.also { photos.put(address, it) }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
     } finally {
         net.disconnect()
     }
@@ -148,12 +163,28 @@ open class Surface : AppCompatActivity() {
 
     fun LinearLayout.note(value: String) = line(value, 13, muted, gap = 4)
 
-    fun LinearLayout.section(value: String) = line(value, 14, muted, true, 20)
+    fun LinearLayout.section(value: String) =
+        put(label(value, 14, muted, true).apply { pad(14, 0) }, gap = 22)
 
-    fun LinearLayout.card(body: LinearLayout.() -> Unit) {
+    fun LinearLayout.footer(value: String) =
+        put(label(value, 13, muted).apply { pad(14, 0) }, gap = 7)
+
+    fun LinearLayout.form(block: LinearLayout.() -> Unit) {
+        card(vertical = 5, gap = 8) {
+            dividerDrawable =
+                GradientDrawable().apply {
+                    setColor(if (dark) 0x33ffffff else 0x22222222)
+                    setSize(1, 1)
+                }
+            showDividers = LinearLayout.SHOW_DIVIDER_MIDDLE
+            block()
+        }
+    }
+
+    fun LinearLayout.card(vertical: Int = 14, gap: Int = 16, body: LinearLayout.() -> Unit) {
         val content =
             box().apply {
-                pad(17, 13)
+                pad(18, vertical)
                 body()
             }
         val card =
@@ -165,7 +196,7 @@ open class Surface : AppCompatActivity() {
                 preventCornerOverlap = false
                 addView(content, MATCH_PARENT, WRAP_CONTENT)
             }
-        put(card, gap = 12)
+        put(card, gap = gap)
     }
 
     fun LinearLayout.rule() {
@@ -214,6 +245,15 @@ open class Surface : AppCompatActivity() {
             setOnClickListener { action() }
         }
 
+    fun textButton(title: String, icon: Int = 0, action: () -> Unit) =
+        pill(title, iconRes = icon, action = action).apply {
+            setTextColor(accent)
+            iconTint = ColorStateList.valueOf(accent)
+            backgroundTintList = ColorStateList.valueOf(Color.TRANSPARENT)
+            pad(8, 8)
+            minHeight = dp(48)
+        }
+
     fun LinearLayout.button(
         title: String,
         primary: Boolean = false,
@@ -226,17 +266,18 @@ open class Surface : AppCompatActivity() {
             box(true).apply {
                 minimumHeight = dp(51)
                 put(label(title, 16, color), 1f)
-                if (value.isNotEmpty()) put(label(value, 15, muted))
-                put(
-                    ImageView(context).apply {
-                        setImageResource(R.drawable.ic_chevron)
-                        setColorFilter(muted)
-                        adjustViewBounds = true
-                        maxWidth = dp(18)
-                        maxHeight = dp(18)
-                    },
-                    gap = 6,
-                )
+                if (value.isNotEmpty()) put(label(value, 15, muted), gap = 8)
+                if (color == fg)
+                    put(
+                        ImageView(context).apply {
+                            setImageResource(R.drawable.ic_chevron)
+                            setColorFilter(muted)
+                            adjustViewBounds = true
+                            maxWidth = dp(18)
+                            maxHeight = dp(18)
+                        },
+                        gap = 6,
+                    )
                 press(onTap)
             }
         )
@@ -261,55 +302,68 @@ open class Surface : AppCompatActivity() {
         )
     }
 
-    fun portrait(name: String, address: String, side: Int = 48) =
+    fun portrait(name: String, address: String, side: Int, peerId: String, group: Boolean = false) =
         FrameLayout(this).apply {
-            background = shape(inset, side)
+            background = shape(getColor(R.color.selection), side)
             clipToOutline = true
             val params = FrameLayout.LayoutParams(dp(side), dp(side))
-            addView(
-                label(name.trimStart('@').take(1).uppercase(), 20, accent, true).apply {
-                    gravity = Gravity.CENTER
-                },
-                params,
-            )
-            if (address.isNotBlank() && !Preview.enabled) {
-                val view = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
-                addView(view, params)
-                val cached = photos.get(address)
-                if (cached != null) view.setImageBitmap(cached)
-                else
-                    downloads.execute {
-                        val b = runCatching { photo(address) }.getOrNull()
-                        if (b != null) view.post { view.setImageBitmap(b) }
+            if (group) {
+                addView(
+                    symbol(R.drawable.ic_friends, accent, 23),
+                    FrameLayout.LayoutParams(dp(23), dp(23), Gravity.CENTER),
+                )
+            } else {
+                addView(
+                    label(name.trimStart('@').take(1).uppercase(), 19, accent, true).apply {
+                        gravity = Gravity.CENTER
+                    },
+                    params,
+                )
+            }
+            if (group || Preview.enabled || (peerId.isEmpty() && address.isEmpty())) return@apply
+            // A new CDN URL can still identify the same person. Keep the old
+            // image visible until a replacement has actually decoded.
+            val key = if (peerId.isNotEmpty()) "id:$peerId" else "url:$address"
+            val cached = photos.get(key)
+            val view = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+            addView(view, params)
+            if (cached != null) view.setImageBitmap(cached.bitmap)
+            if (address.isBlank() || cached?.url == address) return@apply
+            val pending = loading[key]
+            if (pending?.url == address) {
+                pending.targets[view] = true
+                return@apply
+            }
+            val fetch = Fetch(address)
+            fetch.targets[view] = true
+            loading[key] = fetch
+            val main = Handler(Looper.getMainLooper())
+            downloads.execute {
+                val bitmap = runCatching { photo(address) }.getOrNull()
+                main.post {
+                    if (loading[key] !== fetch) return@post
+                    loading.remove(key)
+                    if (bitmap != null) {
+                        photos.put(key, Photo(address, bitmap))
+                        fetch.targets.keys.forEach { it.setImageBitmap(bitmap) }
                     }
+                }
             }
         }
 
-    fun flame(color: Int, size: Int): View =
-        object : View(this) {
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
-
-            override fun onMeasure(w: Int, h: Int) {
-                setMeasuredDimension(dp(size), dp(size))
-            }
-
-            override fun onDraw(canvas: Canvas) {
-                canvas.scale(width / 24f, height / 24f)
-                val path =
-                    Path().apply {
-                        moveTo(10f, 1f)
-                        cubicTo(11f, 7f, 4f, 9f, 4f, 15f)
-                        cubicTo(4f, 19f, 7f, 23f, 12f, 23f)
-                        cubicTo(22f, 23f, 23f, 11f, 16f, 7f)
-                        quadTo(17f, 10f, 15f, 11f)
-                        quadTo(16f, 5f, 10f, 1f)
-                    }
-                canvas.drawPath(path, paint)
-                paint.color = 0x99ffffff.toInt()
-                canvas.drawOval(9f, 14f, 15f, 21f, paint)
-                paint.color = color
-            }
+    fun symbol(icon: Int, color: Int, size: Int) =
+        ImageView(this).apply {
+            setImageResource(icon)
+            setColorFilter(color)
+            adjustViewBounds = true
+            maxWidth = dp(size)
+            maxHeight = dp(size)
+            minimumWidth = dp(size)
+            minimumHeight = dp(size)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
+
+    fun flame(color: Int, size: Int) = symbol(R.drawable.ic_flame, color, size)
 
     fun alert() = MaterialAlertDialogBuilder(this)
 

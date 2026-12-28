@@ -18,6 +18,10 @@ object Engine {
     val busy
         get() = jobs.get() > 0
 
+    @Volatile
+    var refreshing = false
+        private set
+
     @Volatile var progress = ""
     @Volatile var stop = false
     var updated: (() -> Unit)? = null
@@ -38,6 +42,7 @@ object Engine {
         if (Preview.enabled || (busy && mode in listOf(READ, IMPORT))) return
         val app = ctx.applicationContext
         jobs.incrementAndGet()
+        if (mode == READ || mode == IMPORT) refreshing = true
         worker.execute {
             stop = false
             val run =
@@ -46,6 +51,7 @@ object Engine {
                 } catch (_: Exception) {
                     Run("Couldn’t complete the check. See TikTok before retrying.", true)
                 }
+            if (mode == READ || mode == IMPORT) refreshing = false
             jobs.decrementAndGet()
             main.post {
                 main.removeCallbacks(publish)
@@ -65,8 +71,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
     val evening = mode == CHECK
     val results = mutableListOf<String>()
     var retry = false
-    var sent = 0
-    var skipped = 0
+    val outcomes = mutableListOf<DeliveryOutcome>()
     var ptr = 0L
     val session = cookies()
 
@@ -151,12 +156,14 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                 return Run(
                     if (Engine.stop) "Check stopped" else if (!valid()) "Session ended" else status
                 )
+            val summary = DeliveryOutcome.summary(outcomes)
             val label =
                 when {
                     Engine.stop -> "Stopped"
                     mode == RESTORE -> results.lastOrNull() ?: "No eligible streak"
-                    evening -> "Evening check · $sent sent"
-                    else -> "$sent sent · $skipped skipped"
+                    evening ->
+                        if (outcomes.isEmpty()) "Evening check" else "Evening check \u00b7 $summary"
+                    else -> summary
                 }
             db.record(label, results)
             return Run(if (evening) (listOf(label) + results).joinToString("\n") else label, retry)
@@ -166,7 +173,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
     }
 
     private fun process(f: JSONObject): Boolean {
-        fun failed(reason: String): Boolean {
+        fun failed(reason: String, submitted: Boolean = false): Boolean {
             if (reason == "login") p.edit().putBoolean("auth_required", true).apply()
             if (read) {
                 f.put(
@@ -188,11 +195,19 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                 )
                 db.save(rows)
             } else {
+                val delivery = DeliveryOutcome.failure(reason, submitted)
+                val checking = mode == RESTORE || (evening && !f.group)
+                if (!checking) outcomes.add(delivery)
+                val prefix =
+                    if (delivery == DeliveryOutcome.NOT_SENT && !checking) "Not sent. " else ""
                 results.add(
                     f.title +
-                        " · " +
+                        " \u00b7 " +
+                        prefix +
                         when (reason) {
-                            "unconfirmed" -> "Send unconfirmed. Check TikTok."
+                            "unconfirmed" ->
+                                if (submitted) "Send unconfirmed. Check TikTok."
+                                else "Earlier send unconfirmed. No repeat sent."
                             "missing" -> "Chat not in inbox"
                             "username" -> "TikTok didn’t return a username"
                             "unavailable" -> "Could not load the inbox. Try again."
@@ -203,12 +218,24 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                             "duplicate" -> "Couldn’t verify the account"
                             "login" -> "Log in again"
                             "incomplete" -> "Couldn’t verify today’s activity"
-                            "rejected" -> "TikTok declined the message"
+                            "rejected" ->
+                                if (submitted) "TikTok declined the message"
+                                else "TikTok declined the chat request"
                             else -> "Check failed"
                         }
                 )
-                skipped++
-                if (reason in listOf("incomplete", "network", "missing", "inbox", "username"))
+                if (
+                    !submitted &&
+                        reason in
+                            listOf(
+                                "incomplete",
+                                "network",
+                                "missing",
+                                "inbox",
+                                "unavailable",
+                                "username",
+                            )
+                )
                     retry = true
             }
             return false
@@ -298,7 +325,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
             }
             if (mode == RESTORE) return true
             if (f.covered) {
-                skipped++
+                outcomes.add(DeliveryOutcome.SKIPPED)
                 return true
             }
             if (
@@ -324,13 +351,13 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
             val reply = Native.send(ptr, text.toByteArray())?.decodeToString() ?: "unconfirmed"
             if (reply != "ok") {
                 if (reply == "rejected") p.edit().remove(marker).remove(peerHold).commit()
-                return failed(reply)
+                return failed(reply, submitted = true)
             }
             f.put("mine", now()).put("last", now())
             db.save(rows)
             p.edit().remove(marker).remove(peerHold).commit()
             results.add(f.title + " · Confirmed")
-            sent++
+            outcomes.add(DeliveryOutcome.CONFIRMED)
             return true
         }
         return true

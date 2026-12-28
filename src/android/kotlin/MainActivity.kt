@@ -23,23 +23,37 @@ class MainActivity : Surface() {
     lateinit var root: LinearLayout
     lateinit var body: LinearLayout
     var tab = 0
-    var pendingDelete: String? = null
     private val tabs = listOf("Home", "Friends", "Settings")
     private val tabIcons =
         listOf(R.drawable.ic_flame, R.drawable.ic_friends, R.drawable.ic_settings)
-    private var showingRuns = false
-    private val closeRuns =
+
+    private enum class Detail(val title: String) {
+        RUNS("History"),
+        AUTOMATION("Daily automation"),
+    }
+
+    private var detail: Detail? = null
+    private var previousY = 0
+    private val closeDetail =
         object : OnBackPressedCallback(false) {
-            override fun handleOnBackPressed() {
-                go(0)
-            }
+            override fun handleOnBackPressed() = backToTab()
         }
 
-    fun runResults() {
-        showingRuns = true
-        closeRuns.isEnabled = true
+    private fun openDetail(destination: Detail) {
+        previousY = scroll.scrollY
+        detail = destination
+        closeDetail.isEnabled = true
         draw(false)
     }
+
+    private fun backToTab() {
+        go(tab)
+        scroll.apply { post { scrollTo(0, previousY) } }
+    }
+
+    fun runResults() = openDetail(Detail.RUNS)
+
+    fun automationSettings() = openDetail(Detail.AUTOMATION)
 
     var lastCheck = 0L
     private var active = false
@@ -63,9 +77,10 @@ class MainActivity : Surface() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         tab = (state?.getInt("page") ?: 0).coerceIn(tabs.indices)
-        showingRuns = state?.getBoolean("runs") == true
-        closeRuns.isEnabled = showingRuns
-        onBackPressedDispatcher.addCallback(this, closeRuns)
+        detail = Detail.entries.firstOrNull { it.name == state?.getString("detail") }
+        previousY = state?.getInt("previousY") ?: 0
+        closeDetail.isEnabled = detail != null
+        onBackPressedDispatcher.addCallback(this, closeDetail)
         root =
             box().apply {
                 setBackgroundColor(page)
@@ -83,7 +98,8 @@ class MainActivity : Surface() {
 
     override fun onSaveInstanceState(out: Bundle) {
         out.putInt("page", tab)
-        out.putBoolean("runs", showingRuns)
+        out.putString("detail", detail?.name)
+        out.putInt("previousY", previousY)
         super.onSaveInstanceState(out)
     }
 
@@ -114,17 +130,86 @@ class MainActivity : Surface() {
     }
 
     fun go(index: Int) {
-        pendingDelete = null
-        showingRuns = false
-        closeRuns.isEnabled = false
+        detail = null
+        closeDetail.isEnabled = false
         tab = index
         draw(false)
         if (index == 1) refresh()
     }
 
+    private fun welcome() {
+        val background = if (dark) Color.BLACK else Color.WHITE
+        root.setBackgroundColor(background)
+        body.gravity = Gravity.CENTER
+        body.pad(0, 0)
+        // Match the SwiftUI stack while allowing scrolling at large font sizes.
+        val stack =
+            object : LinearLayout(this@MainActivity) {
+                    override fun onMeasure(widthSpec: Int, heightSpec: Int) {
+                        val width = minOf(MeasureSpec.getSize(widthSpec), dp(460))
+                        super.onMeasure(
+                            MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+                            heightSpec,
+                        )
+                    }
+                }
+                .apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    pad(32, 32)
+                    addView(
+                        ImageView(context).apply {
+                            setImageResource(R.drawable.ic_flame)
+                            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                        },
+                        dp(64),
+                        dp(64),
+                    )
+                    put(
+                        label("Streak Saver", 34, fg, true).apply {
+                            gravity = Gravity.CENTER
+                            includeFontPadding = false
+                        },
+                        gap = 20,
+                    )
+                    put(
+                        label(
+                                "Your current streaks are added automatically. Scheduled messages skip friends you’ve already messaged today.",
+                                17,
+                                muted,
+                            )
+                            .apply {
+                                gravity = Gravity.CENTER
+                                includeFontPadding = false
+                                setLineSpacing(dp(2).toFloat(), 1f)
+                            },
+                        gap = 20,
+                    )
+                    put(
+                        pill("Log in to TikTok", true) {
+                                val open = {
+                                    startActivity(
+                                        Intent(this@MainActivity, LoginActivity::class.java)
+                                    )
+                                }
+                                if (p.flag("auth_required"))
+                                    CookieManager.getInstance().removeAllCookies { open() }
+                                else open()
+                            }
+                            .apply {
+                                textSize = 17f
+                                typeface = Typeface.DEFAULT_BOLD
+                            },
+                        gap = 20,
+                    )
+                }
+        body.put(stack)
+    }
+
     fun draw(keep: Boolean = true) {
         val y = if (keep && ::scroll.isInitialized) scroll.scrollY else 0
         root.removeAllViews()
+        root.setBackgroundColor(page)
         scroll =
             ScrollView(this).apply {
                 isFillViewport = true
@@ -133,61 +218,36 @@ class MainActivity : Surface() {
         body =
             box().apply {
                 gravity = Gravity.TOP
-                pad(18, 18)
+                pad(20, 20)
                 isFocusableInTouchMode = true
             }
         scroll.addView(body, MATCH_PARENT, WRAP_CONTENT)
         root.addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         if (!loggedIn()) {
+            clearPhotos()
             tab = 0
-            showingRuns = false
-            closeRuns.isEnabled = false
-            body.apply {
-                gravity = Gravity.CENTER
-                put(
-                    flame(accent, 72).let { symbol ->
-                        box(true).apply {
-                            gravity = Gravity.CENTER
-                            put(symbol)
-                        }
-                    }
-                )
-                put(
-                    label("Streak Saver", 32, fg, true).apply { gravity = Gravity.CENTER },
-                    gap = 12,
-                )
-                put(
-                    label("Sign in to find your streaks and check replies.", 16, muted).apply {
-                        gravity = Gravity.CENTER
-                    },
-                    gap = 8,
-                )
-                put(
-                    pill("Log in to TikTok", true) {
-                        val open = {
-                            startActivity(Intent(this@MainActivity, LoginActivity::class.java))
-                        }
-                        if (p.flag("auth_required"))
-                            CookieManager.getInstance().removeAllCookies { open() }
-                        else open()
-                    },
-                    gap = 28,
-                )
-                button("Privacy policy") { privacy() }
-            }
+            detail = null
+            closeDetail.isEnabled = false
+            welcome()
             return
         }
-        if (tab != 0 || showingRuns)
+        if (tab != 0 || detail != null)
             body.put(
                 box(true).apply {
-                    if (showingRuns) put(iconButton(R.drawable.ic_back, "Back to Home") { go(0) })
+                    if (detail != null)
+                        put(iconButton(R.drawable.ic_back, "Back to " + tabs[tab]) { backToTab() })
                     put(
-                        label(if (showingRuns) "History" else tabs[tab], 32, fg, true),
+                        label(detail?.title ?: tabs[tab], if (detail == null) 34 else 23, fg, true),
                         1f,
-                        if (showingRuns) 10 else 0,
+                        if (detail != null) 10 else 0,
                     )
                     if (tab == 1) {
-                        val plus = iconButton(R.drawable.ic_add, "Add a chat", true) {}
+                        val plus =
+                            iconButton(R.drawable.ic_add, "Add chat") {}
+                                .apply {
+                                    iconTint = ColorStateList.valueOf(accent)
+                                    backgroundTintList = ColorStateList.valueOf(panel)
+                                }
                         plus.setOnClickListener {
                             if (!ready()) return@setOnClickListener
                             PopupMenu(this@MainActivity, plus).apply {
@@ -204,7 +264,7 @@ class MainActivity : Surface() {
                         }
                         put(plus)
                     }
-                    if (showingRuns && store.history().isNotEmpty())
+                    if (detail == Detail.RUNS && store.history().isNotEmpty())
                         put(
                             label("Clear", 16, accent).apply {
                                 pad(6, 12)
@@ -223,7 +283,8 @@ class MainActivity : Surface() {
                 }
             )
         when {
-            showingRuns -> history()
+            detail == Detail.RUNS -> history()
+            detail == Detail.AUTOMATION -> dailyAutomation()
             tab == 0 -> home()
             tab == 1 -> friends()
             else -> settings()
@@ -267,7 +328,7 @@ class MainActivity : Surface() {
             selectedItemId = tab + 1
             setOnItemSelectedListener {
                 val destination = it.itemId - 1
-                if (destination != tab || showingRuns) go(destination)
+                if (destination != tab || detail != null) go(destination)
                 true
             }
         }
@@ -306,30 +367,30 @@ class MainActivity : Surface() {
         draw()
     }
 
-    fun account(home: Boolean) {
-        val account = JSONObject(p.getString("profile", "{}") ?: "{}")
-        val name =
-            account.str("name").ifBlank { account.str("username").ifBlank { "TikTok account" } }
-        val user = account.str("username")
-        body.put(profileRow(account, name, user, home))
-    }
-
-    fun profileRow(account: JSONObject, name: String, user: String, home: Boolean) =
+    fun profileRow(home: Boolean) =
         box(true).apply {
-            put(portrait(name, account.str("avatar"), 52))
+            val account = JSONObject(p.getString("profile", "{}") ?: "{}")
+            val user = account.str("username").trimStart('@')
+            val name = account.str("name")
+            val title =
+                name.ifBlank {
+                    if (home) "Streak Saver" else if (user.isBlank()) "Signed in" else "@$user"
+                }
+            put(portrait(title, account.str("avatar"), if (home) 42 else 60, account.str("id")))
             put(
                 box().apply {
-                    line(name, if (home) 22 else 18, fg, true)
-                    if (user.isNotBlank()) line("@" + user.trimStart('@'), 15, muted)
+                    line(title, if (home) 22 else 17, fg, true)
+                    if (user.isNotEmpty() && (home || name.isNotEmpty()))
+                        line("@$user", 15, muted, gap = 2)
                 },
                 1f,
-                12,
+                if (home) 10 else 14,
             )
             if (home)
                 put(
                     TextClock(context).apply {
-                        textSize = 14f
-                        setTextColor(muted)
+                        textSize = 15f
+                        setTextColor(fg)
                     },
                     gap = 6,
                 )
@@ -353,7 +414,7 @@ class MainActivity : Surface() {
     fun logout() {
         if (!ready() || Preview.enabled) return
         confirm(
-            "Sign out?",
+            "Sign out of TikTok on this device?",
             "Your saved chats, schedule and history stay on this device.",
             "Sign out",
         ) {

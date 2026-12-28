@@ -73,12 +73,61 @@ public struct FriendConfig: Codable {
     }
 }
 
+// A failed inbox lookup never submitted a message. A missing receipt after
+// submission is different and must not invite a second send.
+enum DeliveryOutcome: String, Codable, CaseIterable {
+    case confirmed, notSent, rejected, unconfirmed, held
+
+    init(status: String, submitted: Bool) {
+        if !submitted {
+            self = status == "unconfirmed" ? .held : .notSent
+        } else if status == "ok" {
+            self = .confirmed
+        } else if status == "rejected" {
+            self = .rejected
+        } else {
+            self = .unconfirmed
+        }
+    }
+
+    static func summary(_ outcomes: [DeliveryOutcome]) -> String {
+        let counts = Dictionary(grouping: outcomes, by: { $0 })
+        return allCases.compactMap { kind -> String? in
+            guard let n = counts[kind]?.count else { return nil }
+            switch kind {
+            case .confirmed: return "\(n) confirmed"
+            case .notSent: return "\(n) not sent"
+            case .rejected: return "\(n) rejected"
+            case .unconfirmed: return "\(n) unconfirmed"
+            case .held: return "\(n) on hold"
+            }
+        }.joined(separator: " \u{00B7} ")
+    }
+}
+
 public struct FriendMessageResult: Codable {
     public var friendId: String
     public var username: String
     public var success: Bool
     public var errorMessage: String?
     public var timestamp: Date
+    var outcome: DeliveryOutcome? = nil
+
+    // Older builds stored the failure text without the stage of the run.
+    var knownOutcome: DeliveryOutcome? {
+        if let outcome { return outcome }
+        if success { return .confirmed }
+        if errorMessage == "Only part of the inbox loaded." { return .notSent }
+        if errorMessage?.hasPrefix("Send unconfirmed.") == true { return .unconfirmed }
+        return nil
+    }
+
+    var detail: String {
+        if knownOutcome == .held { return "Earlier send unconfirmed. No repeat sent." }
+        if success { return "Confirmed" }
+        let reason = errorMessage ?? "Could not verify this chat."
+        return knownOutcome == .notSent ? "Not sent. " + reason : reason
+    }
 
     enum CodingKeys: String, CodingKey {
         case friendId = "FriendId"
@@ -86,6 +135,7 @@ public struct FriendMessageResult: Codable {
         case success = "Success"
         case errorMessage = "ErrorMessage"
         case timestamp = "Timestamp"
+        case outcome = "Outcome"
     }
 }
 
@@ -95,6 +145,15 @@ public struct StreakRunResult: Codable {
     public var success: Bool
     public var errorMessage: String?
     public var friendResults: [FriendMessageResult]
+
+    var displaySummary: String {
+        let outcomes = friendResults.compactMap(\.knownOutcome)
+        if !outcomes.isEmpty, outcomes.count == friendResults.count,
+           errorMessage == nil || errorMessage?.hasSuffix("messages confirmed") == true {
+            return DeliveryOutcome.summary(outcomes)
+        }
+        return errorMessage ?? (friendResults.isEmpty ? "No messages sent" : "See run details")
+    }
 
     enum CodingKeys: String, CodingKey {
         case runTime = "RunTime"

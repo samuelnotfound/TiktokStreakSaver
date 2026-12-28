@@ -86,7 +86,7 @@ private fun MainActivity.openSystem(action: String, app: Boolean = false) {
 fun MainActivity.backgroundSettings() {
     val state = BackgroundStatus(this)
     body.section("Background activity")
-    body.card {
+    body.form {
         action("Battery Saver", if (state.saver) "On" else "Off") {
             openSystem(Settings.ACTION_BATTERY_SAVER_SETTINGS)
         }
@@ -108,5 +108,5 @@ fun MainActivity.backgroundSettings() {
         }
     }
     if (state.restricted || state.saver || state.optimized || !state.exact)
-        body.note("Power restrictions or inexact alarms can delay scheduled runs.")
+        body.footer("Power restrictions or inexact alarms can delay scheduled runs.")
 }

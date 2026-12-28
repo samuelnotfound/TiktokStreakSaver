@@ -1,29 +1,32 @@
 package com.jon2g.tiktokstreaksaver
 
-import android.app.Activity
 import android.os.Bundle
+import android.view.Gravity
 import android.view.ViewGroup.LayoutParams.*
 import android.webkit.*
 import android.widget.*
 
-class LoginActivity : Activity() {
+class LoginActivity : Surface() {
     private lateinit var web: WebView
     private val check =
         object : Runnable {
             override fun run() {
                 if (isFinishing || isDestroyed) return
-                if (cookies() != null) {
-                    CookieManager.getInstance().flush()
-                    Store(this@LoginActivity)
-                        .prefs
-                        .edit()
-                        .remove("auth_required")
-                        .remove("next_import")
-                        .apply()
-                    finish()
-                } else web.postDelayed(this, 750)
+                if (!completeLogin()) web.postDelayed(this, 750)
             }
         }
+
+    private fun completeLogin(): Boolean {
+        if (cookies() == null) return false
+        CookieManager.getInstance().flush()
+        Store(this).prefs.edit().remove("auth_required").remove("next_import").apply()
+        web.stopLoading()
+        finish()
+        return true
+    }
+
+    private fun loginAction(title: String, action: () -> Unit) =
+        textButton(title, action = action).apply { minWidth = dp(80) }
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -60,13 +63,29 @@ class LoginActivity : Activity() {
             LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 fitsSystemWindows = true
-                addView(
-                    Button(context).apply {
-                        text = "Cancel"
-                        setOnClickListener { finish() }
+                setBackgroundColor(panel)
+                put(
+                    box(true).apply {
+                        put(loginAction("Cancel") { finish() })
+                        put(
+                            label("Sign in to TikTok", 17, fg, true).apply {
+                                gravity = Gravity.CENTER
+                            },
+                            1f,
+                        )
+                        put(
+                            loginAction("Done") {
+                                if (!completeLogin())
+                                    alert()
+                                        .setTitle("Sign-in incomplete")
+                                        .setMessage("Finish signing in to TikTok.")
+                                        .setPositiveButton("OK", null)
+                                        .show()
+                            }
+                        )
                     }
                 )
-                addView(web, MATCH_PARENT, MATCH_PARENT)
+                addView(web, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
             }
         )
         web.loadUrl("https://www.tiktok.com/login/phone-or-email/email")

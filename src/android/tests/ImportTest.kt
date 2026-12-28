@@ -34,6 +34,16 @@ private fun memory(): SharedPreferences {
 }
 
 fun main() {
+    val blocked = DeliveryOutcome.failure("inbox", false)
+    check(DeliveryOutcome.summary(List(4) { blocked }) == "4 not sent")
+    check(DeliveryOutcome.failure("unconfirmed", false) == DeliveryOutcome.HELD)
+    check(DeliveryOutcome.failure("rejected", true) == DeliveryOutcome.REJECTED)
+    check(
+        DeliveryOutcome.summary(
+            listOf(blocked, DeliveryOutcome.CONFIRMED, DeliveryOutcome.failure("unconfirmed", true))
+        ) == "1 confirmed \u00b7 1 not sent \u00b7 1 unconfirmed"
+    )
+    println("Blocked lookups, held messages and unconfirmed submissions stay separate.")
     val p = memory()
     val first = 100_000L
     p.edit().putLong("alarm_" + SEND, first).putLong("interval_hours", 1).apply()
@@ -45,6 +55,16 @@ fun main() {
     check(p.nextInterval(first + 10) == first + 3600)
     println("Single delivery and interval scheduling passed.")
     val db = Store(p)
+    fun updateProfile(id: String, avatar: String): String {
+        val profile = JSONObject().put("id", id).put("avatar", avatar)
+        db.merge(JSONObject().put("account", profile), mutableListOf())
+        return JSONObject(p.getString("profile", "{}")!!).str("avatar")
+    }
+    check(updateProfile("42", "picture-a") == "picture-a")
+    check(updateProfile("42", "") == "picture-a")
+    check(updateProfile("42", "picture-b") == "picture-b")
+    check(updateProfile("43", "").isEmpty())
+    println("Profile photos survive partial refreshes and stay bound to one account.")
     fun entry(id: Int, user: String, end: Long = now() + 3600) =
         JSONObject()
             .put("id", id.toString())

@@ -11,9 +11,9 @@ fun MainActivity.home() {
     val contacts = store.friends()
     val enabledFriends = contacts.filter { it.enabled && !it.group }
     val due = enabledFriends.filterNot { it.sent }
-    account(true)
-    body.card {
-        line("Daily Automation Progress", 18, fg, true)
+    body.put(profileRow(true))
+    body.card(vertical = 20, gap = 18) {
+        line("Daily Automation Progress", 17, fg, true)
         put(
             box(true).apply {
                 fun metric(name: String, value: Int, tint: Int) {
@@ -21,12 +21,13 @@ fun MainActivity.home() {
                         box().apply {
                             put(
                                 box(true).apply {
-                                    if (name == "Sent today") put(label("✓", 22, tint, true))
-                                    else put(flame(tint, 22))
-                                    put(label(value.toString(), 23, fg, true), gap = 4)
+                                    if (name == "Sent today")
+                                        put(symbol(R.drawable.ic_check, tint, 21))
+                                    else put(flame(tint, 21))
+                                    put(label(value.toString(), 21, fg, true), gap = 4)
                                 }
                             )
-                            line(name, 13, muted, gap = 4)
+                            line(name, 12, muted, gap = 6)
                         },
                         1f,
                     )
@@ -35,34 +36,34 @@ fun MainActivity.home() {
                 metric("Sent today", enabledFriends.size - due.size, success)
                 metric("Fading", contacts.count { it.live && it.optLong("active") <= now() }, muted)
             },
-            gap = 16,
+            gap = 18,
         )
         put(
             com.google.android.material.progressindicator.LinearProgressIndicator(context).apply {
                 isIndeterminate = false
-                trackThickness = dp(6)
-                trackCornerRadius = dp(3)
+                trackThickness = dp(4)
+                trackCornerRadius = dp(2)
                 trackColor = inset
                 max = maxOf(1, enabledFriends.size)
                 progress = enabledFriends.size - due.size
                 setIndicatorColor(accent)
             },
-            gap = 9,
+            gap = 18,
         )
         fun info(a: String, b: String, c: String, d: String) {
             put(
                 box(true).apply {
                     put(
                         box().apply {
-                            line(a, 13, muted)
-                            line(b, 15, fg, true, 3)
+                            line(a, 12, muted)
+                            line(b, 15, if (a == "Remaining") accent else fg, true, 4)
                         },
                         1f,
                     )
                     put(
                         box().apply {
-                            put(label(c, 13, muted).apply { gravity = Gravity.END })
-                            put(label(d, 15, fg, true).apply { gravity = Gravity.END }, gap = 3)
+                            put(label(c, 12, muted).apply { gravity = Gravity.END })
+                            put(label(d, 15, fg).apply { gravity = Gravity.END }, gap = 3)
                         },
                         1f,
                     )
@@ -72,7 +73,12 @@ fun MainActivity.home() {
         }
         val last = store.history().firstOrNull()?.runTime() ?: p.legacyTime("last_run")
         val next = listOf(SEND, RETRY).map { p.number("alarm_" + it) }.filter { it > 0 }.minOrNull()
-        info("Remaining", due.size.toString(), "Last run", stamp(last) + "  ›")
+        info(
+            "Remaining",
+            if (due.size == 1) "1 chat" else "${due.size} chats",
+            "Last run",
+            stamp(last) + "  ›",
+        )
         getChildAt(childCount - 1).apply {
             minimumHeight = dp(54)
             contentDescription = "Last run, " + stamp(last) + ". Open history"
@@ -86,23 +92,19 @@ fun MainActivity.home() {
                 clock(atMinute(p.eveningMinutes())),
             )
     }
-    if (p.flag("is_scheduled") && BackgroundStatus(this).needsReview)
-        body.button("Review background settings", icon = R.drawable.ic_battery) {
-            automationSettings()
-        }
-    body.card {
-        line("Streak message", 18, fg, true)
+    body.card(vertical = 18, gap = 18) {
+        line("Streak message", 17, fg, true)
         val field =
             EditText(context).apply {
                 setText(p.getString("message_text", DEFAULT))
                 hint = "Write a message"
                 minLines = 2
                 maxLines = 5
-                textSize = 16f
+                textSize = 17f
                 setTextColor(fg)
                 setHintTextColor(muted)
                 pad(12, 12)
-                background = shape(inset, 15)
+                background = shape(inset, 16)
                 gravity = Gravity.START or Gravity.TOP
                 isEnabled = !p.flag("randomize_normal_messages")
                 addTextChangedListener(
@@ -124,13 +126,13 @@ fun MainActivity.home() {
         }
     }
     if (Engine.progress.isNotEmpty()) body.note(Engine.progress.lineSequence().first())
-    if (Engine.busy)
+    if (Engine.busy && !Engine.refreshing)
         body.button("Stop after this chat") { if (Engine.busy) Engine.stop = true else draw() }
-    else if (enabledFriends.isEmpty()) body.button("Choose friends", true) { go(1) }
-    else if (due.isEmpty())
-        body.button("See who got it", true, R.drawable.ic_check) { runResults() }
+    else if (enabledFriends.isEmpty()) body.button("Add a friend", true) { go(1) }
+    else if (due.isEmpty()) body.button("See who got it", true) { runResults() }
     else {
         fun send(ids: Set<String>) {
+            if (!ready()) return
             if (ids.isEmpty()) {
                 tip("Choose at least one friend")
                 return
@@ -138,34 +140,36 @@ fun MainActivity.home() {
             val restore =
                 if (p.flag("auto_restore", true)) " Eligible streaks may use a restore." else ""
             confirm(
-                "Send now?",
+                "Send to ${ids.size} chats?",
                 "Check ${ids.size} chats and skip anyone already messaged today.$restore",
-                "Send",
+                "Send now",
             ) {
                 execute(SEND, ids)
             }
         }
-        body.button("Send now", true, R.drawable.ic_send) { send(due.map { it.id }.toSet()) }
-        body.button("Choose recipients", icon = R.drawable.ic_friends) {
-            val checked = BooleanArray(due.size)
-            alert()
-                .setTitle("Choose recipients")
-                .setMultiChoiceItems(due.map { it.title }.toTypedArray(), checked) { _, i, on ->
-                    checked[i] = on
-                }
-                .setPositiveButton("Continue") { _, _ ->
-                    send(due.filterIndexed { i, _ -> checked[i] }.map { it.id }.toSet())
-                }
-                .setNegativeButton("Cancel", null)
-                .show()
-        }
+        body.button("Send now", true) { send(due.map { it.id }.toSet()) }
+        body.put(
+            textButton("Choose recipients") {
+                val checked = BooleanArray(due.size)
+                alert()
+                    .setTitle("Choose chats")
+                    .setMultiChoiceItems(due.map { it.title }.toTypedArray(), checked) { _, i, on ->
+                        checked[i] = on
+                    }
+                    .setPositiveButton("Continue") { _, _ ->
+                        send(due.filterIndexed { i, _ -> checked[i] }.map { it.id }.toSet())
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            },
+            gap = 5,
+        )
     }
-    body.button("Daily automation", icon = R.drawable.ic_clock) { automationSettings() }
-}
-
-fun MainActivity.automationSettings() {
-    go(2)
-    scroll.apply { post { fullScroll(View.FOCUS_DOWN) } }
+    body.put(textButton("Daily automation", R.drawable.ic_clock) { automationSettings() }, gap = 4)
+    if (p.flag("is_scheduled") && BackgroundStatus(this).needsReview)
+        body.put(
+            textButton("Review background settings", R.drawable.ic_battery) { automationSettings() }
+        )
 }
 
 fun JSONObject.runTime(): Long =

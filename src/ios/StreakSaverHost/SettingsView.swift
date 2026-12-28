@@ -10,12 +10,12 @@ struct HistoryView: View {
             ForEach(store.history, id: \.runTime) { run in
                 NavigationLink {
                     List {
-                        if let detail = run.errorMessage, !detail.isEmpty { Text(detail) }
+                        if run.errorMessage != nil { Text(run.displaySummary) }
                         ForEach(run.friendResults, id: \.friendId) { result in
                             Label {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(result.username).font(.headline)
-                                    Text(result.errorMessage ?? "Confirmed").font(.callout).foregroundStyle(.secondary)
+                                    Text(result.detail).font(.callout).foregroundStyle(.secondary)
                                     Text(result.timestamp, style: .time).font(.caption).foregroundStyle(.secondary)
                                 }
                             } icon: {
@@ -27,8 +27,7 @@ struct HistoryView: View {
                 } label: {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(run.runTime, format: .dateTime.month().day().hour().minute()).font(.headline)
-                        let confirmed = run.friendResults.filter(\.success).count
-                        Text(run.errorMessage ?? "\(confirmed) of \(run.friendResults.count) confirmed")
+                        Text(run.displaySummary)
                             .font(.subheadline).foregroundStyle(.secondary)
                     }
                 }

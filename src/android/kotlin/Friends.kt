@@ -11,29 +11,25 @@ fun MainActivity.friends() {
     val rows = store.friends()
     val quotas =
         rows.filterNot { it.group }.map { it.optInt("remaining", -1) }.filter { it >= 0 }.distinct()
-    body.card {
+    body.form {
         put(
             box(true).apply {
-                put(flame(orange, 21))
-                put(label("${rows.count{it.live}} streaks", 15, orange, true), 1f, 5)
-                put(
-                    label(
-                        when (quotas.size) {
-                            0 -> ""
-                            1 -> "${quotas.first()} restores left"
-                            else -> ""
-                        },
-                        14,
-                        muted,
-                        true,
-                    )
-                )
+                minimumHeight = dp(46)
+                put(flame(orange, 19))
+                put(label("${rows.count { it.live }} streaks", 15, orange, true), 1f, 6)
+                if (quotas.size == 1)
+                    put(label("${quotas.single()} restores left", 15, muted, true))
             }
         )
         put(
-            pill("Import from TikTok", iconRes = R.drawable.ic_import_chats) { refresh(true) }
-                .apply { isEnabled = !Engine.busy },
-            gap = 14,
+            textButton("Import from TikTok", R.drawable.ic_import_chats) { refresh(true) }
+                .apply {
+                    isEnabled = !Engine.busy
+                    gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                    iconGravity =
+                        com.google.android.material.button.MaterialButton.ICON_GRAVITY_START
+                    pad(0, 8)
+                }
         )
         val issues = p.getString("import_issues", "").orEmpty()
         if (issues.isNotEmpty())
@@ -58,7 +54,7 @@ fun MainActivity.friends() {
             val row =
                 box(true).apply {
                     pad(0, 6)
-                    put(portrait(if (f.group) "#" else f.title, f.str("avatar"), 44))
+                    put(portrait(f.title, f.str("avatar"), 44, f.peer, f.group))
                     put(
                         box().apply {
                             put(
@@ -74,7 +70,10 @@ fun MainActivity.friends() {
                                         val color =
                                             if (f.optLong("active") <= now()) muted else orange
                                         put(flame(color, 17))
-                                        put(label(f.optInt("days").toString(), 14, color, true))
+                                        put(
+                                            label(f.optInt("days").toString(), 15, fg, true),
+                                            gap = 3,
+                                        )
                                     }
                                 }
                             )
@@ -105,37 +104,24 @@ fun MainActivity.friends() {
                     press { if (ready()) editChat(f, f.group) }
                 }
             put(SwipeRow(this@friends, row) { remove(f) })
-            if (pendingDelete == f.id) {
-                line("Delete this chat from Streak Saver?", 15, fg, true, 8)
-                note("Scheduled messages will stop. Your TikTok chat stays intact.")
-                put(
-                    box(true).apply {
-                        put(
-                            pill("Cancel") {
-                                pendingDelete = null
-                                draw()
-                            },
-                            1f,
-                        )
-                        put(
-                            pill("Delete", true) { deleteChat(f) }
-                                .apply { setBackgroundColor(0xffd92439.toInt()) },
-                            1f,
-                            10,
-                        )
-                    },
-                    gap = 10,
+            if (f.restorable) {
+                val target = if (f.group) f.title else "@${f.handle}"
+                addView(
+                    pill("Restore streak") {
+                            confirm(
+                                "Use one restore for $target?",
+                                "This spends one of your limited restores.",
+                                "Use restore",
+                            ) {
+                                execute(RESTORE, setOf(f.id))
+                            }
+                        }
+                        .apply {
+                            setTextColor(accent)
+                            minHeight = dp(48)
+                        }
                 )
-            } else if (f.restorable)
-                button("Restore") {
-                    confirm(
-                        "Restore ${f.title}?",
-                        "This may use one of your limited restores.",
-                        "Restore",
-                    ) {
-                        execute(RESTORE, setOf(f.id))
-                    }
-                }
+            }
         }
     }
 }
@@ -223,8 +209,15 @@ private class SwipeRow(val host: MainActivity, val content: View, remove: () -> 
 }
 
 fun MainActivity.remove(f: JSONObject) {
-    pendingDelete = f.id
-    draw()
+    if (!ready()) return
+    val target = if (f.group) f.title else "@${f.handle}"
+    confirm(
+        "Remove $target?",
+        "Scheduled messages will stop. Your TikTok chat stays intact.",
+        "Remove",
+    ) {
+        deleteChat(f)
+    }
 }
 
 fun MainActivity.deleteChat(f: JSONObject) {
@@ -238,7 +231,6 @@ fun MainActivity.deleteChat(f: JSONObject) {
         e.apply()
     }
     store.save(list.filterNot { it.id == f.id })
-    pendingDelete = null
     draw()
 }
 
@@ -261,11 +253,15 @@ fun MainActivity.editChat(original: JSONObject?, group: Boolean) {
             setTextColor(fg)
             setHintTextColor(muted)
         }
+    var include = original?.enabled ?: true
     val form =
         box().apply {
             pad(22, 8)
             put(input)
             if (!group) put(name)
+            option("Include in daily runs", include) { include = it }
+            val last = original?.optLong("mine") ?: 0L
+            if (last > 0) note("Last message " + stamp(last))
             if (pinned)
                 note(
                     "Linked to the original TikTok account. Handle changes are checked automatically."
@@ -305,6 +301,7 @@ fun MainActivity.editChat(original: JSONObject?, group: Boolean) {
         if (!f.handle.equals(handle, true) && f.peer.isEmpty()) {
             listOf("mine", "theirs", "last", "checked", "LastMessageSent").forEach { f.remove(it) }
         }
+        f.put("IsEnabled", include)
         if (!pinned) f.put("Username", handle)
         f.put("DisplayName", if (group) handle else name.text.toString().trim())
         p.edit().remove("excluded_streak_handle_" + handle.lowercase()).apply()

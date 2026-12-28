@@ -128,6 +128,7 @@ final class StreakStore: ObservableObject {
             progress = "\(checked + 1) of \(queue.count) · \(f.target)"
             let key = "pending_send_" + f.id
             var holds = [key]
+            var submitted = false
             var pending = false
             var status = "unconfirmed"
             do {
@@ -185,6 +186,7 @@ final class StreakStore: ObservableObject {
                     guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { notice = "Write a message first."; break }
                     let attempted = String(Date().timeIntervalSince1970)
                     holds.forEach { settings.setString($0, attempted) }
+                    submitted = true
                     status = await client.send(text)
                     if status == "ok" && !f.isGroup {
                         if match.name.lowercased() != f.username.lowercased() {
@@ -195,7 +197,8 @@ final class StreakStore: ObservableObject {
                     }
                 }
             }
-            let ok = status == "ok"
+            let outcome = DeliveryOutcome(status: status, submitted: submitted)
+            let ok = outcome == .confirmed
             if ok {
                 f.lastMessageSent = Date()
                 f.activity?.mine = Date()
@@ -210,9 +213,9 @@ final class StreakStore: ObservableObject {
                 friends[index] = f
                 saveFriends()
             }
-            if ok || (status == "rejected" && !pending) { holds.forEach { settings.setString($0, "") } }
+            if ok || (submitted && status == "rejected" && !pending) { holds.forEach { settings.setString($0, "") } }
             results.append(FriendMessageResult(friendId: f.id, username: f.target, success: ok,
-                                               errorMessage: ok ? nil : failureMessage(status), timestamp: Date()))
+                                               errorMessage: ok ? nil : failureMessage(status), timestamp: Date(), outcome: outcome))
             if status == "login" {
                 settings.setBool(SharedConstants.authRequiredKey, true)
                 signedIn = false
@@ -226,7 +229,10 @@ final class StreakStore: ObservableObject {
         }
         let count = results.filter(\.success).count
         let success = count == results.count && checked == queue.count && !stop && !checkFailed
-        progress = results.isEmpty ? "Checked \(checked) chats" : "\(count) of \(results.count) messages confirmed"
+        progress = results.isEmpty ? "Checked \(checked) chats" : DeliveryOutcome.summary(results.compactMap(\.outcome))
+        if !results.isEmpty && results.allSatisfy({ $0.errorMessage == failureMessage("inbox") }) {
+            progress += ". " + failureMessage("inbox")
+        }
         if stop { progress = "Run stopped" }
         if !reminders.isEmpty { progress += "\n" + reminders.joined(separator: "\n") }
         let result = StreakRunResult(runTime: start, duration: String(format: "%.1fs", Date().timeIntervalSince(start)),

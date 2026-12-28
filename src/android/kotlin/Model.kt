@@ -233,10 +233,17 @@ class Store(val prefs: SharedPreferences) {
         includeRemoved: Boolean = false,
     ): String {
         dir.optJSONObject("account")?.let {
+            val old = JSONObject(prefs.getString("profile", "{}") ?: "{}")
+            if (it.str("id").isNotEmpty() && it.str("id") == old.str("id")) {
+                for (key in listOf("avatar", "name")) {
+                    if (it.str(key).isBlank()) it.put(key, old.str(key))
+                }
+            }
             prefs.edit().putString("profile", it.toString()).apply()
         }
         if (!dir.optBoolean("available")) return "Streaks unavailable. Your list is unchanged."
         var skipped = dir.optInt("skipped")
+        var needsPhoto = false
         var added = 0
         val issues = mutableListOf<String>()
         val changes = prefs.edit()
@@ -286,6 +293,7 @@ class Store(val prefs: SharedPreferences) {
                 dest.put("Username", user).put("TikTokId", id)
                 if (dest.str("DisplayName").isEmpty()) dest.put("DisplayName", entry.str("name"))
                 if (entry.str("avatar").isNotEmpty()) dest.put("avatar", entry.str("avatar"))
+                else needsPhoto = true
             }
             for (k in listOf("days", "active", "end", "until", "remaining")) dest.put(
                 k,
@@ -296,10 +304,37 @@ class Store(val prefs: SharedPreferences) {
         if (skipped > issues.size) issues.add("Check saved usernames for conflicting accounts.")
         changes
             .putString("import_issues", issues.joinToString("\n"))
-            .putLong("next_import", now() + if (skipped > 0) 300 else 21600)
+            .putLong("next_import", now() + if (skipped > 0 || needsPhoto) 300 else 21600)
             .apply()
         return (if (added == 0) "Streaks checked" else "Added $added") +
             if (skipped > 0) " · $skipped need a username or account check" else ""
+    }
+}
+
+enum class DeliveryOutcome(val label: String) {
+    CONFIRMED("confirmed"),
+    NOT_SENT("not sent"),
+    REJECTED("rejected"),
+    UNCONFIRMED("unconfirmed"),
+    HELD("on hold"),
+    SKIPPED("skipped");
+
+    companion object {
+        fun failure(reason: String, submitted: Boolean) =
+            when {
+                !submitted && reason == "unconfirmed" -> HELD
+                !submitted -> NOT_SENT
+                reason == "rejected" -> REJECTED
+                else -> UNCONFIRMED
+            }
+
+        fun summary(outcomes: List<DeliveryOutcome>): String {
+            val counts = outcomes.groupingBy { it }.eachCount()
+            return entries
+                .mapNotNull { kind -> counts[kind]?.let { "$it ${kind.label}" } }
+                .joinToString(" \u00b7 ")
+                .ifBlank { "No messages sent" }
+        }
     }
 }
 
