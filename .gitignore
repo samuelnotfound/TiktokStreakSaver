@@ -416,3 +416,4 @@ FodyWeavers.xsd
 
 /src/ios/StreakNative.xcodeproj/
 /src/ios/artifacts/
+/build/

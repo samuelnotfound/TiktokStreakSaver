@@ -1,0 +1,295 @@
+package com.jon2g.tiktokstreaksaver
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.text.format.DateFormat
+import android.webkit.CookieManager
+import java.text.SimpleDateFormat
+import java.util.*
+import org.json.*
+
+const val SEND = "daily"
+const val CHECK = "evening"
+const val READ = "read"
+const val IMPORT = "import"
+const val RESTORE = "restore"
+const val RETRY = "retry"
+
+fun now() = System.currentTimeMillis() / 1000
+
+fun midnight() =
+    Calendar.getInstance()
+        .apply {
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        .timeInMillis / 1000
+
+fun Context.clock(time: Long) = DateFormat.getTimeFormat(this).format(Date(time * 1000))
+
+fun Context.stamp(time: Long) =
+    if (time <= 0) "Never"
+    else if (
+        time >= midnight() &&
+            time <
+                Calendar.getInstance()
+                    .apply {
+                        timeInMillis = midnight() * 1000
+                        add(Calendar.DATE, 1)
+                    }
+                    .timeInMillis / 1000
+    )
+        clock(time)
+    else
+        SimpleDateFormat("MMM d", Locale.getDefault()).format(Date(time * 1000)) +
+            " · " +
+            clock(time)
+
+fun SharedPreferences.number(k: String, d: Long = 0) = (all[k] as? Number)?.toLong() ?: d
+
+fun SharedPreferences.flag(k: String, d: Boolean = false) = getBoolean(k, d)
+
+fun SharedPreferences.nextInterval(at: Long): Long {
+    val from = number("last_daily", legacyTime("last_run").takeIf { it > 0 } ?: at)
+    return maxOf(at + 1, from + number("interval_hours", 23).coerceIn(1, 23) * 3600)
+}
+
+// Delivery and re-arming run on the main thread. Advance the interval before
+// starting any network work, even if the process dies before it finishes.
+fun SharedPreferences.claimAlarm(key: String, at: Long): Boolean {
+    if (!flag("is_scheduled") || number("alarm_" + key) !in 1..at + 2) return false
+    val edit = edit().remove("alarm_" + key)
+    if (key == SEND) edit.putLong("last_daily", at).remove("alarm_" + RETRY)
+    edit.apply()
+    return true
+}
+
+fun JSONArray.rows() = (0 until length()).mapNotNull { optJSONObject(it) }
+
+fun JSONObject.str(k: String) = if (isNull(k)) "" else optString(k)
+
+val JSONObject.group
+    get() = optBoolean("IsGroup")
+val JSONObject.id
+    get() = str("Id")
+val JSONObject.peer
+    get() = str("TikTokId")
+val JSONObject.handle
+    get() = str("Username")
+val JSONObject.title
+    get() = str("DisplayName").ifEmpty { if (group) handle else "@$handle" }
+val JSONObject.enabled
+    get() = optBoolean("IsEnabled", true)
+val JSONObject.live
+    get() = !group && optInt("days") >= 3 && optLong("end") > now()
+val JSONObject.sent
+    get() = optLong("mine") >= midnight()
+val JSONObject.covered
+    get() = sent || group && optLong("last") >= midnight()
+val JSONObject.restorable
+    get() =
+        !group &&
+            peer.isNotBlank() &&
+            optInt("remaining", -1) > 0 &&
+            optInt("days") >= 3 &&
+            optLong("end") in 1..now() &&
+            optLong("until") > now()
+
+fun JSONObject.subtitle(clock: (Long) -> String, stamp: (Long) -> String): String {
+    val today = midnight()
+    if (!group && optLong("end") in 1..now() && optLong("until") > now())
+        return "Restore by " + stamp(optLong("until"))
+    if (group) {
+        if (covered) return "Active today"
+    } else {
+        if (optLong("theirs") >= today) return "Replied " + clock(optLong("theirs"))
+        if (sent) return "Waiting for a reply"
+    }
+    val checked = optLong("checked")
+    if (checked == 0L) return "Activity unavailable"
+    if (checked < today) return "Last checked " + stamp(checked)
+    return if (group) "Quiet at last check" else "No messages today"
+}
+
+fun cookies(): String? {
+    val all =
+        CookieManager.getInstance().getCookie("https://im-api-sg.tiktok.com/v1/message/send")
+            ?: return null
+    val sessions =
+        all.split(';').map { it.trim() }.filter { it.startsWith("sessionid=") }.distinct()
+    return all.takeIf { sessions.size == 1 && sessions[0].length > 10 }
+}
+
+fun friend(handle: String, name: String, group: Boolean) =
+    JSONObject()
+        .put("Id", UUID.randomUUID().toString())
+        .put("Username", handle)
+        .put("DisplayName", name)
+        .put("IsGroup", group)
+        .put("IsEnabled", true)
+
+fun parseTime(iso: String): Long? =
+    runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= 26)
+                java.time.OffsetDateTime.parse(iso).toEpochSecond()
+            else throw IllegalArgumentException()
+        }
+        .getOrNull()
+        ?: runCatching {
+                SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US)
+                    .apply { if (iso.endsWith("Z")) timeZone = TimeZone.getTimeZone("UTC") }
+                    .parse(iso.take(19))!!
+                    .time / 1000
+            }
+            .getOrNull()
+
+fun SharedPreferences.legacyTime(k: String): Long {
+    val ticks = number(k)
+    if (ticks <= 0) return 0
+    val wall = ticks / 10000L - 62135596800000L
+    return (wall - TimeZone.getDefault().getOffset(wall)) / 1000
+}
+
+class Store(val prefs: SharedPreferences) {
+    constructor(
+        context: Context
+    ) : this(
+        context.getSharedPreferences(context.packageName + "_preferences", Context.MODE_PRIVATE)
+    )
+
+    private fun list(k: String) =
+        JSONArray(prefs.getString(k, "[]").orEmpty().ifBlank { "[]" }).rows().toMutableList()
+
+    fun friends() =
+        list("friends_list").onEach { f ->
+            for ((old, key) in
+                listOf(
+                    "LastChatCheck" to "checked",
+                    "LastReply" to "theirs",
+                    "LastGroupActivity" to "last",
+                )) if (!f.has(key) && f.has(old)) f.put(key, f.optLong(old))
+            if (!f.has("mine") && f.str("LastMessageSent").isNotEmpty()) {
+                val iso = f.str("LastMessageSent")
+                val old = iso.toDoubleOrNull()?.let { it.toLong() + 978307200 } ?: parseTime(iso)
+                if (old != null) f.put("mine", old)
+            }
+        }
+
+    fun save(rows: List<JSONObject>) {
+        check(prefs.edit().putString("friends_list", JSONArray(rows).toString()).commit())
+    }
+
+    fun history() = list("run_history")
+
+    fun record(summary: String, results: List<String>) {
+        val h = history()
+        h.add(
+            0,
+            JSONObject()
+                .put("time", now())
+                .put("summary", summary)
+                .put("details", results.joinToString("\n")),
+        )
+        prefs.edit().putString("run_history", JSONArray(h.take(50)).toString()).apply()
+    }
+
+    fun merge(
+        dir: JSONObject,
+        rows: MutableList<JSONObject>,
+        includeRemoved: Boolean = false,
+    ): String {
+        dir.optJSONObject("account")?.let {
+            prefs.edit().putString("profile", it.toString()).apply()
+        }
+        if (!dir.optBoolean("available")) return "Streaks unavailable. Your list is unchanged."
+        var skipped = dir.optInt("skipped")
+        var added = 0
+        val issues = mutableListOf<String>()
+        val changes = prefs.edit()
+        val verified = dir.getJSONArray("friends").rows()
+        for (entry in verified + (dir.optJSONArray("missing")?.rows() ?: emptyList())) {
+            val id = entry.str("id")
+            val user = entry.str("username")
+            if (id.isEmpty() || entry.optLong("end") <= now()) continue
+            val matches =
+                rows.filter {
+                    !it.group &&
+                        (it.peer == id || user.isNotEmpty() && it.handle.equals(user, true))
+                }
+            if (matches.size > 1 || matches.any { it.peer.isNotEmpty() && it.peer != id }) {
+                skipped++
+                continue
+            }
+            var dest = matches.firstOrNull()
+            if (user.isEmpty()) {
+                if (dest == null || entry.str("reason") != "username" || dest.peer != id) {
+                    if (!includeRemoved && prefs.flag("excluded_streak_" + id)) skipped--
+                    else
+                        issues.add(
+                            entry.optInt("days").toString() +
+                                " days · " +
+                                if (entry.str("reason") == "username")
+                                    "Username unavailable. Try again."
+                                else "Conflicting account details."
+                        )
+                    continue
+                }
+                skipped--
+            }
+            if (dest == null) {
+                val byId = "excluded_streak_" + id
+                val byHandle = "excluded_streak_handle_" + user.lowercase()
+                if (!includeRemoved && (prefs.flag(byId) || prefs.flag(byHandle))) continue
+                if (includeRemoved) changes.remove(byId).remove(byHandle)
+                dest = friend(user, entry.str("name"), false)
+                rows.add(dest)
+                added++
+            }
+            if (user.isNotEmpty()) {
+                if (dest.peer == id && !dest.handle.equals(user, true))
+                    dest.put("PreviousUsername", dest.handle)
+                dest.put("Username", user).put("TikTokId", id)
+                if (dest.str("DisplayName").isEmpty()) dest.put("DisplayName", entry.str("name"))
+                if (entry.str("avatar").isNotEmpty()) dest.put("avatar", entry.str("avatar"))
+            }
+            for (k in listOf("days", "active", "end", "until", "remaining")) dest.put(
+                k,
+                entry.opt(k),
+            )
+        }
+        save(rows)
+        if (skipped > issues.size) issues.add("Check saved usernames for conflicting accounts.")
+        changes
+            .putString("import_issues", issues.joinToString("\n"))
+            .putLong("next_import", now() + if (skipped > 0) 300 else 21600)
+            .apply()
+        return (if (added == 0) "Streaks checked" else "Added $added") +
+            if (skipped > 0) " · $skipped need a username or account check" else ""
+    }
+}
+
+object Native {
+    init {
+        System.loadLibrary("bridge")
+    }
+
+    external fun open(cookies: ByteArray): Long
+
+    external fun close(ptr: Long)
+
+    external fun directory(ptr: Long): ByteArray?
+
+    external fun prepare(
+        ptr: Long,
+        name: ByteArray,
+        id: ByteArray,
+        group: Int,
+        midnight: Long,
+    ): ByteArray?
+
+    external fun send(ptr: Long, text: ByteArray): ByteArray?
+
+    external fun restore(ptr: Long, id: Long, end: Long): ByteArray?
+}

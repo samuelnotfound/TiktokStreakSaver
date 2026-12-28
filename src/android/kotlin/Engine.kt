@@ -1,0 +1,276 @@
+package com.jon2g.tiktokstreaksaver
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
+import org.json.JSONObject
+
+class Run(val summary: String, val retry: Boolean = false)
+
+// All syncs are serialized. A read-only refresh can never fall through to a write.
+object Engine {
+    private val worker = Executors.newSingleThreadExecutor()
+    private val main = Handler(Looper.getMainLooper())
+    private val jobs = AtomicInteger()
+    val busy
+        get() = jobs.get() > 0
+
+    @Volatile var progress = ""
+    @Volatile var stop = false
+    var updated: (() -> Unit)? = null
+
+    fun submit(
+        ctx: Context,
+        mode: String,
+        ids: Set<String> = emptySet(),
+        complete: (Run) -> Unit = {},
+    ) {
+        if (Preview.enabled || (busy && mode in listOf(READ, IMPORT))) return
+        val app = ctx.applicationContext
+        jobs.incrementAndGet()
+        worker.execute {
+            stop = false
+            val run =
+                try {
+                    Sync(app, mode, ids).execute()
+                } catch (_: Exception) {
+                    Run("Couldn’t complete the check. See TikTok before retrying.", true)
+                }
+            jobs.decrementAndGet()
+            main.post {
+                progress = run.summary
+                complete(run)
+                updated?.invoke()
+            }
+        }
+    }
+}
+
+private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
+    val db = Store(ctx)
+    val p = db.prefs
+    val rows = db.friends()
+    val read = mode == READ || mode == IMPORT
+    val evening = mode == CHECK
+    val results = mutableListOf<String>()
+    var retry = false
+    var sent = 0
+    var skipped = 0
+    var ptr = 0L
+    val session = cookies()
+
+    fun valid() =
+        !Engine.stop && session != null && cookies() == session && !p.flag("auth_required")
+
+    fun execute(): Run {
+        if (!valid()) return Run("Log in to TikTok")
+        ptr = Native.open(session!!.toByteArray())
+        if (ptr == 0L) return Run("Log in to TikTok")
+        try {
+            var status = ""
+            if (
+                ids.isEmpty() &&
+                    mode != RESTORE &&
+                    (mode == IMPORT || now() >= p.number("next_import"))
+            ) {
+                Engine.progress = "Looking for new streaks…"
+                val json = Native.directory(ptr)?.decodeToString().orEmpty()
+                if (!valid()) return Run("Session changed")
+                if (json == "login") {
+                    p.edit().putBoolean("auth_required", true).apply()
+                    return Run("Log in to TikTok")
+                }
+                status =
+                    if (json.startsWith("{"))
+                        db.merge(JSONObject(json), rows, includeRemoved = mode == IMPORT)
+                    else "Couldn’t refresh streaks. Saved friends kept."
+            }
+            val queue =
+                rows.filter {
+                    (ids.isEmpty() || it.id in ids) &&
+                        (read || it.enabled || mode == RESTORE) &&
+                        (read ||
+                            if (evening) !it.group || p.flag("quiet_groups", true)
+                            else !it.group) &&
+                        (read ||
+                            evening ||
+                            mode == RESTORE ||
+                            !it.sent ||
+                            ids.isEmpty() && p.flag("auto_restore", true))
+                }
+            val ordered =
+                when (p.getString("chat_priority", "mixed")) {
+                    "groups_first" -> queue.sortedByDescending { it.group }
+                    "friends_first" -> queue.sortedBy { it.group }
+                    else -> queue
+                }
+            for ((index, f) in ordered.withIndex()) {
+                if (!valid()) break
+                Engine.progress = "Checking ${index+1} of ${queue.size}"
+                val ok = process(f)
+                if (!ok && !read && !p.flag("skip_unreachable_users", true)) break
+            }
+            if (read)
+                return Run(
+                    if (Engine.stop) "Check stopped" else if (!valid()) "Session ended" else status
+                )
+            val label =
+                when {
+                    Engine.stop -> "Stopped"
+                    mode == RESTORE -> results.lastOrNull() ?: "No eligible streak"
+                    evening -> "Evening check · $sent sent"
+                    else -> "$sent sent · $skipped skipped"
+                }
+            db.record(label, results)
+            return Run(if (evening) (listOf(label) + results).joinToString("\n") else label, retry)
+        } finally {
+            Native.close(ptr)
+        }
+    }
+
+    private fun process(f: JSONObject): Boolean {
+        fun failed(reason: String): Boolean {
+            if (reason == "login") p.edit().putBoolean("auth_required", true).apply()
+            if (!read) {
+                results.add(
+                    f.title +
+                        " · " +
+                        when (reason) {
+                            "unconfirmed" -> "Send unconfirmed. Check TikTok."
+                            "missing" -> "Chat not in inbox"
+                            "account",
+                            "ambiguous",
+                            "duplicate" -> "Couldn’t verify the account"
+                            "login" -> "Log in again"
+                            "incomplete" -> "Couldn’t verify today’s activity"
+                            "rejected" -> "TikTok declined the message"
+                            else -> "Check failed"
+                        }
+                )
+                skipped++
+                if (reason in listOf("incomplete", "network", "missing")) retry = true
+            }
+            return false
+        }
+        val priorEnd = f.optLong("end")
+        val marker = "hold_" + f.id
+        for (pass in 0..1) {
+            val parts =
+                Native.prepare(
+                        ptr,
+                        (if (f.group) f.title else f.handle).toByteArray(),
+                        f.peer.toByteArray(),
+                        if (f.group) 1 else 0,
+                        midnight(),
+                    )
+                    ?.decodeToString()
+                    ?.split('|') ?: return failed("incomplete")
+            if (!valid()) return false
+            if (parts.size != 11 || parts[0] != "ok") return failed(parts[0])
+            if (!f.group) {
+                val peer = parts[1]
+                val user = parts[2]
+                if (
+                    peer.toLongOrNull() == null ||
+                        user.isEmpty() ||
+                        (if (f.peer.isEmpty()) !user.equals(f.handle, true) else f.peer != peer)
+                )
+                    return failed("account")
+                if (
+                    rows.any {
+                        it.id != f.id &&
+                            !it.group &&
+                            (it.peer == peer || it.handle.equals(user, true))
+                    }
+                )
+                    return failed("duplicate")
+                if (!user.equals(f.handle, true)) f.put("PreviousUsername", f.handle)
+                f.put("TikTokId", peer).put("Username", user)
+            }
+            val activity = parts.drop(3).map { it.toLongOrNull() ?: return failed("incomplete") }
+            for ((i, key) in
+                listOf("mine", "theirs", "last", "days", "active", "end", "until", "remaining")
+                    .withIndex()) {
+                if (i >= 3 && activity[3] < 0) continue
+                if (key == "mine" && f.sent && activity[i] < midnight()) continue
+                f.put(key, activity[i])
+            }
+            if (activity[3] < 0) f.remove("remaining")
+            f.put("checked", now())
+            val peerHold =
+                if (f.group) "group_hold_" + f.title.lowercase() else "peer_hold_" + f.peer
+            if (f.sent) p.edit().remove(marker).remove(peerHold).apply()
+            db.save(rows)
+            if (read) return true
+            if (evening && !f.group) {
+                if (f.restorable)
+                    results.add(f.title + " · Restore before " + ctx.stamp(f.optLong("until")))
+                else if (
+                    f.sent && f.optLong("theirs") < midnight() && p.flag("evening_remind", true)
+                )
+                    results.add(f.title + " · Waiting for a reply")
+                return true
+            }
+            if (
+                pass == 0 &&
+                    !evening &&
+                    (mode == RESTORE || p.flag("auto_restore", true)) &&
+                    f.restorable
+            ) {
+                val key = "restore_" + f.peer
+                val end = f.optLong("end")
+                if (mode == RESTORE && end != priorEnd) return failed("account")
+                if (p.number(key) < end && valid() && p.edit().putLong(key, end).commit()) {
+                    val reply = Native.restore(ptr, f.peer.toLong(), end)?.decodeToString()
+                    if (reply in listOf("ineligible", "account", "network", "login"))
+                        p.edit().remove(key).commit()
+                    results.add(
+                        f.title +
+                            if (reply == "ok") " · Streak restored"
+                            else " · Check restore in TikTok"
+                    )
+                    continue
+                }
+            }
+            if (mode == RESTORE) return true
+            if (f.covered) {
+                skipped++
+                return true
+            }
+            if (
+                p.number(marker) >= midnight() ||
+                    p.number(peerHold) >= midnight() ||
+                    p.legacyTime("pending_send_" + f.id) >= midnight()
+            )
+                return failed("unconfirmed")
+            val text =
+                if (p.flag("randomize_normal_messages"))
+                    listOf("Streak 🔥", "Hey!", "🔥", "Keeping our streak alive!", "Daily streak")
+                        .random()
+                else
+                    p.getString("message_text", "Hey! Keeping our streak alive! 🔥")
+                        .orEmpty()
+                        .trim()
+            if (
+                !valid() ||
+                    text.isBlank() ||
+                    !p.edit().putLong(marker, now()).putLong(peerHold, now()).commit()
+            )
+                return failed("incomplete")
+            val reply = Native.send(ptr, text.toByteArray())?.decodeToString() ?: "unconfirmed"
+            if (reply != "ok") {
+                if (reply == "rejected") p.edit().remove(marker).remove(peerHold).commit()
+                return failed(reply)
+            }
+            f.put("mine", now()).put("last", now())
+            db.save(rows)
+            p.edit().remove(marker).remove(peerHold).commit()
+            results.add(f.title + " · Confirmed")
+            sent++
+            return true
+        }
+        return true
+    }
+}
