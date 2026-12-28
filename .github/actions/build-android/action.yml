@@ -18,6 +18,7 @@ runs:
       with:
         distribution: temurin
         java-version: '17'
+    - uses: android-actions/setup-android@v3
     - name: Prepare Kotlin and Android targets
       shell: bash
       run: |
