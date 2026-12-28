@@ -65,6 +65,7 @@ struct OptionsView: View {
             Section {
                 TextField("Streak message", text: $text, axis: .vertical)
                     .lineLimit(3...8).disabled(random)
+                    .listRowSeparator(.hidden)
                 Toggle(isOn: $random) { SettingLabel("Randomize messages", "shuffle") }
                     .settingsRow()
             } header: { Text("Message") } footer: {
@@ -87,7 +88,7 @@ struct OptionsView: View {
 private extension View {
     func settingsRow() -> some View {
         listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
-            .listRowSeparator(.visible, edges: .bottom)
+            .listRowSeparator(.hidden)
     }
 }
 
