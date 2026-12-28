@@ -9,19 +9,13 @@ import org.json.*
 
 fun MainActivity.friends() {
     val rows = store.friends()
-    val streakCount = label("", 15, orange, true)
+    if (!Preview.enabled)
+        rows
+            .filter { !it.group && it.has("profileNext") && now() >= it.optLong("profileNext") }
+            .forEach { requestProfile(store, it) }
     val restores = label("", 15, muted, true)
     val updates = mutableMapOf<String, (JSONObject) -> Unit>()
-    val importButton =
-        textButton("Import from TikTok", R.drawable.ic_import_chats) { refresh(true) }
-            .apply {
-                gravity = Gravity.START or Gravity.CENTER_VERTICAL
-                iconGravity = com.google.android.material.button.MaterialButton.ICON_GRAVITY_START
-                pad(0, 8)
-            }
-    fun updateSummary(current: List<JSONObject>) {
-        importButton.isEnabled = !Engine.busy
-        streakCount.showValue("${current.count { it.live }} streaks")
+    fun updateRestores(current: List<JSONObject>) {
         val quotas =
             current
                 .filterNot { it.group }
@@ -30,29 +24,21 @@ fun MainActivity.friends() {
                 .distinct()
         restores.showValue(quotas.singleOrNull()?.let { "$it restores left" }.orEmpty())
     }
-    updateSummary(rows)
+    updateRestores(rows)
+    body.put(restores, gap = 8)
     updateCheck = {
         val current = store.friends()
         if (current.size != rows.size || current.any { it.id !in updates }) {
             // A directory import added or removed rows.
             draw()
         } else {
-            updateSummary(current)
+            updateRestores(current)
             for (f in current) updates[f.id]?.invoke(f)
         }
     }
-    body.form {
-        put(
-            box(true).apply {
-                minimumHeight = dp(46)
-                put(flame(orange, 19))
-                put(streakCount, 1f, 6)
-                put(restores)
-            }
-        )
-        put(importButton)
-        val issues = p.getString("import_issues", "").orEmpty()
-        if (issues.isNotEmpty())
+    val issues = p.getString("import_issues", "").orEmpty()
+    if (issues.isNotEmpty())
+        body.form {
             action("Review missing streaks") {
                 alert()
                     .setTitle("Streaks to check")
@@ -60,11 +46,11 @@ fun MainActivity.friends() {
                     .setPositiveButton("Done", null)
                     .show()
             }
-    }
+        }
     if (rows.isEmpty()) {
         body.card {
             line("Add a chat", 18, fg, true)
-            note("Tap + for a username or group.")
+            note("Tap + to add a friend or group, or import from TikTok.")
         }
         return
     }
@@ -89,7 +75,7 @@ fun MainActivity.friends() {
             val row =
                 box(true).apply {
                     pad(0, 6)
-                    put(portrait(f.title, f.str("avatar"), 44, f.peer, f.group))
+                    put(portrait(f.title, f.avatar, 44, f.peer, f.group))
                     put(
                         box().apply {
                             put(
@@ -105,7 +91,7 @@ fun MainActivity.friends() {
                                     put(days, gap = 3)
                                 }
                             )
-                            if (!f.group && f.str("DisplayName").isNotEmpty())
+                            if (!f.group && f.displayName.isNotEmpty())
                                 line("@" + f.handle, 14, muted)
                             if (f.str("PreviousUsername").isNotEmpty())
                                 note("Previously @" + f.str("PreviousUsername"))
@@ -259,11 +245,22 @@ fun MainActivity.deleteChat(f: JSONObject) {
     draw()
 }
 
+private val pendingProfiles = mutableSetOf<Pair<String, String>>()
+
+private fun requestProfile(store: Store, row: JSONObject) {
+    val key = row.id to row.handle
+    if (!pendingProfiles.add(key)) return
+    fetchPublicProfile(row.handle) { profile ->
+        pendingProfiles.remove(key)
+        Engine.applyProfile(store, key.first, key.second, profile)
+    }
+}
+
 fun MainActivity.editChat(original: JSONObject?, group: Boolean) {
     val pinned = !original?.peer.isNullOrBlank()
     val input =
         EditText(this).apply {
-            hint = if (group) "Exact group name" else "TikTok username"
+            hint = if (group) "Exact group name" else "Username"
             setText(original?.handle.orEmpty())
             isEnabled = !pinned
             isSingleLine = true
@@ -272,7 +269,7 @@ fun MainActivity.editChat(original: JSONObject?, group: Boolean) {
         }
     val name =
         EditText(this).apply {
-            hint = "Display name (optional)"
+            hint = original?.displayName?.ifBlank { null } ?: "Display name (optional)"
             setText(original?.str("DisplayName").orEmpty())
             isSingleLine = true
             setTextColor(fg)
@@ -283,8 +280,8 @@ fun MainActivity.editChat(original: JSONObject?, group: Boolean) {
         box().apply {
             pad(22, 8)
             put(input)
-            if (!group) put(name)
-            option("Include in daily runs", include) { include = it }
+            if (!group && original != null) put(name)
+            if (original != null || group) option("Include in daily runs", include) { include = it }
             val last = original?.optLong("mine") ?: 0L
             if (last > 0) note("Last message " + stamp(last))
             if (pinned)
@@ -295,7 +292,7 @@ fun MainActivity.editChat(original: JSONObject?, group: Boolean) {
     val dlg =
         alert()
             .setTitle(
-                if (original != null) "Edit chat" else if (group) "Add group" else "Add username"
+                if (original != null) "Edit chat" else if (group) "Add group" else "Add friend"
             )
             .setView(form)
             .setPositiveButton("Save", null)
@@ -323,9 +320,23 @@ fun MainActivity.editChat(original: JSONObject?, group: Boolean) {
             else
                 list.firstOrNull { it.id == original.id && it.peer == original.peer }
                     ?: return@setOnClickListener
-        if (!f.handle.equals(handle, true) && f.peer.isEmpty()) {
-            listOf("mine", "theirs", "last", "checked", "LastMessageSent").forEach { f.remove(it) }
+        val changed = !f.handle.equals(handle, true) && f.peer.isEmpty()
+        if (changed) {
+            listOf(
+                    "mine",
+                    "theirs",
+                    "last",
+                    "checked",
+                    "LastMessageSent",
+                    "publicProfile",
+                    "avatar",
+                )
+                .forEach { f.remove(it) }
         }
+        if (
+            !group && (original == null || changed || f.avatar.isBlank() || f.displayName.isBlank())
+        )
+            f.put("profileNext", 0)
         f.put("IsEnabled", include)
         if (!pinned) f.put("Username", handle)
         f.put("DisplayName", if (group) handle else name.text.toString().trim())

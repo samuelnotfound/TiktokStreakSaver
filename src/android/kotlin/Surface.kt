@@ -17,6 +17,7 @@ import com.google.android.material.materialswitch.MaterialSwitch
 import java.net.URL
 import java.util.concurrent.Executors
 import javax.net.ssl.HttpsURLConnection
+import org.json.JSONObject
 
 private data class Photo(val url: String, val bitmap: Bitmap)
 
@@ -51,34 +52,54 @@ private fun photo(address: String): Bitmap? {
                 .none { url.host == it || url.host.endsWith("." + it) }
     )
         return null
+    val bytes = publicBytes(url) ?: return null
+    val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+    if (opts.outWidth !in 1..8192 || opts.outHeight !in 1..8192) return null
+    opts.inJustDecodeBounds = false
+    opts.inSampleSize = 1
+    while (maxOf(opts.outWidth, opts.outHeight) / opts.inSampleSize > 320) opts.inSampleSize *= 2
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+}
+
+private fun publicBytes(url: URL): ByteArray? {
     val net = url.openConnection() as HttpsURLConnection
     return try {
         net.instanceFollowRedirects = false
         net.readTimeout = 6000
         net.connectTimeout = 6000
+        net.useCaches = false
         if (net.responseCode != 200 || net.contentLength > 4194304) return null
-        val bytes =
-            net.inputStream.use { input ->
-                val stream = java.io.ByteArrayOutputStream()
-                val block = ByteArray(16384)
-                while (true) {
-                    val count = input.read(block)
-                    if (count < 0) break
-                    if (count + stream.size() > 4194304) return null
-                    stream.write(block, 0, count)
-                }
-                stream.toByteArray()
+        net.inputStream.use { input ->
+            val stream = java.io.ByteArrayOutputStream()
+            val block = ByteArray(16384)
+            while (true) {
+                val count = input.read(block)
+                if (count < 0) break
+                if (count + stream.size() > 4194304) return null
+                stream.write(block, 0, count)
             }
-        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
-        if (opts.outWidth !in 1..8192 || opts.outHeight !in 1..8192) return null
-        opts.inJustDecodeBounds = false
-        opts.inSampleSize = 1
-        while (maxOf(opts.outWidth, opts.outHeight) / opts.inSampleSize > 320) opts.inSampleSize *=
-            2
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+            stream.toByteArray()
+        }
     } finally {
         net.disconnect()
+    }
+}
+
+// Public pages and images use a separate connection without the signed-in WebView session.
+fun fetchPublicProfile(username: String, done: (JSONObject?) -> Unit) {
+    if (Preview.enabled || !username.matches(Regex("[a-zA-Z0-9_.]+"))) return
+    val main = Handler(Looper.getMainLooper())
+    downloads.execute {
+        val profile =
+            runCatching {
+                    val html =
+                        publicBytes(URL("https://www.tiktok.com/@$username"))
+                            ?: return@runCatching null
+                    publicUser(html.decodeToString(), username)
+                }
+                .getOrNull()
+        main.post { done(profile) }
     }
 }
 
@@ -226,8 +247,7 @@ open class Surface : AppCompatActivity() {
             insetBottom = 0
             cornerRadius = dp(32)
             pad(16, 12)
-            val ink =
-                if (primary) Color.WHITE else if (title == "Import from TikTok") accent else fg
+            val ink = if (primary) Color.WHITE else fg
             setTextColor(ink)
             backgroundTintList = ColorStateList.valueOf(if (primary) accent else inset)
             rippleColor = ColorStateList.valueOf(if (primary) 0x38ffffff else 0x28888888)

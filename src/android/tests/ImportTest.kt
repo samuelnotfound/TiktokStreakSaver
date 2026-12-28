@@ -34,6 +34,7 @@ private fun memory(): SharedPreferences {
 }
 
 fun main() {
+    checkPublicProfiles()
     check(readOnlyCheck(CHECK, false) && !readOnlyCheck(CHECK, true))
     check(readOnlyCheck(READ, true) && readOnlyCheck(IMPORT, false))
     for (mode in listOf(READ, IMPORT, CHECK)) {
@@ -205,4 +206,42 @@ fun main() {
     println("Missing profile preserves the linked streak and settings.")
     println("Reply labels passed.")
     println("Re-import, saved settings, account checks, daily skips and restore limits passed.")
+}
+
+private fun checkPublicProfiles() {
+    val db = Store(memory())
+    val manual = friend("river", "", false)
+    val chatId = manual.id
+    val group = friend("river", "River group", true)
+    db.save(listOf(manual, group))
+    val html =
+        """<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">
+        {"__DEFAULT_SCOPE__":{"webapp.user-detail":{"userInfo":{"user":{
+          "id":"1234567890123456789","uniqueId":"River","nickname":"River Lee",
+          "avatarThumb":"https://p.tiktokcdn.com/avatar.jpg"
+        }}}}}</script>"""
+    val profile = checkNotNull(publicUser(html, "river"))
+    check(publicUser(html, "other") == null)
+    check(publicUser("bad data", "river") == null)
+    check(!db.updatePublicProfile(group.id, "river", profile))
+    check(db.updatePublicProfile(chatId, "river", profile))
+    fun saved() = db.friends().first()
+    check(saved().title == "River Lee" && saved().avatar.endsWith("avatar.jpg"))
+    check(saved().peer.isEmpty() && saved().enabled && !saved().sent)
+    check(!db.updatePublicProfile(chatId, "river", null))
+    check(saved().title == "River Lee" && saved().avatar.endsWith("avatar.jpg"))
+    check(saved().optLong("profileNext") > now())
+    val custom = saved().put("DisplayName", "Custom").put("IsEnabled", false)
+    db.save(listOf(custom))
+    check(db.updatePublicProfile(chatId, "river", JSONObject(profile.toString()).put("avatar", "")))
+    check(saved().title == "Custom" && !saved().enabled && saved().avatar.endsWith("avatar.jpg"))
+    db.save(listOf(saved().put("TikTokId", "42")))
+    check(!db.updatePublicProfile(chatId, "river", profile))
+    check(saved().avatar.isEmpty() && saved().peer == "42")
+    db.save(listOf(manual.put("Username", "other")))
+    check(!db.updatePublicProfile(chatId, "river", profile))
+    db.save(listOf(friend("river", "", false)))
+    check(!db.updatePublicProfile(chatId, "river", profile))
+    check(saved().title == "@river" && saved().avatar.isEmpty())
+    println("Public display name, avatar, custom labels and stale profile results passed.")
 }

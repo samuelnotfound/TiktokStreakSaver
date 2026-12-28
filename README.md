@@ -37,7 +37,7 @@ On both build pages, look under **Artifacts** after opening a finished build.
 3. In **Settings → Sending → Message**, write your streak message or turn on **Randomize messages**.
 4. Tap **Choose recipients** to pick friends for one run, or **Send now** to check all eligible friends. Both skip yellow streaks. Scheduled runs still check for messages sent today.
 
-Missing a friend? **Import from TikTok** checks again and can bring back streaks you deleted. Importing alone sends nothing.
+Missing a friend? Tap **Friends → + → Import from TikTok** to check again and bring back streaks you deleted. Importing alone sends nothing.
 
 ## Daily automation
 

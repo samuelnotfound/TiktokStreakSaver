@@ -87,8 +87,52 @@ val JSONObject.peer
     get() = str("TikTokId")
 val JSONObject.handle
     get() = str("Username")
+// Public profile data is cosmetic. Only a verified conversation or streak links a peer.
+private val JSONObject.publicProfile
+    get() =
+        optJSONObject("publicProfile")?.takeIf {
+            !group &&
+                handle.equals(it.str("username"), true) &&
+                (peer.isBlank() || peer == it.str("id"))
+        }
+val JSONObject.displayName
+    get() = str("DisplayName").ifBlank { publicProfile?.str("name").orEmpty() }
+val JSONObject.avatar
+    get() = str("avatar").ifBlank { publicProfile?.str("avatar").orEmpty() }
 val JSONObject.title
-    get() = str("DisplayName").ifEmpty { if (group) handle else "@$handle" }
+    get() = displayName.ifEmpty { if (group) handle else "@$handle" }
+
+fun publicUser(html: String, username: String): JSONObject? {
+    val marker = "id=\"__UNIVERSAL_DATA_FOR_REHYDRATION__\""
+    val start = html.indexOf(marker)
+    if (start < 0) return null
+    val body = html.indexOf('>', start + marker.length) + 1
+    val end = html.indexOf("</script>", body)
+    if (body == 0 || end <= body) return null
+    val data = runCatching { JSONObject(html.substring(body, end)) }.getOrNull()
+    val user =
+        data
+            ?.optJSONObject("__DEFAULT_SCOPE__")
+            ?.optJSONObject("webapp.user-detail")
+            ?.optJSONObject("userInfo")
+            ?.optJSONObject("user") ?: return null
+    val id = user.str("id")
+    val handle = user.str("uniqueId").ifBlank { user.str("unique_id") }
+    if ((id.toLongOrNull() ?: 0) <= 0 || !handle.equals(username, true)) return null
+    val name = user.str("nickname").trim().take(128)
+    val avatar =
+        listOf("avatarLarger", "avatarMedium", "avatarThumb", "avatarUrl")
+            .map { user.str(it) }
+            .firstOrNull { it.startsWith("https://") && it.length <= 4096 }
+            .orEmpty()
+    if (name.isEmpty() && avatar.isEmpty()) return null
+    return JSONObject()
+        .put("id", id)
+        .put("username", handle)
+        .put("name", name)
+        .put("avatar", avatar)
+}
+
 val JSONObject.enabled
     get() = optBoolean("IsEnabled", true)
 val JSONObject.live
@@ -193,6 +237,31 @@ class Store(val prefs: SharedPreferences) {
 
     fun save(rows: List<JSONObject>) {
         check(prefs.edit().putString("friends_list", JSONArray(rows).toString()).commit())
+    }
+
+    fun updatePublicProfile(rowId: String, username: String, profile: JSONObject?): Boolean {
+        val rows = friends()
+        val row = rows.firstOrNull { it.id == rowId && !it.group } ?: return false
+        if (!row.handle.equals(username, true)) return false
+        if (
+            profile == null ||
+                !username.equals(profile.str("username"), true) ||
+                (row.peer.isNotEmpty() && row.peer != profile.str("id"))
+        ) {
+            row.put("profileNext", now() + 300)
+            save(rows)
+            return false
+        }
+        val complete = profile.str("avatar").isNotBlank() && profile.str("name").isNotBlank()
+        val previous = row.publicProfile
+        if (previous?.str("id") == profile.str("id")) {
+            for (key in listOf("avatar", "name")) if (profile.str(key).isBlank())
+                profile.put(key, previous.str(key))
+        }
+        row.put("publicProfile", profile)
+        row.put("profileNext", now() + if (complete) 21600 else 300)
+        save(rows)
+        return true
     }
 
     fun pickerIds(selected: Set<String>): Set<String> =

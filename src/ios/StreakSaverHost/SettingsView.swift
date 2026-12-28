@@ -66,7 +66,7 @@ struct OptionsView: View {
                 TextField("Streak message", text: $text, axis: .vertical)
                     .lineLimit(3...8).disabled(random)
                 Toggle(isOn: $random) { SettingLabel("Randomize messages", "shuffle") }
-                    .listRowSeparator(.hidden)
+                    .settingsRow()
             } header: { Text("Message") } footer: {
                 Text("When enabled, each chat gets a message from the built-in list.")
             }
@@ -84,6 +84,13 @@ struct OptionsView: View {
     }
 }
 
+private extension View {
+    func settingsRow() -> some View {
+        listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+            .listRowSeparator(.visible, edges: .bottom)
+    }
+}
+
 private struct SettingLabel: View {
     let title: String
     let icon: String
@@ -94,7 +101,7 @@ private struct SettingLabel: View {
     }
 
     var body: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 10) {
             Image(systemName: icon)
                 .font(.system(size: 19, weight: .medium))
                 .foregroundStyle(Color.streak)
@@ -102,7 +109,6 @@ private struct SettingLabel: View {
                 .accessibilityHidden(true)
             Text(title)
         }
-        .frame(minHeight: 38)
     }
 }
 
@@ -125,7 +131,7 @@ struct SettingsView: View {
                     }
                     Spacer()
                     if store.importing { ProgressView() }
-                }.padding(.vertical, 4).listRowSeparator(.hidden)
+                }.padding(.vertical, 4).settingsRow()
                 if store.signedIn {
                     Button {
                         Task {
@@ -133,28 +139,28 @@ struct SettingsView: View {
                             if store.accountName.isEmpty || store.photo == nil { login = true }
                         }
                     } label: { SettingLabel("Refresh profile", "arrow.clockwise") }
-                    .disabled(store.importing).listRowSeparator(.hidden)
+                    .disabled(store.importing).settingsRow()
                     Button(role: .destructive) { logout = true } label: {
                         SettingLabel("Sign out", "rectangle.portrait.and.arrow.right")
-                    }.listRowSeparator(.hidden)
+                    }.settingsRow()
                 } else {
                     Button { login = true } label: { SettingLabel("Sign in to TikTok", "person.crop.circle") }
-                        .listRowSeparator(.hidden)
+                        .settingsRow()
                 }
             }.disabled(store.running)
             Section {
                 NavigationLink { OptionsView() } label: { SettingLabel("Message", "message") }
-                    .listRowSeparator(.hidden)
+                    .settingsRow()
                 Picker(selection: $store.priority) {
                     Text("Mixed").tag(SharedConstants.chatPriorityMixed)
                     Text("Friends first").tag(SharedConstants.chatPriorityFriendsFirst)
                     Text("Groups first").tag(SharedConstants.chatPriorityGroupsFirst)
                 } label: { SettingLabel("Chat order", "arrow.up.arrow.down") }
-                .listRowSeparator(.hidden)
+                .settingsRow()
                 Toggle(isOn: $store.skipFailures) { SettingLabel("Continue after a failed chat", "forward.end") }
-                    .listRowSeparator(.hidden)
+                    .settingsRow()
                 Toggle(isOn: $store.autoRestore) { SettingLabel("Auto-restore streaks", "arrow.counterclockwise") }
-                    .listRowSeparator(.hidden)
+                    .settingsRow()
             } header: { Text("Sending") } footer: {
                 Text("Auto-restore may use a limited TikTok restore for an eligible friend during a send. Groups are excluded.")
             }
@@ -164,11 +170,11 @@ struct SettingsView: View {
             .onChange(of: store.autoRestore) { _, _ in store.saveOptions() }
             Section {
                 Toggle(isOn: $store.remind) { SettingLabel("Remind me about missing replies", "moon") }
-                    .listRowSeparator(.hidden)
+                    .settingsRow()
                 Toggle(isOn: $store.quietGroups) { SettingLabel("Message quiet groups", "person.2") }
-                    .listRowSeparator(.hidden)
+                    .settingsRow()
                 Button { Task { await store.run(evening: true) } } label: { SettingLabel("Check now", "checkmark.circle") }
-                    .disabled(store.running).listRowSeparator(.hidden)
+                    .disabled(store.running).settingsRow()
             } header: { Text("Evening check") } footer: {
                 Text("Checking now can send to enabled groups with no messages today.")
             }
@@ -176,21 +182,23 @@ struct SettingsView: View {
             .onChange(of: store.quietGroups) { _, _ in store.saveOptions() }
             Section {
                 NavigationLink { ShortcutGuide() } label: { SettingLabel("Daily automation", "clock") }
-                    .listRowSeparator(.hidden)
+                    .settingsRow()
                 NavigationLink {
                     ScrollView { Text(policy).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding() }
                         .navigationTitle("Privacy policy").navigationBarTitleDisplayMode(.inline)
                 } label: { SettingLabel("Privacy policy", "hand.raised") }
-                .listRowSeparator(.hidden)
+                .settingsRow()
                 Link(destination: URL(string: "https://github.com/Jon2G/TiktokStreakSaver")!) {
                     SettingLabel("GitHub", "arrow.up.right.square")
-                }.listRowSeparator(.hidden)
+                }.settingsRow()
                 LabeledContent {
                     Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
                 } label: { SettingLabel("Version", "info.circle") }
-                .listRowSeparator(.hidden)
+                .settingsRow()
             }
         }
+        .environment(\.defaultMinListRowHeight, 44)
+        .listSectionSpacing(.compact)
         .navigationTitle("Settings")
         .confirmationDialog("Sign out of TikTok on this device?", isPresented: $logout, titleVisibility: .visible) {
             Button("Sign out", role: .destructive) {

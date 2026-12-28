@@ -97,30 +97,18 @@ struct FriendsView: View {
     }
     var body: some View {
         List {
-            Section {
-                HStack {
-                    Label("\(store.friends.filter(\.live).count) streaks", systemImage: "flame.fill").foregroundStyle(.orange)
-                    Spacer()
-                    if !summary.isEmpty { Text(summary).foregroundStyle(.secondary) }
-                }.font(.subheadline.bold())
-                Button {
-                    Task { await store.checkActivity(force: true) }
-                } label: {
-                    HStack {
-                        Label("Import from TikTok", systemImage: "arrow.down.circle")
-                        Spacer()
-                        if store.importing || store.checking { ProgressView() }
-                    }
-                }.disabled(store.running || store.importing || store.checking)
-                if !store.importStatus.isEmpty { Text(store.importStatus).font(.footnote).foregroundStyle(.secondary) }
-                if !store.unresolved.isEmpty {
-                    DisclosureGroup("\(store.unresolved.count) to check") {
-                        ForEach(store.unresolved.indices,id: \.self) { i in Text(store.unresolved[i]).font(.footnote) }
+            if !store.importStatus.isEmpty || !store.unresolved.isEmpty {
+                Section {
+                    if !store.importStatus.isEmpty { Text(store.importStatus).font(.footnote).foregroundStyle(.secondary) }
+                    if !store.unresolved.isEmpty {
+                        DisclosureGroup("\(store.unresolved.count) to check") {
+                            ForEach(store.unresolved.indices,id: \.self) { i in Text(store.unresolved[i]).font(.footnote) }
+                        }
                     }
                 }
             }
             if store.friends.isEmpty && !store.importing {
-                ContentUnavailableView("Add a chat", systemImage: "person.badge.plus", description: Text("Tap + for a username or group."))
+                ContentUnavailableView("Add a chat", systemImage: "person.badge.plus", description: Text("Tap + to add a friend or group, or import from TikTok."))
             }
             Section {
                 ForEach(store.friends) { f in
@@ -144,6 +132,8 @@ struct FriendsView: View {
                             .tint(.red).disabled(store.running || store.importing)
                     }
                 }
+            } header: {
+                if !summary.isEmpty { Text(summary).font(.subheadline.bold()).textCase(nil) }
             }
         }
         .navigationTitle("Friends")
@@ -155,10 +145,16 @@ struct FriendsView: View {
             }
         }
         .toolbar {
-            Menu {
-                Button("Add username", systemImage: "person.badge.plus") { editing = FriendConfig(group: false) }
-                Button("Add group", systemImage: "person.2") { editing = FriendConfig(group: true) }
-            } label: { Label("Add chat", systemImage: "plus") }.disabled(store.running)
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if store.importing || store.checking { ProgressView() }
+                Menu {
+                    Button("Add friend", systemImage: "person.badge.plus") { editing = FriendConfig(group: false) }
+                    Button("Add group", systemImage: "person.2") { editing = FriendConfig(group: true) }
+                    Button("Import from TikTok", systemImage: "arrow.down.circle") {
+                        Task { await store.checkActivity(force: true) }
+                    }.disabled(store.importing || store.checking)
+                } label: { Label("Add chat", systemImage: "plus") }.disabled(store.running)
+            }
         }
         .sheet(item: $editing) { EditFriend(friend: $0) }
         .alert("Remove \(removing?.target ?? "chat")?", isPresented: Binding(

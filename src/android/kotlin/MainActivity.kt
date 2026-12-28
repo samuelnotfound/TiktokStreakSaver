@@ -4,6 +4,8 @@ import android.app.*
 import android.content.*
 import android.content.res.ColorStateList
 import android.graphics.*
+import android.graphics.drawable.RippleDrawable
+import android.graphics.drawable.StateListDrawable
 import android.os.*
 import android.view.*
 import android.view.ViewGroup.LayoutParams.*
@@ -20,7 +22,8 @@ class MainActivity : Surface() {
         get() = store.prefs
 
     lateinit var scroll: ScrollView
-    lateinit var root: LinearLayout
+    private lateinit var root: FrameLayout
+    private var tabBar: BottomNavigationView? = null
     lateinit var body: LinearLayout
     var updateCheck: (() -> Unit)? = null
     var tab = 0
@@ -71,7 +74,7 @@ class MainActivity : Surface() {
         closeHistory.isEnabled = state?.getBoolean("history") == true
         onBackPressedDispatcher.addCallback(this, closeHistory)
         root =
-            box().apply {
+            FrameLayout(this).apply {
                 setBackgroundColor(page)
                 fitsSystemWindows = true
             }
@@ -116,7 +119,10 @@ class MainActivity : Surface() {
         if (!force && now() - lastCheck < 30) return
         lastCheck = now()
         Engine.progress = if (force) "Finding streaks…" else ""
-        Engine.submit(this, if (force) IMPORT else READ)
+        if (force) tip(Engine.progress)
+        Engine.submit(this, if (force) IMPORT else READ) { run ->
+            if (force && active && run.summary.isNotBlank()) tip(run.summary)
+        }
         updateCheck?.invoke()
     }
 
@@ -198,6 +204,7 @@ class MainActivity : Surface() {
 
     private fun resetPage() {
         root.removeAllViews()
+        tabBar = null
         root.setBackgroundColor(page)
         scroll =
             ScrollView(this).apply {
@@ -211,15 +218,17 @@ class MainActivity : Surface() {
                 isFocusableInTouchMode = true
             }
         scroll.addView(body, MATCH_PARENT, WRAP_CONTENT)
-        root.addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        root.addView(scroll, MATCH_PARENT, MATCH_PARENT)
     }
 
     fun draw(keep: Boolean = true) {
         updateCheck = null
         val signedIn = loggedIn()
-        // Keep the existing scroll position and navigation when refreshing the same tab.
-        val reuse = keep && signedIn && root.getChildAt(1) is BottomNavigationView
-        if (reuse) body.removeAllViews() else resetPage()
+        // Keep the same bar across page changes so Material can animate the selection.
+        if (signedIn && tabBar != null) {
+            body.removeAllViews()
+            if (!keep) scroll.scrollTo(0, 0)
+        } else resetPage()
         if (!signedIn) {
             clearPhotos()
             tab = 0
@@ -253,7 +262,7 @@ class MainActivity : Surface() {
                         plus.setOnClickListener {
                             if (!ready()) return@setOnClickListener
                             PopupMenu(this@MainActivity, plus).apply {
-                                menu.add("Add username").setOnMenuItemClickListener {
+                                menu.add("Add friend").setOnMenuItemClickListener {
                                     editChat(null, false)
                                     true
                                 }
@@ -261,6 +270,13 @@ class MainActivity : Surface() {
                                     editChat(null, true)
                                     true
                                 }
+                                menu
+                                    .add("Import from TikTok")
+                                    .setIcon(R.drawable.ic_import_chats)
+                                    .setOnMenuItemClickListener {
+                                        if (ready()) refresh(true)
+                                        true
+                                    }
                                 show()
                             }
                         }
@@ -290,8 +306,8 @@ class MainActivity : Surface() {
             tab == 1 -> friends()
             else -> settings()
         }
-        if (!reuse)
-            root.addView(navigation(), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        val bar = tabBar ?: attachTabBar()
+        if (bar.selectedItemId != tab + 1) bar.menu.findItem(tab + 1).isChecked = true
     }
 
     private fun iconButton(
@@ -309,30 +325,82 @@ class MainActivity : Surface() {
             iconSize = dp(24)
         }
 
-    private fun navigation() =
-        BottomNavigationView(this).apply {
-            setBackgroundColor(panel)
-            elevation = 0f
-            labelVisibilityMode = NavigationBarView.LABEL_VISIBILITY_LABELED
-            val colors =
-                ColorStateList(
-                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-                    intArrayOf(accent, muted),
-                )
-            itemIconTintList = colors
-            itemTextColor = colors
-            isItemActiveIndicatorEnabled = true
-            itemActiveIndicatorColor = ColorStateList.valueOf(getColor(R.color.selection))
-            itemActiveIndicatorWidth = dp(64)
-            itemActiveIndicatorHeight = dp(32)
-            tabs.forEachIndexed { i, name -> menu.add(0, i + 1, i, name).setIcon(tabIcons[i]) }
-            selectedItemId = tab + 1
-            setOnItemSelectedListener {
-                val destination = it.itemId - 1
-                if (destination != tab || closeHistory.isEnabled) go(destination)
-                true
-            }
+    private fun attachTabBar(): BottomNavigationView {
+        val gap = dp(16)
+        val bar =
+            object : BottomNavigationView(this@MainActivity) {
+                    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                        val width = minOf(dp(316), MeasureSpec.getSize(widthMeasureSpec))
+                        super.onMeasure(
+                            MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+                            heightMeasureSpec,
+                        )
+                    }
+                }
+                .apply {
+                    background =
+                        shape(panel, 56).apply {
+                            setStroke(1, if (dark) 0x1FFFFFFF else 0x10000000)
+                        }
+                    clipToOutline = true
+                    elevation = dp(5).toFloat()
+                    // The root handles system bars. Keep an even inset around the selected tab.
+                    setOnApplyWindowInsetsListener { _, insets -> insets }
+                    pad(5, 5)
+                    minimumHeight = dp(64)
+                    isItemHorizontalTranslationEnabled = false
+                    itemIconSize = dp(24)
+                    itemPaddingTop = dp(9)
+                    itemPaddingBottom = dp(8)
+                    labelVisibilityMode = NavigationBarView.LABEL_VISIBILITY_LABELED
+                    val checked = intArrayOf(android.R.attr.state_checked)
+                    val normal = intArrayOf()
+                    itemIconTintList =
+                        ColorStateList(arrayOf(checked, normal), intArrayOf(accent, fg))
+                    itemTextColor = ColorStateList.valueOf(fg)
+                    // Paint the whole destination, including its label, in one capsule.
+                    isItemActiveIndicatorEnabled = false
+                    val fill = if (dark) 0xff3b3b42.toInt() else 0xffe5e5e8.toInt()
+                    val selection =
+                        StateListDrawable().apply {
+                            setEnterFadeDuration(110)
+                            setExitFadeDuration(90)
+                            addState(checked, shape(fill, 56))
+                            addState(normal, shape(Color.TRANSPARENT, 56))
+                        }
+                    itemBackground =
+                        RippleDrawable(
+                            ColorStateList.valueOf(if (dark) 0x22ffffff else 0x14000000),
+                            selection,
+                            shape(Color.WHITE, 56),
+                        )
+                    tabs.forEachIndexed { i, name ->
+                        menu.add(0, i + 1, i, name).setIcon(tabIcons[i])
+                    }
+                    selectedItemId = tab + 1
+                    setOnItemSelectedListener {
+                        val destination = it.itemId - 1
+                        if (destination != tab || closeHistory.isEnabled) go(destination)
+                        true
+                    }
+                }
+        // Reserve the measured height so the last row can scroll above the floating bar.
+        bar.addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
+            val clearance = bottom - top + gap + dp(12)
+            if (body.paddingBottom != clearance)
+                body.setPadding(body.paddingLeft, body.paddingTop, body.paddingRight, clearance)
         }
+        val params =
+            FrameLayout.LayoutParams(
+                MATCH_PARENT,
+                WRAP_CONTENT,
+                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
+            )
+        params.setMargins(gap, 0, gap, gap)
+        root.addView(bar, params)
+        tabBar = bar
+        return bar
+    }
 
     fun ready(): Boolean {
         if (Engine.busy) {

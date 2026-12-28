@@ -180,7 +180,7 @@ The [widget](../src/ios/StreakSaverExtension/StreakSaverExtension/StreakWidget.s
 
 | Symptom | What to check |
 | --- | --- |
-| A deleted friend never comes back | Use **Friends → Import from TikTok**. Normal background imports remember exclusions. An ended streak will not be imported as a live one. |
+| A deleted friend never comes back | Use **Friends → + → Import from TikTok**. Normal background imports remember exclusions. An ended streak will not be imported as a live one. |
 | Fewer friends appear than expected | Review missing streaks. Retry a missing username later. For a conflict, check whether another saved row already points to that account. |
 | A flame appears with **Only part of the inbox loaded** | The streak lookup succeeded but the inbox could not verify this conversation. Check the signed-in account and the actual chat in TikTok. Retry the read later. |
 | **Only part of today’s chat loaded** | The chat was found, but the available history was insufficient to check the whole day. Look in TikTok before deciding whether to send manually. |

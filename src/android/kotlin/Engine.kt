@@ -37,6 +37,16 @@ object Engine {
         if (pendingUpdate.compareAndSet(false, true)) main.postDelayed(publish, 550)
     }
 
+    // Apply profile results to the latest saved rows after any sync has finished.
+    fun applyProfile(store: Store, id: String, username: String, profile: JSONObject?) {
+        if (busy) {
+            worker.execute { main.post { applyProfile(store, id, username, profile) } }
+            return
+        }
+        if (!store.prefs.flag("auth_required") && store.updatePublicProfile(id, username, profile))
+            updated?.invoke()
+    }
+
     fun submit(
         ctx: Context,
         mode: String,
