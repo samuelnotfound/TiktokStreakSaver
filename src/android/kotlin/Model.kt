@@ -121,7 +121,7 @@ fun publicUser(html: String, username: String): JSONObject? {
     if ((id.toLongOrNull() ?: 0) <= 0 || !handle.equals(username, true)) return null
     val name = user.str("nickname").trim().take(128)
     val avatar =
-        listOf("avatarLarger", "avatarMedium", "avatarThumb", "avatarUrl")
+        listOf("avatarMedium", "avatarThumb", "avatarLarger", "avatarUrl")
             .map { user.str(it) }
             .firstOrNull { it.startsWith("https://") && it.length <= 4096 }
             .orEmpty()
@@ -239,30 +239,70 @@ class Store(val prefs: SharedPreferences) {
         check(prefs.edit().putString("friends_list", JSONArray(rows).toString()).commit())
     }
 
-    fun updatePublicProfile(rowId: String, username: String, profile: JSONObject?): Boolean {
-        val rows = friends()
-        val row = rows.firstOrNull { it.id == rowId && !it.group } ?: return false
-        if (!row.handle.equals(username, true)) return false
-        if (
-            profile == null ||
-                !username.equals(profile.str("username"), true) ||
-                (row.peer.isNotEmpty() && row.peer != profile.str("id"))
-        ) {
-            row.put("profileNext", now() + 300)
+    fun addChat(handle: String, group: Boolean, enabled: Boolean): Boolean =
+        synchronized(prefs) {
+            val rows = friends()
+            if (rows.any { it.group == group && it.handle.equals(handle, true) }) return false
+            val row = friend(handle, if (group) handle else "", group).put("IsEnabled", enabled)
+            if (!group) row.put("profileNext", 0)
+            rows.add(row)
+            val edit = prefs.edit().putString("friends_list", JSONArray(rows).toString())
+            if (!group) edit.remove("excluded_streak_handle_" + handle.lowercase())
+            edit.apply()
+            true
+        }
+
+    // A running check owns a snapshot. Keep new chats out of that run's queue,
+    // but retain them and any newly downloaded profiles when it writes back.
+    fun saveCheck(rows: List<JSONObject>) =
+        synchronized(prefs) {
+            val byId = rows.associateBy { it.id }
+            val added =
+                friends().filter { saved ->
+                    val current = byId[saved.id]
+                    if (current == null) {
+                        rows.none {
+                            it.group == saved.group && it.handle.equals(saved.handle, true)
+                        }
+                    } else {
+                        if (
+                            current.handle.equals(saved.handle, true) &&
+                                saved.optLong("profileNext") > current.optLong("profileNext")
+                        ) {
+                            current.put("profileNext", saved.optLong("profileNext"))
+                            saved.publicProfile?.let { current.put("publicProfile", it) }
+                        }
+                        false
+                    }
+                }
+            save(rows + added)
+        }
+
+    fun updatePublicProfile(rowId: String, username: String, profile: JSONObject?): Boolean =
+        synchronized(prefs) {
+            val rows = friends()
+            val row = rows.firstOrNull { it.id == rowId && !it.group } ?: return false
+            if (!row.handle.equals(username, true)) return false
+            if (
+                profile == null ||
+                    !username.equals(profile.str("username"), true) ||
+                    (row.peer.isNotEmpty() && row.peer != profile.str("id"))
+            ) {
+                row.put("profileNext", now() + 300)
+                save(rows)
+                return false
+            }
+            val complete = profile.str("avatar").isNotBlank() && profile.str("name").isNotBlank()
+            val previous = row.publicProfile
+            if (previous?.str("id") == profile.str("id")) {
+                for (key in listOf("avatar", "name")) if (profile.str(key).isBlank())
+                    profile.put(key, previous.str(key))
+            }
+            row.put("publicProfile", profile)
+            row.put("profileNext", now() + if (complete) 21600 else 300)
             save(rows)
-            return false
+            true
         }
-        val complete = profile.str("avatar").isNotBlank() && profile.str("name").isNotBlank()
-        val previous = row.publicProfile
-        if (previous?.str("id") == profile.str("id")) {
-            for (key in listOf("avatar", "name")) if (profile.str(key).isBlank())
-                profile.put(key, previous.str(key))
-        }
-        row.put("publicProfile", profile)
-        row.put("profileNext", now() + if (complete) 21600 else 300)
-        save(rows)
-        return true
-    }
 
     fun pickerIds(selected: Set<String>): Set<String> =
         friends().filter { it.id in selected && it.inRecipientPicker }.map { it.id }.toSet()
@@ -309,7 +349,7 @@ class Store(val prefs: SharedPreferences) {
                 fresh.opt(key),
             )
         }
-        save(rows)
+        saveCheck(rows)
     }
 
     fun merge(
@@ -385,7 +425,7 @@ class Store(val prefs: SharedPreferences) {
                 entry.opt(k),
             )
         }
-        save(rows)
+        saveCheck(rows)
         if (skipped > issues.size) issues.add("Check saved usernames for conflicting accounts.")
         changes
             .putString("import_issues", issues.joinToString("\n"))

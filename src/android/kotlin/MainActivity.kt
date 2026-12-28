@@ -4,16 +4,13 @@ import android.app.*
 import android.content.*
 import android.content.res.ColorStateList
 import android.graphics.*
-import android.graphics.drawable.RippleDrawable
-import android.graphics.drawable.StateListDrawable
 import android.os.*
 import android.view.*
 import android.view.ViewGroup.LayoutParams.*
 import android.webkit.*
 import android.widget.*
 import androidx.activity.OnBackPressedCallback
-import com.google.android.material.bottomnavigation.BottomNavigationView
-import com.google.android.material.navigation.NavigationBarView
+import com.google.android.material.button.MaterialButton
 import org.json.JSONObject
 
 class MainActivity : Surface() {
@@ -23,9 +20,12 @@ class MainActivity : Surface() {
 
     lateinit var scroll: ScrollView
     private lateinit var root: FrameLayout
-    private var tabBar: BottomNavigationView? = null
+    private var tabBar: LinearLayout? = null
     lateinit var body: LinearLayout
     var updateCheck: (() -> Unit)? = null
+    var updateImportItem: (() -> Unit)? = null
+    private var checking: ProgressBar? = null
+    private var visibleProfile: String? = null
     var tab = 0
     private val tabs = listOf("Home", "Friends", "Settings")
     private val tabIcons =
@@ -100,9 +100,14 @@ class MainActivity : Surface() {
         active = true
         Schedule.arm(this)
         Engine.updated = {
-            if (Engine.refreshing || currentFocus is EditText) updateCheck?.invoke() else draw()
+            updateImportItem?.invoke()
+            val profileChanged = visibleProfile?.let { it != p.getString("profile", "{}") } == true
+            if (currentFocus is EditText || (Engine.refreshing && !profileChanged))
+                updateCheck?.invoke()
+            else draw()
         }
         draw()
+        if (tabBar != null) preloadPhotos(store)
         refresh()
         root.postDelayed(ticker, 30000)
     }
@@ -119,10 +124,11 @@ class MainActivity : Surface() {
         if (!force && now() - lastCheck < 30) return
         lastCheck = now()
         Engine.progress = if (force) "Finding streaks…" else ""
-        if (force) tip(Engine.progress)
         Engine.submit(this, if (force) IMPORT else READ) { run ->
             if (force && active && run.summary.isNotBlank()) tip(run.summary)
         }
+        checking?.visibility = View.VISIBLE
+        updateImportItem?.invoke()
         updateCheck?.invoke()
     }
 
@@ -223,8 +229,10 @@ class MainActivity : Surface() {
 
     fun draw(keep: Boolean = true) {
         updateCheck = null
+        checking = null
+        visibleProfile = null
         val signedIn = loggedIn()
-        // Keep the same bar across page changes so Material can animate the selection.
+        // Keep the tab buttons attached across page changes.
         if (signedIn && tabBar != null) {
             body.removeAllViews()
             if (!keep) scroll.scrollTo(0, 0)
@@ -253,34 +261,15 @@ class MainActivity : Surface() {
                         if (showingHistory) 10 else 0,
                     )
                     if (tab == 1) {
-                        val plus =
-                            iconButton(R.drawable.ic_add, "Add chat") {}
-                                .apply {
-                                    iconTint = ColorStateList.valueOf(accent)
-                                    backgroundTintList = ColorStateList.valueOf(panel)
-                                }
-                        plus.setOnClickListener {
-                            if (!ready()) return@setOnClickListener
-                            PopupMenu(this@MainActivity, plus).apply {
-                                menu.add("Add friend").setOnMenuItemClickListener {
-                                    editChat(null, false)
-                                    true
-                                }
-                                menu.add("Add group").setOnMenuItemClickListener {
-                                    editChat(null, true)
-                                    true
-                                }
-                                menu
-                                    .add("Import from TikTok")
-                                    .setIcon(R.drawable.ic_import_chats)
-                                    .setOnMenuItemClickListener {
-                                        if (ready()) refresh(true)
-                                        true
-                                    }
-                                show()
+                        val indicator =
+                            ProgressBar(context).apply {
+                                indeterminateTintList = ColorStateList.valueOf(muted)
+                                contentDescription = "Refreshing friends"
+                                visibility = if (Engine.refreshing) View.VISIBLE else View.GONE
                             }
-                        }
-                        put(plus)
+                        checking = indicator
+                        addView(indicator, dp(18), dp(18))
+                        put(addChatButton(), gap = 8)
                     }
                     if (showingHistory && store.history().isNotEmpty())
                         put(
@@ -307,7 +296,7 @@ class MainActivity : Surface() {
             else -> settings()
         }
         val bar = tabBar ?: attachTabBar()
-        if (bar.selectedItemId != tab + 1) bar.menu.findItem(tab + 1).isChecked = true
+        tabs.indices.forEach { bar.getChildAt(it).isSelected = it == tab }
     }
 
     private fun iconButton(
@@ -325,10 +314,10 @@ class MainActivity : Surface() {
             iconSize = dp(24)
         }
 
-    private fun attachTabBar(): BottomNavigationView {
+    private fun attachTabBar(): LinearLayout {
         val gap = dp(16)
         val bar =
-            object : BottomNavigationView(this@MainActivity) {
+            object : LinearLayout(this@MainActivity) {
                     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
                         val width = minOf(dp(352), MeasureSpec.getSize(widthMeasureSpec))
                         super.onMeasure(
@@ -338,50 +327,39 @@ class MainActivity : Surface() {
                     }
                 }
                 .apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
                     background =
-                        shape(if (dark) 0xff111113.toInt() else panel, 56).apply {
+                        shape(if (dark) 0xff151518.toInt() else panel, 56).apply {
                             setStroke(maxOf(1, dp(1) / 2), if (dark) 0x18FFFFFF else 0x10000000)
                         }
                     clipToOutline = true
                     elevation = dp(5).toFloat()
-                    // The root handles system bars. Leave room for the curved ends of the bar.
-                    setOnApplyWindowInsetsListener { _, insets -> insets }
-                    pad(10, 5)
-                    val extraScale = (resources.configuration.fontScale - 1f).coerceAtLeast(0f)
-                    minimumHeight = dp(52) + (dp(16) * extraScale).toInt()
-                    isItemHorizontalTranslationEnabled = false
-                    itemIconSize = dp(24)
-                    itemPaddingTop = dp(5)
-                    itemPaddingBottom = dp(5)
-                    labelVisibilityMode = NavigationBarView.LABEL_VISIBILITY_LABELED
-                    val checked = intArrayOf(android.R.attr.state_checked)
-                    val normal = intArrayOf()
-                    val states = arrayOf(checked, normal)
-                    itemIconTintList = ColorStateList(states, intArrayOf(Color.WHITE, fg))
-                    itemTextColor = ColorStateList(states, intArrayOf(Color.WHITE, muted))
-                    // Paint the whole destination, including its label, in one capsule.
-                    isItemActiveIndicatorEnabled = false
-                    val selection =
-                        StateListDrawable().apply {
-                            setEnterFadeDuration(110)
-                            setExitFadeDuration(90)
-                            addState(checked, shape(accent, 56))
-                            addState(normal, shape(Color.TRANSPARENT, 56))
-                        }
-                    itemBackground =
-                        RippleDrawable(
-                            ColorStateList.valueOf(if (dark) 0x22ffffff else 0x14000000),
-                            selection,
-                            shape(Color.WHITE, 56),
-                        )
-                    tabs.forEachIndexed { i, name ->
-                        menu.add(0, i + 1, i, name).setIcon(tabIcons[i])
-                    }
-                    selectedItemId = tab + 1
-                    setOnItemSelectedListener {
-                        val destination = it.itemId - 1
-                        if (destination != tab || closeHistory.isEnabled) go(destination)
-                        true
+                    // Equal insets keep the inner and outer curves concentric at both ends.
+                    pad(4, 4)
+                    val states = arrayOf(intArrayOf(android.R.attr.state_selected), intArrayOf())
+                    val ink = ColorStateList(states, intArrayOf(accent, muted))
+                    val fill = ColorStateList(states, intArrayOf(inset, Color.TRANSPARENT))
+                    tabs.forEachIndexed { index, name ->
+                        val button =
+                            pill(name, iconRes = tabIcons[index]) {
+                                    if (index != tab || closeHistory.isEnabled) go(index)
+                                }
+                                .apply {
+                                    iconGravity = MaterialButton.ICON_GRAVITY_TEXT_TOP
+                                    iconSize = dp(22)
+                                    iconPadding = dp(2)
+                                    iconTint = ink
+                                    setTextColor(ink)
+                                    textSize = 12f
+                                    includeFontPadding = false
+                                    backgroundTintList = fill
+                                    stateListAnimator = null
+                                    minHeight = dp(52)
+                                    pad(2, 5)
+                                    isSelected = index == tab
+                                }
+                        addView(button, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
                     }
                 }
         // Reserve the measured height so the last row can scroll above the floating bar.
@@ -438,7 +416,9 @@ class MainActivity : Surface() {
 
     fun profileRow(home: Boolean) =
         box(true).apply {
-            val account = JSONObject(p.getString("profile", "{}") ?: "{}")
+            val profile = p.getString("profile", "{}") ?: "{}"
+            visibleProfile = profile
+            val account = JSONObject(profile)
             val user = account.str("username").trimStart('@')
             val name = account.str("name")
             val title =

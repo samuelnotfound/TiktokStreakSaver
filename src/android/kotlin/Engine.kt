@@ -37,12 +37,16 @@ object Engine {
         if (pendingUpdate.compareAndSet(false, true)) main.postDelayed(publish, 550)
     }
 
-    // Apply profile results to the latest saved rows after any sync has finished.
-    fun applyProfile(store: Store, id: String, username: String, profile: JSONObject?) {
-        if (busy) {
-            worker.execute { main.post { applyProfile(store, id, username, profile) } }
-            return
+    fun directoryReady(store: Store) {
+        main.post {
+            if (updated == null || store.prefs.flag("auth_required")) return@post
+            preloadPhotos(store)
+            updated?.invoke()
         }
+    }
+
+    // The store merges profile changes with any check already in progress.
+    fun applyProfile(store: Store, id: String, username: String, profile: JSONObject?) {
         if (!store.prefs.flag("auth_required") && store.updatePublicProfile(id, username, profile))
             updated?.invoke()
     }
@@ -140,7 +144,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                     if (json.startsWith("{"))
                         db.merge(JSONObject(json), rows, includeRemoved = mode == IMPORT)
                     else "Couldn’t refresh streaks. Saved friends kept."
-                if (read) Engine.showPartialResults()
+                if (read) Engine.directoryReady(db)
             }
             val queue =
                 rows.filter {
@@ -238,7 +242,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                         else -> "Chat didn’t load"
                     },
                 )
-                db.save(rows)
+                db.saveCheck(rows)
             } else {
                 val delivery = DeliveryOutcome.failure(reason, submitted)
                 val checking = mode == RESTORE || (evening && !f.group)
@@ -326,7 +330,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
             val peerHold =
                 if (f.group) "group_hold_" + f.title.lowercase() else "peer_hold_" + f.peer
             if (f.sent) p.edit().remove(marker).remove(peerHold).apply()
-            db.save(rows)
+            db.saveCheck(rows)
             if (read) return true
             if (evening && !f.group) {
                 if (f.restorable)
@@ -389,7 +393,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                 return failed(reply, submitted = true)
             }
             f.put("mine", now()).put("last", now())
-            db.save(rows)
+            db.saveCheck(rows)
             p.edit().remove(marker).remove(peerHold).commit()
             results.add(f.title + " · Confirmed")
             outcomes.add(DeliveryOutcome.CONFIRMED)

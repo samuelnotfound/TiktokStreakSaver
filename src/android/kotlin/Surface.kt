@@ -33,7 +33,50 @@ fun clearPhotos() {
     loading.clear()
 }
 
-private val downloads = Executors.newFixedThreadPool(3)
+private val downloads = Executors.newFixedThreadPool(4)
+private val profileLookups = Executors.newFixedThreadPool(2)
+
+// Keep profile page requests from occupying the slots used to decode visible photos.
+fun preloadPhotos(store: Store) {
+    if (Preview.enabled || store.prefs.flag("auth_required")) return
+    val account = JSONObject(store.prefs.getString("profile", "{}") ?: "{}")
+    loadPhoto(account.str("avatar"), account.str("id"))
+    store
+        .friends()
+        .asSequence()
+        .filterNot { it.group }
+        .take(8)
+        .forEach { loadPhoto(it.avatar, it.peer) }
+}
+
+private fun loadPhoto(address: String, peerId: String, view: ImageView? = null) {
+    if (Preview.enabled || (peerId.isEmpty() && address.isEmpty())) return
+    // A new CDN URL can still identify the same person. Keep their last decoded image visible.
+    val key = if (peerId.isNotEmpty()) "id:$peerId" else "url:$address"
+    val cached = photos.get(key)
+    if (cached != null) view?.setImageBitmap(cached.bitmap)
+    if (address.isBlank() || cached?.url == address) return
+    val pending = loading[key]
+    if (pending?.url == address) {
+        if (view != null) pending.targets[view] = true
+        return
+    }
+    val fetch = Fetch(address)
+    if (view != null) fetch.targets[view] = true
+    loading[key] = fetch
+    val main = Handler(Looper.getMainLooper())
+    downloads.execute {
+        val bitmap = runCatching { photo(address) }.getOrNull()
+        main.post {
+            if (loading[key] !== fetch) return@post
+            loading.remove(key)
+            if (bitmap != null) {
+                photos.put(key, Photo(address, bitmap))
+                fetch.targets.keys.forEach { it.setImageBitmap(bitmap) }
+            }
+        }
+    }
+}
 
 private fun photo(address: String): Bitmap? {
     val url = URL(address)
@@ -90,7 +133,7 @@ private fun publicBytes(url: URL): ByteArray? {
 fun fetchPublicProfile(username: String, done: (JSONObject?) -> Unit) {
     if (Preview.enabled || !username.matches(Regex("[a-zA-Z0-9_.]+"))) return
     val main = Handler(Looper.getMainLooper())
-    downloads.execute {
+    profileLookups.execute {
         val profile =
             runCatching {
                     val html =
@@ -347,34 +390,9 @@ open class Surface : AppCompatActivity() {
                 )
             }
             if (group || Preview.enabled || (peerId.isEmpty() && address.isEmpty())) return@apply
-            // A new CDN URL can still identify the same person. Keep the old
-            // image visible until a replacement has actually decoded.
-            val key = if (peerId.isNotEmpty()) "id:$peerId" else "url:$address"
-            val cached = photos.get(key)
             val view = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
             addView(view, params)
-            if (cached != null) view.setImageBitmap(cached.bitmap)
-            if (address.isBlank() || cached?.url == address) return@apply
-            val pending = loading[key]
-            if (pending?.url == address) {
-                pending.targets[view] = true
-                return@apply
-            }
-            val fetch = Fetch(address)
-            fetch.targets[view] = true
-            loading[key] = fetch
-            val main = Handler(Looper.getMainLooper())
-            downloads.execute {
-                val bitmap = runCatching { photo(address) }.getOrNull()
-                main.post {
-                    if (loading[key] !== fetch) return@post
-                    loading.remove(key)
-                    if (bitmap != null) {
-                        photos.put(key, Photo(address, bitmap))
-                        fetch.targets.keys.forEach { it.setImageBitmap(bitmap) }
-                    }
-                }
-            }
+            loadPhoto(address, peerId, view)
         }
 
     fun symbol(icon: Int, color: Int, size: Int) =

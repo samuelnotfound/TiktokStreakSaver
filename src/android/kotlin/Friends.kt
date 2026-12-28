@@ -1,11 +1,86 @@
 package com.jon2g.tiktokstreaksaver
 
 import android.app.AlertDialog
+import android.content.res.ColorStateList
+import android.graphics.drawable.InsetDrawable
+import android.graphics.drawable.RippleDrawable
 import android.text.TextUtils
 import android.view.*
 import android.widget.*
 import kotlin.math.abs
 import org.json.*
+
+fun MainActivity.addChatButton() =
+    ImageButton(this, null, 0).apply {
+        contentDescription = "Add chat"
+        setImageResource(R.drawable.ic_add)
+        setColorFilter(accent)
+        scaleType = ImageView.ScaleType.CENTER
+        minimumWidth = dp(48)
+        minimumHeight = dp(48)
+        val circle =
+            shape(panel, 20).apply {
+                setStroke(maxOf(1, dp(1) / 2), if (dark) 0x20ffffff else 0x12000000)
+            }
+        background =
+            InsetDrawable(RippleDrawable(ColorStateList.valueOf(0x23888888), circle, null), dp(4))
+        setOnClickListener { showAddMenu(it) }
+    }
+
+private fun MainActivity.showAddMenu(anchor: View) {
+    val list =
+        box().apply {
+            pad(5, 5)
+            minimumWidth = dp(224)
+        }
+    val popup =
+        PopupWindow(
+                list,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                true,
+            )
+            .apply {
+                setBackgroundDrawable(
+                    shape(panel, 22).apply {
+                        setStroke(maxOf(1, dp(1) / 2), if (dark) 0x20ffffff else 0x12000000)
+                    }
+                )
+                elevation = dp(10).toFloat()
+                isOutsideTouchable = true
+                inputMethodMode = PopupWindow.INPUT_METHOD_NOT_NEEDED
+            }
+    fun item(title: String, icon: Int, action: () -> Unit): View {
+        val row =
+            box(true).apply {
+                minimumHeight = dp(48)
+                pad(13, 6)
+                put(label(title, 16), 1f)
+                put(symbol(icon, fg, 21), gap = 18)
+                press {
+                    popup.dismiss()
+                    action()
+                }
+            }
+        list.put(row)
+        return row
+    }
+    item("Add friend", R.drawable.ic_add_friend) { editChat(null, false) }
+    item("Add group", R.drawable.ic_friends) { editChat(null, true) }
+    val importRow = item("Import from TikTok", R.drawable.ic_import_chats) { refresh(true) }
+    updateImportItem = {
+        importRow.isEnabled = !Engine.busy
+        importRow.alpha = if (importRow.isEnabled) 1f else 0.45f
+    }
+    updateImportItem?.invoke()
+    popup.setOnDismissListener { updateImportItem = null }
+    popup.showAsDropDown(
+        anchor,
+        if (anchor.layoutDirection == View.LAYOUT_DIRECTION_RTL) dp(4) else -dp(4),
+        dp(3),
+        Gravity.END,
+    )
+}
 
 fun MainActivity.friends() {
     val rows = store.friends()
@@ -28,8 +103,19 @@ fun MainActivity.friends() {
     body.put(restores, gap = 8)
     updateCheck = {
         val current = store.friends()
-        if (current.size != rows.size || current.any { it.id !in updates }) {
-            // A directory import added or removed rows.
+        if (
+            current.size != rows.size ||
+                current.indices.any { i ->
+                    val old = rows[i]
+                    val fresh = current[i]
+                    old.id != fresh.id ||
+                        old.title != fresh.title ||
+                        old.avatar != fresh.avatar ||
+                        old.handle != fresh.handle ||
+                        old.peer != fresh.peer
+                }
+        ) {
+            // Render imported names and photos without waiting for the last chat check.
             draw()
         } else {
             updateRestores(current)
@@ -300,26 +386,31 @@ fun MainActivity.editChat(original: JSONObject?, group: Boolean) {
     if (original != null) dlg.setNeutralButton("Delete") { _, _ -> remove(original) }
     val shown = dlg.show()
     shown.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-        if (!ready()) return@setOnClickListener
+        if (original != null && !ready()) return@setOnClickListener
         val handle = input.text.toString().trim().let { if (group) it else it.trimStart('@') }
         if (handle.isEmpty() || !group && !handle.matches(Regex("[a-zA-Z0-9_.]+"))) {
             input.error = "Enter a valid name"
             return@setOnClickListener
         }
+        if (original == null) {
+            if (!store.addChat(handle, group, include)) {
+                input.error = "Already in Friends"
+                return@setOnClickListener
+            }
+            shown.dismiss()
+            draw()
+            return@setOnClickListener
+        }
         val list = store.friends()
         if (
-            list.any {
-                it.id != original?.id && it.group == group && it.handle.equals(handle, true)
-            }
+            list.any { it.id != original.id && it.group == group && it.handle.equals(handle, true) }
         ) {
             input.error = "Already in Friends"
             return@setOnClickListener
         }
         val f =
-            if (original == null) friend(handle, "", group).also { list.add(it) }
-            else
-                list.firstOrNull { it.id == original.id && it.peer == original.peer }
-                    ?: return@setOnClickListener
+            list.firstOrNull { it.id == original.id && it.peer == original.peer }
+                ?: return@setOnClickListener
         val changed = !f.handle.equals(handle, true) && f.peer.isEmpty()
         if (changed) {
             listOf(
@@ -333,9 +424,7 @@ fun MainActivity.editChat(original: JSONObject?, group: Boolean) {
                 )
                 .forEach { f.remove(it) }
         }
-        if (
-            !group && (original == null || changed || f.avatar.isBlank() || f.displayName.isBlank())
-        )
+        if (!group && (changed || f.avatar.isBlank() || f.displayName.isBlank()))
             f.put("profileNext", 0)
         f.put("IsEnabled", include)
         if (!pinned) f.put("Username", handle)

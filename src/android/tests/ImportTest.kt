@@ -35,6 +35,7 @@ private fun memory(): SharedPreferences {
 
 fun main() {
     checkPublicProfiles()
+    checkAddDuringRefresh()
     check(readOnlyCheck(CHECK, false) && !readOnlyCheck(CHECK, true))
     check(readOnlyCheck(READ, true) && readOnlyCheck(IMPORT, false))
     for (mode in listOf(READ, IMPORT, CHECK)) {
@@ -206,6 +207,42 @@ fun main() {
     println("Missing profile preserves the linked streak and settings.")
     println("Reply labels passed.")
     println("Re-import, saved settings, account checks, daily skips and restore limits passed.")
+}
+
+private fun checkAddDuringRefresh() {
+    val prefs = memory()
+    val ui = Store(prefs)
+    val worker = Store(prefs)
+    val running = worker.friends()
+    check(ui.addChat("river", false, true))
+    check(!ui.addChat("RIVER", false, true))
+    check(ui.addChat("river", true, false))
+    worker.saveCheck(running)
+    check(running.isEmpty())
+    val next = worker.friends()
+    check(next.size == 2 && next.first().enabled && next.last().group && !next.last().enabled)
+    val row = next.first()
+    val photo =
+        JSONObject()
+            .put("username", "river")
+            .put("id", "12")
+            .put("name", "River")
+            .put("avatar", "https://p.tiktokcdn.com/12.jpg")
+    check(ui.updatePublicProfile(row.id, row.handle, photo))
+    row.put("days", 14).put("TikTokId", "12")
+    worker.saveCheck(next)
+    val updated = ui.friends().first()
+    check(
+        updated.title == "River" &&
+            updated.avatar.endsWith("12.jpg") &&
+            updated.optInt("days") == 14
+    )
+    val importing = worker.friends()
+    check(ui.addChat("alex", false, true))
+    importing.add(friend("Alex", "Alex", false).put("TikTokId", "13"))
+    worker.saveCheck(importing)
+    check(ui.friends().single { it.handle.equals("alex", true) }.peer == "13")
+    println("New chats and profile photos survive in-progress checks without duplicates.")
 }
 
 private fun checkPublicProfiles() {
