@@ -9,6 +9,19 @@ extension FriendConfig: Identifiable {
     }
 }
 
+final class FriendPhoto {
+    let image: UIImage
+    let id: String
+    let url: URL
+    let revision: Int
+    init(image: UIImage, id: String, url: URL, revision: Int) {
+        self.image = image
+        self.id = id
+        self.url = url
+        self.revision = revision
+    }
+}
+
 @MainActor
 final class StreakStore: ObservableObject {
     static let shared = StreakStore()
@@ -27,15 +40,17 @@ final class StreakStore: ObservableObject {
     var nextImport = Date.distantPast
     @Published var photo = AccountProfile.photo
     // Only reuse a photo for the same TikTok ID within this login.
-    let friendPhotos: NSCache<NSString, UIImage> = {
-        let cache = NSCache<NSString, UIImage>()
+    let friendPhotos: NSCache<NSString, FriendPhoto> = {
+        let cache = NSCache<NSString, FriendPhoto>()
         cache.totalCostLimit = 8 * 1024 * 1024
         return cache
     }()
     @Published var photoRevision = 0
     @Published var friends = SharedSettings.shared.getFriends()
     @Published var history = SharedSettings.shared.getRunHistory()
-    @Published var signedIn = LoginSession.cookies != nil && !SharedSettings.shared.getBool(SharedConstants.authRequiredKey)
+    @Published var signedIn = LoginSession.cookies != nil && !SharedSettings.shared.getBool(SharedConstants.authRequiredKey) {
+        didSet { if !signedIn { friendPhotos.removeAllObjects() } }
+    }
     @Published var message = SharedSettings.shared.getMessageText()
     @Published var randomize = SharedSettings.shared.getRandomizeMessages()
     @Published var skipFailures = SharedSettings.shared.getSkipUnreachable()
@@ -74,7 +89,7 @@ final class StreakStore: ObservableObject {
         WidgetCenter.shared.reloadAllTimelines()
         if !running && PendingStreakRun.consume() { Task { await run(scheduled: true) } }
         else if signedIn { Task { await checkActivity() } }
-        else { friendPhotos.removeAllObjects(); nextImport = .distantPast; importStatus = ""; unresolved = [] }
+        else { nextImport = .distantPast; importStatus = ""; unresolved = [] }
     }
 
     func run(only: Set<String>? = nil, evening: Bool = false, inspect: Bool = false, scheduled: Bool = false) async {

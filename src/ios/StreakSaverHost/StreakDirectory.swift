@@ -30,7 +30,7 @@ extension StreakStore {
             guard signedIn, LoginSession.cookies == session else { return }
             nextImport = Date().addingTimeInterval(300)
             if let account = directory?.account {
-                await AccountProfile.update(username: account.username, nickname: account.name,
+                await AccountProfile.update(id: account.id, username: account.username, nickname: account.name,
                                             avatar: account.avatar, session: session)
                 guard signedIn, LoginSession.cookies == session else { return }
                 accountName = AccountProfile.name

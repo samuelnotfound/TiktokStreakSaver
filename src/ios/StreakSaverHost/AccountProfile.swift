@@ -8,6 +8,7 @@ import SwiftUI
     static var displayName: String { SharedSettings.shared.getString("account_display_name") }
 
     static func clear() {
+        SharedSettings.shared.setString("account_id", "")
         SharedSettings.shared.setString("account_display_name", "")
         try? FileManager.default.removeItem(at: file)
         SharedSettings.shared.setString("account_handle", "")
@@ -21,9 +22,11 @@ import SwiftUI
         return url
     }
 
-    static func update(username: String, nickname: String, avatar: String, session: String) async {
+    static func update(id: String, username: String, nickname: String, avatar: String, session: String) async {
         guard LoginSession.cookies == session, !username.isEmpty else { return }
-        if name.lowercased() != "@" + username.lowercased() { clear() }
+        let previous = SharedSettings.shared.getString("account_id")
+        if previous.isEmpty ? name.lowercased() != "@" + username.lowercased() : previous != id { clear() }
+        SharedSettings.shared.setString("account_id", id)
         SharedSettings.shared.setString("account_handle", "@" + username)
         if !nickname.isEmpty { SharedSettings.shared.setString("account_display_name", nickname) }
         guard let url = photoURL(avatar) else { return }

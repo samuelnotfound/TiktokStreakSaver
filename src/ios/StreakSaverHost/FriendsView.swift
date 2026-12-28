@@ -3,7 +3,13 @@ import SwiftUI
 struct FriendLabel: View {
     @EnvironmentObject private var store: StreakStore
     let friend: FriendConfig
-    @State private var image: UIImage?
+    @State private var loaded: FriendPhoto?
+    private var image: UIImage? {
+        guard !friend.isGroup, let id = friend.tikTokID, !id.isEmpty else { return nil }
+        // SwiftUI recreates rows on tab changes. Read the cache in the first frame.
+        if let loaded, loaded.id == id { return loaded.image }
+        return store.friendPhotos.object(forKey: id as NSString)?.image
+    }
     var body: some View {
         HStack(spacing: 12) {
             let name = friend.displayName.isEmpty ? friend.username : friend.displayName
@@ -42,10 +48,14 @@ struct FriendLabel: View {
         }
     }
     @MainActor private func loadPhoto() async {
-        guard !friend.isGroup, let id = friend.tikTokID, !id.isEmpty else { image = nil; return }
+        guard !friend.isGroup, let id = friend.tikTokID, !id.isEmpty else { return }
         let key = id as NSString
-        image = store.friendPhotos.object(forKey: key)
         guard let url = AccountProfile.photoURL(friend.avatar ?? "") else { return }
+        let revision = store.photoRevision
+        if let cached = store.friendPhotos.object(forKey: key), cached.url == url, cached.revision == revision {
+            loaded = cached
+            return
+        }
         let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         for attempt in 0...1 {
             if attempt == 1 { try? await Task.sleep(for: .milliseconds(500)) }
@@ -55,8 +65,10 @@ struct FriendLabel: View {
                   bytes.count < 4_194_304, let photo = UIImage(data: bytes) else { continue }
             guard !Task.isCancelled, store.signedIn else { return }
             let thumbnail = photo.preparingThumbnail(of: CGSize(width: 144, height: 144)) ?? photo
-            store.friendPhotos.setObject(thumbnail, forKey: key, cost: Int(thumbnail.size.width * thumbnail.size.height) * 4)
-            image = thumbnail
+            guard revision == store.photoRevision else { return }
+            let fresh = FriendPhoto(image: thumbnail, id: id, url: url, revision: revision)
+            store.friendPhotos.setObject(fresh, forKey: key, cost: Int(thumbnail.size.width * thumbnail.size.height) * 4)
+            loaded = fresh
             return
         }
         if !Task.isCancelled, store.signedIn {
