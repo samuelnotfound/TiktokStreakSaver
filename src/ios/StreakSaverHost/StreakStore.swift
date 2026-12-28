@@ -16,6 +16,7 @@ final class StreakStore: ObservableObject {
     @Published var accountName = AccountProfile.name
     @Published var displayName = AccountProfile.displayName
     @Published var checking = false
+    @Published var readIssues: [String: String] = [:]
     @Published var unresolved: [String] = []
     @Published var autoRestore = SharedSettings.shared.getBool("auto_restore", default: true)
     @Published var remind = SharedSettings.shared.getBool("evening_remind", default: true)

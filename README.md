@@ -21,13 +21,15 @@ Streak Saver finds your existing streaks, shows how many days you’ve kept them
 1. Tap **Log in to TikTok**. Check your picture, name and username in **Settings → TikTok account**.
 2. Review **Friends** before scheduling. Newly imported friends start enabled. Use **+** to add a username or an exact group name, including a chat without a streak. You need an existing TikTok conversation.
 3. Write a **Streak message** on Home or turn on **Randomize messages**. Use **Choose recipients** to send to a smaller selection.
-4. Set up a daily send and an evening check. Open **History** after a run to see what TikTok confirmed.
+4. Set up a daily send and an evening check. Tap **Last run** on Home to see what TikTok confirmed.
 
 ### Android 7.0 or newer
 
 The Kotlin APK supports 64-bit ARM and x86 devices. Download a compatible APK from [Releases](../../releases) when available, or [build locally](#build-from-source). The [Android workflow](../../actions/workflows/ci.yml) also produces test APKs. Test builds can have different signing keys.
 
-In **Settings → Daily automation**, enable **Scheduled runs**. Choose a fixed time or an interval, then set **Evening check → Check time**. Allow notifications for reminders. Without exact alarm access, Android may delay checks.
+In **Settings → Daily automation**, enable **Scheduled runs**. Choose a fixed time or an interval, then set **Evening check → Check time**. Check **Settings → Background activity** for Battery Saver, optimization, background restrictions, alarms and notification access.
+
+**Send on low battery** defaults to on. With scheduling enabled, Android’s low-battery warning can trigger an early run once a day for friends still due. It needs a running app process, network access and enough battery to complete the check. Android can delay background work. A powered-off phone cannot send.
 
 ### iOS 17 or newer
 
@@ -63,7 +65,7 @@ Create two **Time of Day** automations in **Shortcuts → Automation**. Select *
 
 Both builds need Python 3 and Rust installed through rustup. Run the commands from the repository root.
 
-**Android** uses JDK 17, the Kotlin 2.1.20 command-line compiler, Android SDK platform 35, Build Tools 35.0.0 and NDK r28c. Set `ANDROID_HOME` and `ANDROID_NDK_HOME`, and put `kotlinc` on your path.
+**Android** uses JDK 17, Gradle 8.11.1, Kotlin 2.1.20 and Material 3, Android SDK platform 35, Build Tools 35.0.0 and NDK r28c. Set `ANDROID_HOME` and `ANDROID_NDK_HOME`, and put `gradle` on your path. Gradle resolves the Kotlin plugin and Material library.
 
 ```sh
 rustup target add aarch64-linux-android x86_64-linux-android

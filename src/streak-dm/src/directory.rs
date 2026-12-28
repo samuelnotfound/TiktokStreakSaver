@@ -107,7 +107,7 @@ async fn lookup(
     until: tokio::time::Instant,
 ) -> HashMap<i64, Option<(String, String, String)>> {
     let mut results = HashMap::new();
-    let mut pending = ids.into_iter();
+    let mut pending = ids.iter().copied();
     let mut tasks = tokio::task::JoinSet::new();
     loop {
         while tasks.len() < 4 && tokio::time::Instant::now() < until {
@@ -130,6 +130,33 @@ async fn lookup(
         }
     }
     drop(tasks);
+    // Public profile resolution can time out independently of the authenticated list.
+    // Give missing IDs one more pass before spending time on optional display photos.
+    let missing: Vec<_> = ids
+        .into_iter()
+        .filter(|id| !results.contains_key(id))
+        .collect();
+    for chunk in missing.chunks(4) {
+        if tokio::time::Instant::now() >= until {
+            break;
+        }
+        let mut retry = tokio::task::JoinSet::new();
+        for &id in chunk {
+            let http = client.clone();
+            retry.spawn(async move {
+                let outcome = tokio::time::timeout(Duration::from_secs(5), handle(http, id))
+                    .await
+                    .ok()
+                    .flatten();
+                (id, outcome)
+            });
+        }
+        while let Ok(Some(task)) = tokio::time::timeout_at(until, retry.join_next()).await {
+            if let Ok((id, Some(h))) = task {
+                results.insert(id, Some((h, String::new(), String::new())));
+            }
+        }
+    }
     let mut tasks = tokio::task::JoinSet::new();
     let mut names: Vec<_> = results
         .iter()
@@ -162,6 +189,10 @@ impl Inbox {
     // itself has enough distinct private pairs to establish the owner.
     pub async fn discover(&mut self) -> Result<String> {
         self.stats = self.streaks().await;
+        if self.stats.is_none() {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            self.stats = self.streaks().await;
+        }
         let chats: Vec<_> = self
             .stats
             .as_ref()
@@ -178,9 +209,7 @@ impl Inbox {
         let me = if let Some(me) = super::owner(&chats) {
             me
         } else {
-            let original = self.stats.take();
             self.load().await?;
-            self.stats = original;
             self.owner.ok_or("account")?
         };
         let (rows, mut skipped) = live_pairs(
@@ -219,6 +248,7 @@ impl Inbox {
                 "days":s.days,"active":s.active_before,"end":s.end_at,"until":s.restore_until,"chat":s.chat,"remaining":s.remaining})
             };
             if let Some((h, n, p)) = value {
+                self.handles.insert(id, h.clone());
                 friends.push(data(h, n, p));
             } else {
                 let mut record = data(String::new(), String::new(), String::new());

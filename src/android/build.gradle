@@ -1,0 +1,51 @@
+plugins {
+    id 'com.android.application' version '8.9.2'
+    id 'org.jetbrains.kotlin.android' version '2.1.20'
+}
+
+def preview = providers.gradleProperty('preview').getOrElse('false').toBoolean()
+def inputsDir = file("build/streak/${preview ? 'preview' : 'app'}")
+
+android {
+    namespace 'com.jon2g.tiktokstreaksaver'
+    compileSdk 35
+    defaultConfig {
+        applicationId preview ? 'com.jon2g.tiktokstreaksaver.preview' : 'com.jon2g.tiktokstreaksaver'
+        minSdk 24
+        targetSdk 35
+        buildConfigField 'boolean', 'OFFLINE_PREVIEW', preview.toString()
+        resourceConfigurations += ['en']
+    }
+    buildFeatures { buildConfig true }
+    sourceSets {
+        main {
+            manifest.srcFile preview ? new File(inputsDir, 'AndroidManifest.xml') : file('AndroidManifest.xml')
+            java.srcDirs = ['kotlin']
+            res.srcDirs = ['res', new File(inputsDir, 'res')]
+            assets.srcDirs = [new File(inputsDir, 'assets')]
+            jniLibs.srcDirs = [new File(inputsDir, 'jniLibs')]
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = '17' }
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'keep.pro'
+        }
+    }
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+            keepDebugSymbols += ['**/*.so']
+        }
+    }
+}
+
+dependencies {
+    implementation 'com.google.android.material:material:1.12.0'
+}

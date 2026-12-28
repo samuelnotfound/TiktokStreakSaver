@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct FriendLabel: View {
+    @EnvironmentObject private var store: StreakStore
     let friend: FriendConfig
     @State private var image: UIImage?
     var body: some View {
@@ -28,10 +29,17 @@ struct FriendLabel: View {
                 }
                 if !friend.isGroup && !friend.displayName.isEmpty { Text(friend.target).font(.subheadline).foregroundStyle(.secondary) }
                 if let activity = friend.activity {
-                    Text(activity.subtitle(group: friend.isGroup, sentToday: friend.sentToday)).font(.caption).foregroundStyle(.secondary)
+                    let status = activity.subtitle(group: friend.isGroup, sentToday: friend.sentToday)
+                    if !status.isEmpty {
+                        Text(status).font(.caption).foregroundStyle(.secondary)
+                    } else if let issue = store.readIssues[friend.id] {
+                        Text(issue).font(.caption).foregroundStyle(.secondary)
+                    }
                     if !friend.isGroup, let left = activity.remaining { Text("\(left) restores left").font(.caption).foregroundStyle(.secondary) }
                 } else if !friend.isGroup && friend.sentToday {
                     Text("Waiting for a reply").font(.caption).foregroundStyle(.secondary)
+                } else if let issue = store.readIssues[friend.id] {
+                    Text(issue).font(.caption).foregroundStyle(.secondary)
                 }
             }
         }
@@ -52,9 +60,8 @@ struct FriendsView: View {
     @State private var restoring: FriendConfig?
     private var summary: String {
         let values = Set(store.friends.filter { !$0.isGroup }.compactMap { $0.activity?.remaining })
-        if values.isEmpty { return "Restores unavailable" }
         if values.count == 1 { return "\(values.first!) restores left" }
-        return "Restores shown per friend"
+        return ""
     }
     var body: some View {
         List {
@@ -62,7 +69,7 @@ struct FriendsView: View {
                 HStack {
                     Label("\(store.friends.filter(\.live).count) streaks", systemImage: "flame.fill").foregroundStyle(.orange)
                     Spacer()
-                    Text(summary).foregroundStyle(.secondary)
+                    if !summary.isEmpty { Text(summary).foregroundStyle(.secondary) }
                 }.font(.subheadline.bold())
                 Button {
                     Task { await store.checkActivity(force: true) }
@@ -124,7 +131,12 @@ struct FriendsView: View {
         }
         .navigationTitle("Friends")
         .onDisappear { removing = nil }
-        .task { await store.checkActivity() }
+        .task {
+            while !Task.isCancelled {
+                await store.checkActivity()
+                do { try await Task.sleep(for: .seconds(90)) } catch { return }
+            }
+        }
         .toolbar {
             Menu {
                 Button("Add username", systemImage: "person.badge.plus") { editing = FriendConfig(group: false) }

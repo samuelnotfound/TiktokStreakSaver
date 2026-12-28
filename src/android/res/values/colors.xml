@@ -1,0 +1,8 @@
+<resources>
+    <color name="page">#F3F3F8</color>
+    <color name="panel">#FFFFFF</color>
+    <color name="ink">#18181D</color>
+    <color name="muted">#63636E</color>
+    <color name="inset">#F0F0F5</color>
+    <color name="selection">#F4E9EC</color>
+</resources>

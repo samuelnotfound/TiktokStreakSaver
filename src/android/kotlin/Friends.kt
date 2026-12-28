@@ -19,9 +19,9 @@ fun MainActivity.friends() {
                 put(
                     label(
                         when (quotas.size) {
-                            0 -> "Restores unavailable"
+                            0 -> ""
                             1 -> "${quotas.first()} restores left"
-                            else -> "See each friend"
+                            else -> ""
                         },
                         14,
                         muted,
@@ -30,12 +30,11 @@ fun MainActivity.friends() {
                 )
             }
         )
-        rule()
-        action(if (Engine.busy) "Checking chats…" else "Import from TikTok", color = accent) {
-            refresh(true)
-        }
-        note("Manual import also adds back removed streaks. New friends are enabled.")
-        if (Engine.progress.isNotEmpty()) note(Engine.progress.lineSequence().first())
+        put(
+            pill("Import from TikTok", iconRes = R.drawable.ic_import_chats) { refresh(true) }
+                .apply { isEnabled = !Engine.busy },
+            gap = 14,
+        )
         val issues = p.getString("import_issues", "").orEmpty()
         if (issues.isNotEmpty())
             action("Review missing streaks") {
@@ -59,7 +58,7 @@ fun MainActivity.friends() {
             val row =
                 box(true).apply {
                     pad(0, 6)
-                    put(portrait(if (f.group) "♟" else f.title, f.str("avatar"), 44))
+                    put(portrait(if (f.group) "#" else f.title, f.str("avatar"), 44))
                     put(
                         box().apply {
                             put(
@@ -83,7 +82,9 @@ fun MainActivity.friends() {
                                 line("@" + f.handle, 14, muted)
                             if (f.str("PreviousUsername").isNotEmpty())
                                 note("Previously @" + f.str("PreviousUsername"))
-                            note(f.subtitle({ clock(it) }, { stamp(it) }))
+                            f.subtitle({ clock(it) }, { stamp(it) })
+                                .takeIf { it.isNotBlank() }
+                                ?.let { note(it) }
                             if (!f.group && f.optInt("remaining", -1) >= 0)
                                 note("${f.optInt("remaining")} restores left")
                         },
@@ -118,7 +119,7 @@ fun MainActivity.friends() {
                         )
                         put(
                             pill("Delete", true) { deleteChat(f) }
-                                .apply { background = shape(0xffd92439.toInt(), 26) },
+                                .apply { setBackgroundColor(0xffd92439.toInt()) },
                             1f,
                             10,
                         )
@@ -156,7 +157,7 @@ private class SwipeRow(val host: MainActivity, val content: View, remove: () -> 
         }
 
     init {
-        button.background = host.shape(0xffd92439.toInt(), 26)
+        button.setBackgroundColor(0xffd92439.toInt())
         button.visibility = INVISIBLE
         addView(
             button,

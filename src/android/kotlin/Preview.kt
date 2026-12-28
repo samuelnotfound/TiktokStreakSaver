@@ -1,7 +1,7 @@
 package com.jon2g.tiktokstreaksaver
 
 object Preview {
-    const val enabled = false
+    const val enabled = BuildConfig.OFFLINE_PREVIEW
 }
 
 fun MainActivity.seed() {

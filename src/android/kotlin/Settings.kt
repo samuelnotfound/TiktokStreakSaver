@@ -4,7 +4,6 @@ import android.app.*
 import android.content.*
 import android.net.Uri
 import android.os.Build
-import android.provider.Settings
 import android.text.format.DateFormat
 import android.widget.NumberPicker
 import org.json.JSONObject
@@ -110,25 +109,15 @@ fun MainActivity.settings() {
                     .setNegativeButton("Cancel", null)
                     .show()
             }
-        if (
-            Build.VERSION.SDK_INT >= 31 &&
-                !getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
-        ) {
-            action("Allow exact alarms", color = accent) {
-                runCatching {
-                    startActivity(
-                        Intent(
-                            Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
-                            Uri.parse("package:" + packageName),
-                        )
-                    )
-                }
-            }
-            note(
-                "Without this permission, Android chooses when to start a check after the selected time."
-            )
+        option("Send on low battery", p.flag("send_on_battery_low", true)) { on ->
+            p.edit().putBoolean("send_on_battery_low", on).apply()
+            if (!on) getSystemService(android.app.job.JobScheduler::class.java).cancel(LOW_JOB)
         }
     }
+    body.note(
+        "When scheduled runs are on, Android’s low-battery warning can trigger an early send to friends still due today."
+    )
+    backgroundSettings()
     body.card {
         action("Privacy policy") { privacy() }
         action("GitHub") {

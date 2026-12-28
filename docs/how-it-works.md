@@ -50,14 +50,14 @@ The [Kotlin merge](../src/android/kotlin/Model.kt) and [Swift merge](../src/ios/
 
 The flame number comes directly from TikTok’s streak record. A live private streak has at least three days and a future end time. Its flame turns gray after the active period and before the end time. A failed lookup can leave a previous count visible. A flame alone can’t tell you whether anyone messaged today.
 
-Each app supplies midnight in the device’s local time. The Rust client reads up to 20 recent messages in the selected conversation. If older history is available, it checks whether the page reaches before midnight or already contains enough evidence to skip a send. Incomplete history is not treated as an empty chat.
+Each app supplies midnight in the device’s local time. The Rust client starts with 20 recent messages in the selected conversation. It retries a partial page with a limit of 100. For display only, it can fall back to a matching message from today’s inbox when the individual chat read fails. That fallback cannot authorize a message or restore. If older history is available, it checks whether the page reaches before midnight or already contains enough evidence to skip a send. Incomplete history is not treated as an empty chat.
 
 | Friends status | What it means |
 | --- | --- |
 | Waiting for a reply | You wrote today and the app has no message from this friend today. |
 | Replied, followed by a time | The friend wrote today. This is the latest observed time, even if they wrote first. |
 | No messages today | The last successful check found no qualifying message today. |
-| Activity unavailable or Last checked | A current conversation check is missing. Importing a streak alone supplies no reply history. |
+| Last checked or a specific read error | The most recent attempt couldn’t verify the chat. A streak count alone supplies no reply history. |
 | Active today or Quiet at last check | Group activity is based on messages from any participant. |
 
 The [Android engine](../src/android/kotlin/Engine.kt) and [iPhone store](../src/ios/StreakSaverHost/StreakStore.swift) skip disabled chats and avoid a second private message after a same-day send. Before writing, the app saves a pending marker for the row and recipient. Rust checks the server acknowledgement and looks for a new matching message ID, conversation, text and sender when known. It reads the chat again up to three times without resubmitting the message.
@@ -83,7 +83,9 @@ On iPhone, **Maintain TikTok Streaks** and **Check Streak Replies** open the app
 
 The evening check can notify you about missing private replies. With **Message quiet groups** enabled, it sends only to enabled groups that appear quiet all day. A failed or empty group read blocks the send. Turn off that option for a read-only evening check.
 
-**History** holds local run results. The daily progress card also includes same-day messages seen in TikTok, so its total can exceed the number of messages this app sent.
+On Android, **Send on low battery** listens for the system warning while the app process is alive. It queues network work for the same local day, rechecks the schedule and the switch, and only considers enabled private chats still due. This early run leaves the normal alarm in place. If the phone shuts down first, no early message can go out.
+
+**Last run** on Home opens local run results. The daily progress card also includes same-day messages seen in TikTok, so its total can exceed the number of messages this app sent.
 
 ## If a chat is missing
 

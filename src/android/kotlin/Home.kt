@@ -1,6 +1,5 @@
 package com.jon2g.tiktokstreaksaver
 
-import android.content.res.ColorStateList
 import android.text.*
 import android.view.*
 import android.widget.*
@@ -39,10 +38,14 @@ fun MainActivity.home() {
             gap = 16,
         )
         put(
-            ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
+            com.google.android.material.progressindicator.LinearProgressIndicator(context).apply {
+                isIndeterminate = false
+                trackThickness = dp(6)
+                trackCornerRadius = dp(3)
+                trackColor = inset
                 max = maxOf(1, enabledFriends.size)
                 progress = enabledFriends.size - due.size
-                progressTintList = ColorStateList.valueOf(accent)
+                setIndicatorColor(accent)
             },
             gap = 9,
         )
@@ -69,7 +72,12 @@ fun MainActivity.home() {
         }
         val last = store.history().firstOrNull()?.runTime() ?: p.legacyTime("last_run")
         val next = listOf(SEND, RETRY).map { p.number("alarm_" + it) }.filter { it > 0 }.minOrNull()
-        info("Remaining", due.size.toString(), "Last run", stamp(last))
+        info("Remaining", due.size.toString(), "Last run", stamp(last) + "  ›")
+        getChildAt(childCount - 1).apply {
+            minimumHeight = dp(54)
+            contentDescription = "Last run, " + stamp(last) + ". Open history"
+            press { runResults() }
+        }
         if (p.flag("is_scheduled"))
             info(
                 "Next scheduled run",
@@ -78,6 +86,10 @@ fun MainActivity.home() {
                 clock(atMinute(p.eveningMinutes())),
             )
     }
+    if (p.flag("is_scheduled") && BackgroundStatus(this).needsReview)
+        body.button("Review background settings", icon = R.drawable.ic_battery) {
+            automationSettings()
+        }
     body.card {
         line("Streak message", 18, fg, true)
         val field =
@@ -115,7 +127,8 @@ fun MainActivity.home() {
     if (Engine.busy)
         body.button("Stop after this chat") { if (Engine.busy) Engine.stop = true else draw() }
     else if (enabledFriends.isEmpty()) body.button("Choose friends", true) { go(1) }
-    else if (due.isEmpty()) body.button("See who got it", true) { go(2) }
+    else if (due.isEmpty())
+        body.button("See who got it", true, R.drawable.ic_check) { runResults() }
     else {
         fun send(ids: Set<String>) {
             if (ids.isEmpty()) {
@@ -132,8 +145,8 @@ fun MainActivity.home() {
                 execute(SEND, ids)
             }
         }
-        body.button("Send now", true) { send(due.map { it.id }.toSet()) }
-        body.button("Choose recipients") {
+        body.button("Send now", true, R.drawable.ic_send) { send(due.map { it.id }.toSet()) }
+        body.button("Choose recipients", icon = R.drawable.ic_friends) {
             val checked = BooleanArray(due.size)
             alert()
                 .setTitle("Choose recipients")
@@ -147,10 +160,12 @@ fun MainActivity.home() {
                 .show()
         }
     }
-    body.button("Daily automation") {
-        go(3)
-        scroll.apply { post { fullScroll(View.FOCUS_DOWN) } }
-    }
+    body.button("Daily automation", icon = R.drawable.ic_clock) { automationSettings() }
+}
+
+fun MainActivity.automationSettings() {
+    go(2)
+    scroll.apply { post { fullScroll(View.FOCUS_DOWN) } }
 }
 
 fun JSONObject.runTime(): Long =

@@ -21,6 +21,13 @@ object Engine {
     @Volatile var stop = false
     var updated: (() -> Unit)? = null
 
+    private val publish = Runnable { updated?.invoke() }
+
+    fun showPartialResults() {
+        if (android.os.Build.VERSION.SDK_INT >= 29 && main.hasCallbacks(publish)) return
+        main.postDelayed(publish, 550)
+    }
+
     fun submit(
         ctx: Context,
         mode: String,
@@ -40,6 +47,7 @@ object Engine {
                 }
             jobs.decrementAndGet()
             main.post {
+                main.removeCallbacks(publish)
                 progress = run.summary
                 complete(run)
                 updated?.invoke()
@@ -62,7 +70,14 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
     val session = cookies()
 
     fun valid() =
-        !Engine.stop && session != null && cookies() == session && !p.flag("auth_required")
+        !Engine.stop &&
+            session != null &&
+            cookies() == session &&
+            !p.flag("auth_required") &&
+            (mode != LOW_BATTERY ||
+                p.flag("is_scheduled") &&
+                    p.flag("send_on_battery_low", true) &&
+                    p.number("low_battery_day") == midnight())
 
     fun execute(): Run {
         if (!valid()) return Run("Log in to TikTok")
@@ -86,6 +101,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                     if (json.startsWith("{"))
                         db.merge(JSONObject(json), rows, includeRemoved = mode == IMPORT)
                     else "Couldn’t refresh streaks. Saved friends kept."
+                if (read) Engine.showPartialResults()
             }
             val queue =
                 rows.filter {
@@ -110,6 +126,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                 if (!valid()) break
                 Engine.progress = "Checking ${index+1} of ${queue.size}"
                 val ok = process(f)
+                if (read) Engine.showPartialResults()
                 if (!ok && !read && !p.flag("skip_unreachable_users", true)) break
             }
             if (read)
@@ -133,7 +150,22 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
     private fun process(f: JSONObject): Boolean {
         fun failed(reason: String): Boolean {
             if (reason == "login") p.edit().putBoolean("auth_required", true).apply()
-            if (!read) {
+            if (read) {
+                f.put(
+                    "readIssue",
+                    when (reason) {
+                        "network" -> "Couldn’t reach TikTok"
+                        "missing" -> "Chat missing from inbox"
+                        "partial" -> "Only part of today’s chat loaded"
+                        "account",
+                        "ambiguous",
+                        "duplicate" -> "Check the linked account"
+                        "rejected" -> "TikTok declined the chat request"
+                        else -> "Chat didn’t load"
+                    },
+                )
+                db.save(rows)
+            } else {
                 results.add(
                     f.title +
                         " · " +
@@ -164,6 +196,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                         f.peer.toByteArray(),
                         if (f.group) 1 else 0,
                         midnight(),
+                        if (read) 1 else 0,
                     )
                     ?.decodeToString()
                     ?.split('|') ?: return failed("incomplete")
@@ -193,11 +226,13 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
             for ((i, key) in
                 listOf("mine", "theirs", "last", "days", "active", "end", "until", "remaining")
                     .withIndex()) {
-                if (i >= 3 && activity[3] < 0) continue
-                if (key == "mine" && f.sent && activity[i] < midnight()) continue
+                if (i >= 3 && (activity[3] < 0 || (activity[3] == 0L && f.live))) continue
+                if (key in listOf("mine", "theirs", "last") && f.optLong(key) > activity[i])
+                    continue
                 f.put(key, activity[i])
             }
-            if (activity[3] < 0) f.remove("remaining")
+            if (activity[3] <= 0) f.remove("remaining")
+            f.remove("readIssue")
             f.put("checked", now())
             val peerHold =
                 if (f.group) "group_hold_" + f.title.lowercase() else "peer_hold_" + f.peer

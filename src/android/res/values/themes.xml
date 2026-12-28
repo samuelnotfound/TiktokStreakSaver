@@ -1,0 +1,15 @@
+<resources>
+    <style name="Theme.Streak" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">#FE2C55</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorSecondary">#FE2C55</item>
+        <item name="colorOnSecondary">#FFFFFF</item>
+        <item name="colorSecondaryContainer">@color/selection</item>
+        <item name="colorOnSecondaryContainer">#FE2C55</item>
+        <item name="android:windowBackground">@color/page</item>
+        <item name="colorSurface">@color/panel</item>
+        <item name="colorOnSurface">@color/ink</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#FE2C55</item>
+    </style>
+</resources>

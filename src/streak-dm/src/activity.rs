@@ -61,6 +61,36 @@ pub fn covers_today(chat: &Chat, rows: &[MessageBody], owner: Option<i64>, midni
     })
 }
 
+pub fn observed_today(
+    chat: &Chat,
+    rows: &[MessageBody],
+    owner: Option<i64>,
+    midnight: i64,
+) -> bool {
+    let private = chat.conversation_type == 1;
+    let members = crate::inbox::private_ids(&chat.conversation_id);
+    rows.iter().any(|m| {
+        let t = if m.create_time > 100_000_000_000 {
+            m.create_time / 1000
+        } else {
+            m.create_time
+        };
+        m.conversation_id == chat.conversation_id
+            && m.conversation_type == chat.conversation_type
+            && m.conversation_short_id == chat.conversation_short_id
+            && m.server_message_id > 0
+            && m.sender > 0
+            && m.status == 0
+            && (1..1000).contains(&m.message_type)
+            && t >= midnight
+            && t < midnight + 26 * 3600
+            && (!private
+                || members.is_some_and(|pair| {
+                    pair.contains(&m.sender) && owner.is_some_and(|id| pair.contains(&id))
+                }))
+    })
+}
+
 pub fn summary(
     chat: &Chat,
     owner: Option<i64>,
@@ -123,6 +153,46 @@ pub fn summary(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn inbox_activity_requires_matching_chat_sender_and_local_day() {
+        let c = Chat {
+            conversation_id: "0:1:11:22".into(),
+            conversation_short_id: 9,
+            conversation_type: 1,
+            ..Default::default()
+        };
+        let start = 1_800_000_000;
+        let msg = MessageBody {
+            conversation_id: c.conversation_id.clone(),
+            conversation_short_id: 9,
+            conversation_type: 1,
+            sender: 22,
+            create_time: (start + 10) * 1000,
+            server_message_id: 6,
+            message_type: 7,
+            ..Default::default()
+        };
+        let observed = |m: MessageBody| observed_today(&c, &[m], Some(11), start);
+        assert!(observed(msg.clone()));
+        assert!(!observed(MessageBody {
+            sender: 88,
+            ..msg.clone()
+        }));
+        assert!(!observed(MessageBody {
+            conversation_short_id: 7,
+            ..msg.clone()
+        }));
+        assert!(!observed(MessageBody {
+            create_time: start - 1,
+            ..msg.clone()
+        }));
+        assert!(!observed(MessageBody {
+            message_type: 10001,
+            ..msg.clone()
+        }));
+        assert!(!observed_today(&c, &[], Some(11), start));
+        assert!(!covers_today(&c, &[msg], Some(11), start));
+    }
     #[test]
     fn incomplete_history_cannot_mark_a_group_idle() {
         let c = Chat {

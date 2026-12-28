@@ -12,12 +12,16 @@ extension StreakStore {
         for f in friends {
             guard !running, !Task.isCancelled, signedIn, LoginSession.cookies == session else { return }
             if !force, let date = f.activity?.checked, Date().timeIntervalSince(date) < 90 { continue }
-            let match = await client.prepare(f)
+            let match = await client.prepare(f, readOnly: true)
             guard !running, !Task.isCancelled, signedIn, LoginSession.cookies == session else { return }
             if match.status == "login" { signedIn = false; SharedSettings.shared.setBool(SharedConstants.authRequiredKey, true); return }
-            guard match.status == "ok", let snapshot = match.activity,
-                  let i = friends.firstIndex(where: { $0.id == f.id && $0.username == f.username && $0.displayName == f.displayName && $0.tikTokID == f.tikTokID }) else { continue }
+            guard let i = friends.firstIndex(where: { $0.id == f.id && $0.username == f.username && $0.displayName == f.displayName && $0.tikTokID == f.tikTokID }) else { continue }
+            guard match.status == "ok", let snapshot = match.activity else {
+                readIssues[f.id] = failureMessage(match.status)
+                continue
+            }
             if !f.isGroup && f.tikTokID != nil && f.tikTokID != match.id { continue }
+            readIssues.removeValue(forKey: f.id)
             friends[i].activity = snapshot
             if snapshot.wroteToday { friends[i].lastMessageSent = snapshot.mine }
             saveFriends()

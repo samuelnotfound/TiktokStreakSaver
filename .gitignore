@@ -417,3 +417,7 @@ FodyWeavers.xsd
 /src/ios/StreakNative.xcodeproj/
 /src/ios/artifacts/
 /build/
+/src/android/build/
+/src/android/.gradle/
+/src/android/.kotlin/
+/src/android/local.properties

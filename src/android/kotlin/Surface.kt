@@ -1,6 +1,5 @@
 package com.jon2g.tiktokstreaksaver
 
-import android.app.*
 import android.content.*
 import android.content.res.*
 import android.graphics.*
@@ -10,6 +9,11 @@ import android.util.LruCache
 import android.view.*
 import android.view.ViewGroup.LayoutParams.*
 import android.widget.*
+import androidx.appcompat.app.AppCompatActivity
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.card.MaterialCardView
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.materialswitch.MaterialSwitch
 import java.net.URL
 import java.util.concurrent.Executors
 import javax.net.ssl.HttpsURLConnection
@@ -63,26 +67,26 @@ private fun photo(address: String): Bitmap? {
     }
 }
 
-open class Surface : Activity() {
+open class Surface : AppCompatActivity() {
     val dark
         get() =
             resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
                 Configuration.UI_MODE_NIGHT_YES
 
     val page
-        get() = if (dark) 0xff101012.toInt() else 0xfff2f2f7.toInt()
+        get() = getColor(R.color.page)
 
     val panel
-        get() = if (dark) 0xff202024.toInt() else Color.WHITE
+        get() = getColor(R.color.panel)
 
     val fg
-        get() = if (dark) 0xfff8f8fa.toInt() else 0xff17171b.toInt()
+        get() = getColor(R.color.ink)
 
     val muted
-        get() = if (dark) 0xffadaeb6.toInt() else 0xff63636d.toInt()
+        get() = getColor(R.color.muted)
 
     val inset
-        get() = if (dark) 0xff303035.toInt() else 0xffeeeef3.toInt()
+        get() = getColor(R.color.inset)
 
     val accent = 0xfffe2c55.toInt()
     val orange
@@ -127,7 +131,11 @@ open class Surface : Activity() {
             text = value
             textSize = size.toFloat()
             setTextColor(c)
-            if (bold) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            if (bold)
+                typeface =
+                    if (size >= 18) Typeface.DEFAULT_BOLD
+                    else Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            if (size >= 20) letterSpacing = -0.025f
         }
 
     fun LinearLayout.line(
@@ -143,14 +151,21 @@ open class Surface : Activity() {
     fun LinearLayout.section(value: String) = line(value, 14, muted, true, 20)
 
     fun LinearLayout.card(body: LinearLayout.() -> Unit) {
-        put(
+        val content =
             box().apply {
-                background = shape(panel)
-                pad(16, 14)
+                pad(17, 13)
                 body()
-            },
-            gap = 10,
-        )
+            }
+        val card =
+            MaterialCardView(this@Surface).apply {
+                setCardBackgroundColor(panel)
+                radius = dp(24).toFloat()
+                strokeWidth = 0
+                cardElevation = 0f
+                preventCornerOverlap = false
+                addView(content, MATCH_PARENT, WRAP_CONTENT)
+            }
+        put(card, gap = 12)
     }
 
     fun LinearLayout.rule() {
@@ -169,41 +184,69 @@ open class Surface : Activity() {
         setOnClickListener { click() }
     }
 
-    fun pill(title: String, primary: Boolean = false, action: () -> Unit) =
-        label(title, 16, if (primary) Color.WHITE else accent, true).apply {
+    fun pill(title: String, primary: Boolean = false, iconRes: Int = 0, action: () -> Unit) =
+        MaterialButton(this).apply {
+            text = title
+            isAllCaps = false
+            textSize = 16f
+            letterSpacing = 0f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            minWidth = 0
+            minHeight = dp(if (primary) 54 else 50)
             gravity = Gravity.CENTER
-            background = shape(if (primary) accent else inset, 32)
-            minHeight = dp(48)
-            pad(14, 10)
-            press(action)
+            insetTop = 0
+            insetBottom = 0
+            cornerRadius = dp(32)
+            pad(16, 12)
+            val ink =
+                if (primary) Color.WHITE else if (title == "Import from TikTok") accent else fg
+            setTextColor(ink)
+            backgroundTintList = ColorStateList.valueOf(if (primary) accent else inset)
+            rippleColor = ColorStateList.valueOf(if (primary) 0x38ffffff else 0x28888888)
+            elevation = 0f
+            if (iconRes != 0) {
+                setIconResource(iconRes)
+                iconSize = dp(21)
+                iconPadding = dp(9)
+                iconTint = ColorStateList.valueOf(ink)
+                iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
+            }
+            setOnClickListener { action() }
         }
 
-    fun LinearLayout.button(title: String, primary: Boolean = false, action: () -> Unit) =
-        put(pill(title, primary, action), gap = 9)
+    fun LinearLayout.button(
+        title: String,
+        primary: Boolean = false,
+        icon: Int = 0,
+        action: () -> Unit,
+    ) = put(pill(title, primary, icon, action), gap = 11)
 
     fun LinearLayout.action(title: String, value: String = "", color: Int = fg, onTap: () -> Unit) {
         put(
             box(true).apply {
-                minimumHeight = dp(47)
+                minimumHeight = dp(51)
                 put(label(title, 16, color), 1f)
                 if (value.isNotEmpty()) put(label(value, 15, muted))
-                put(label("›", 22, muted), gap = 8)
+                put(
+                    ImageView(context).apply {
+                        setImageResource(R.drawable.ic_chevron)
+                        setColorFilter(muted)
+                        adjustViewBounds = true
+                        maxWidth = dp(18)
+                        maxHeight = dp(18)
+                    },
+                    gap = 6,
+                )
                 press(onTap)
             }
         )
     }
 
     fun switch(value: Boolean, description: String, change: (Boolean) -> Unit) =
-        Switch(this).apply {
+        MaterialSwitch(this).apply {
             contentDescription = description
             isChecked = value
-            minHeight = dp(46)
-            trackTintList =
-                ColorStateList(
-                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-                    intArrayOf(accent, 0xff77777e.toInt()),
-                )
-            thumbTintList = ColorStateList.valueOf(Color.WHITE)
+            minHeight = dp(48)
             setOnCheckedChangeListener { _, on -> change(on) }
         }
 
@@ -268,12 +311,7 @@ open class Surface : Activity() {
             }
         }
 
-    fun alert() =
-        AlertDialog.Builder(
-            this,
-            if (dark) android.R.style.Theme_Material_Dialog_Alert
-            else android.R.style.Theme_Material_Light_Dialog_Alert,
-        )
+    fun alert() = MaterialAlertDialogBuilder(this)
 
     fun confirm(title: String, info: String, yes: String, action: () -> Unit) {
         alert()

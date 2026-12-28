@@ -49,6 +49,7 @@ pub struct Inbox {
     http: Client,
     cookie: header::HeaderValue,
     chats: Vec<Chat>,
+    recent: HashMap<String, Vec<MessageBody>>,
     handles: HashMap<i64, String>,
     owner: Option<i64>,
     complete: bool,
@@ -62,7 +63,7 @@ fn pair(c: &Chat) -> Option<[i64; 2]> {
     }
     private_ids(&c.conversation_id)
 }
-fn private_ids(chat: &str) -> Option<[i64; 2]> {
+pub(crate) fn private_ids(chat: &str) -> Option<[i64; 2]> {
     let (a, b) = chat.strip_prefix("0:1:")?.split_once(':')?;
     if [a, b]
         .iter()
@@ -157,6 +158,7 @@ impl Inbox {
             http,
             cookie,
             chats: vec![],
+            recent: HashMap::new(),
             handles: HashMap::new(),
             owner: None,
             complete: false,
@@ -212,6 +214,14 @@ impl Inbox {
         header.set_sensitive(true);
         Some(header)
     }
+    pub(super) fn display_fallback(&self, chat: &Chat, midnight: i64) -> Option<String> {
+        let rows = self.recent.get(&chat.conversation_id)?;
+        // No inference of silence from a partial page. Require a real, same-day
+        // message in this exact chat before showing anything from the inbox.
+        crate::activity::observed_today(chat, rows, self.owner, midnight)
+            .then(|| self.activity(chat, rows))
+    }
+
     async fn streaks(&self) -> Option<crate::activity::Streaks> {
         let header = self.mobile_cookie()?;
         let mut response = self
@@ -245,6 +255,8 @@ impl Inbox {
         crate::activity::Streaks::decode(bytes.as_slice()).ok()
     }
     pub async fn load(&mut self) -> Result<()> {
+        self.complete = false;
+        self.recent.clear();
         let mut cursor = 0;
         let mut seen = HashSet::new();
         let mut chats = vec![];
@@ -287,6 +299,21 @@ impl Inbox {
                 .and_then(|w| w.init_body)
                 .ok_or("incomplete")?;
 
+            for mut msg in batch.messages {
+                // Only keep matching evidence for display, never inbox message text.
+                if msg.create_time > 0
+                    && msg.server_message_id > 0
+                    && msg.status == 0
+                    && msg.sender > 0
+                    && (1..1000).contains(&msg.message_type)
+                {
+                    msg.content = String::new();
+                    self.recent
+                        .entry(msg.conversation_id.clone())
+                        .or_default()
+                        .push(msg);
+                }
+            }
             for c in batch.conversations {
                 if c.conversation_short_id > 0
                     && !c.conversation_id.is_empty()
@@ -304,7 +331,9 @@ impl Inbox {
             }
             cursor = batch.cursor;
         }
-        self.stats = self.streaks().await;
+        if self.stats.is_none() {
+            self.stats = self.streaks().await;
+        }
         self.owner = owner(&chats).or_else(|| {
             let extra: Vec<_> = self
                 .stats
@@ -442,12 +471,33 @@ impl Inbox {
     }
 
     pub async fn history(&self, c: &Chat, midnight: Option<i64>) -> Result<Vec<MessageBody>> {
+        let first = self.history_page(c, midnight, 20).await;
+        if midnight.is_none() || !matches!(first, Err("network" | "incomplete" | "partial")) {
+            return first;
+        }
+        // A busy chat can fill a 20-message page before the first send today.
+        // Retry reads only. Never resubmit a message because a read failed.
+        let limit = if matches!(first, Err("partial")) {
+            100
+        } else {
+            20
+        };
+        tokio::time::sleep(Duration::from_millis(350)).await;
+        self.history_page(c, midnight, limit).await
+    }
+
+    async fn history_page(
+        &self,
+        c: &Chat,
+        midnight: Option<i64>,
+        limit: i32,
+    ) -> Result<Vec<MessageBody>> {
         let query = MessagesInConversationRequestBody {
             conversation_id: c.conversation_id.clone(),
             conversation_type: c.conversation_type,
             conversation_short_id: c.conversation_short_id,
             direction: 1,
-            limit: 20,
+            limit,
         };
         let response = self
             .request(
@@ -464,7 +514,7 @@ impl Inbox {
         if let Some(start) = midnight {
             if page.has_more && !crate::activity::covers_today(c, &page.messages, self.owner, start)
             {
-                return Err("incomplete");
+                return Err("partial");
             }
         }
         Ok(page.messages)

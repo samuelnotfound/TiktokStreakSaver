@@ -14,6 +14,7 @@ const val READ = "read"
 const val IMPORT = "import"
 const val RESTORE = "restore"
 const val RETRY = "retry"
+const val LOW_BATTERY = "low_battery"
 
 fun now() = System.currentTimeMillis() / 1000
 
@@ -108,7 +109,7 @@ fun JSONObject.subtitle(clock: (Long) -> String, stamp: (Long) -> String): Strin
         if (sent) return "Waiting for a reply"
     }
     val checked = optLong("checked")
-    if (checked == 0L) return "Activity unavailable"
+    if (checked == 0L) return str("readIssue")
     if (checked < today) return "Last checked " + stamp(checked)
     return if (group) "Quiet at last check" else "No messages today"
 }
@@ -181,6 +182,22 @@ class Store(val prefs: SharedPreferences) {
         check(prefs.edit().putString("friends_list", JSONArray(rows).toString()).commit())
     }
 
+    fun lowBatteryTargets(day: Long): Set<String> {
+        if (
+            day != midnight() ||
+                !prefs.flag("is_scheduled") ||
+                !prefs.flag("send_on_battery_low", true) ||
+                prefs.flag("auth_required") ||
+                prefs.number("low_battery_day") == day ||
+                prefs.legacyTime("battery_anticipation_date") == day
+        )
+            return emptySet()
+        return friends()
+            .filter { it.enabled && !it.group && !it.sent && it.id.isNotBlank() }
+            .map { it.id }
+            .toSet()
+    }
+
     fun history() = list("run_history")
 
     fun record(summary: String, results: List<String>) {
@@ -209,7 +226,8 @@ class Store(val prefs: SharedPreferences) {
         val issues = mutableListOf<String>()
         val changes = prefs.edit()
         val verified = dir.getJSONArray("friends").rows()
-        for (entry in verified + (dir.optJSONArray("missing")?.rows() ?: emptyList())) {
+        val pending = dir.optJSONArray("missing")?.rows() ?: emptyList()
+        for (entry in verified + pending) {
             val id = entry.str("id")
             val user = entry.str("username")
             if (id.isEmpty() || entry.optLong("end") <= now()) continue
@@ -231,7 +249,7 @@ class Store(val prefs: SharedPreferences) {
                             entry.optInt("days").toString() +
                                 " days · " +
                                 if (entry.str("reason") == "username")
-                                    "Username unavailable. Try again."
+                                    "Waiting for TikTok to return the username"
                                 else "Conflicting account details."
                         )
                     continue
@@ -287,6 +305,7 @@ object Native {
         id: ByteArray,
         group: Int,
         midnight: Long,
+        readOnly: Int,
     ): ByteArray?
 
     external fun send(ptr: Long, text: ByteArray): ByteArray?

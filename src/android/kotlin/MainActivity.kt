@@ -2,12 +2,16 @@ package com.jon2g.tiktokstreaksaver
 
 import android.app.*
 import android.content.*
+import android.content.res.ColorStateList
 import android.graphics.*
 import android.os.*
 import android.view.*
 import android.view.ViewGroup.LayoutParams.*
 import android.webkit.*
 import android.widget.*
+import androidx.activity.OnBackPressedCallback
+import com.google.android.material.bottomnavigation.BottomNavigationView
+import com.google.android.material.navigation.NavigationBarView
 import org.json.JSONObject
 
 class MainActivity : Surface() {
@@ -20,7 +24,23 @@ class MainActivity : Surface() {
     lateinit var body: LinearLayout
     var tab = 0
     var pendingDelete: String? = null
-    private val tabs = listOf("Home", "Friends", "History", "Settings")
+    private val tabs = listOf("Home", "Friends", "Settings")
+    private val tabIcons =
+        listOf(R.drawable.ic_flame, R.drawable.ic_friends, R.drawable.ic_settings)
+    private var showingRuns = false
+    private val closeRuns =
+        object : OnBackPressedCallback(false) {
+            override fun handleOnBackPressed() {
+                go(0)
+            }
+        }
+
+    fun runResults() {
+        showingRuns = true
+        closeRuns.isEnabled = true
+        draw(false)
+    }
+
     var lastCheck = 0L
     private var active = false
     private var lastDay = midnight()
@@ -42,7 +62,10 @@ class MainActivity : Surface() {
     @Suppress("DEPRECATION")
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        tab = state?.getInt("page") ?: 0
+        tab = (state?.getInt("page") ?: 0).coerceIn(tabs.indices)
+        showingRuns = state?.getBoolean("runs") == true
+        closeRuns.isEnabled = showingRuns
+        onBackPressedDispatcher.addCallback(this, closeRuns)
         root =
             box().apply {
                 setBackgroundColor(page)
@@ -60,6 +83,7 @@ class MainActivity : Surface() {
 
     override fun onSaveInstanceState(out: Bundle) {
         out.putInt("page", tab)
+        out.putBoolean("runs", showingRuns)
         super.onSaveInstanceState(out)
     }
 
@@ -91,6 +115,8 @@ class MainActivity : Surface() {
 
     fun go(index: Int) {
         pendingDelete = null
+        showingRuns = false
+        closeRuns.isEnabled = false
         tab = index
         draw(false)
         if (index == 1) refresh()
@@ -114,6 +140,8 @@ class MainActivity : Surface() {
         root.addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         if (!loggedIn()) {
             tab = 0
+            showingRuns = false
+            closeRuns.isEnabled = false
             body.apply {
                 gravity = Gravity.CENTER
                 put(
@@ -149,20 +177,19 @@ class MainActivity : Surface() {
             }
             return
         }
-        if (tab != 0)
+        if (tab != 0 || showingRuns)
             body.put(
                 box(true).apply {
-                    put(label(tabs[tab], 30, fg, true), 1f)
+                    if (showingRuns) put(iconButton(R.drawable.ic_back, "Back to Home") { go(0) })
+                    put(
+                        label(if (showingRuns) "History" else tabs[tab], 32, fg, true),
+                        1f,
+                        if (showingRuns) 10 else 0,
+                    )
                     if (tab == 1) {
-                        val plus =
-                            pill("+", true) {}
-                                .apply {
-                                    textSize = 22f
-                                    contentDescription = "Add a chat"
-                                    minWidth = dp(48)
-                                }
-                        plus.press {
-                            if (!ready()) return@press
+                        val plus = iconButton(R.drawable.ic_add, "Add a chat", true) {}
+                        plus.setOnClickListener {
+                            if (!ready()) return@setOnClickListener
                             PopupMenu(this@MainActivity, plus).apply {
                                 menu.add("Add username").setOnMenuItemClickListener {
                                     editChat(null, false)
@@ -177,7 +204,7 @@ class MainActivity : Surface() {
                         }
                         put(plus)
                     }
-                    if (tab == 2 && store.history().isNotEmpty())
+                    if (showingRuns && store.history().isNotEmpty())
                         put(
                             label("Clear", 16, accent).apply {
                                 pad(6, 12)
@@ -195,36 +222,55 @@ class MainActivity : Surface() {
                         )
                 }
             )
-        when (tab) {
-            0 -> home()
-            1 -> friends()
-            2 -> history()
-            3 -> settings()
+        when {
+            showingRuns -> history()
+            tab == 0 -> home()
+            tab == 1 -> friends()
+            else -> settings()
         }
-        root.addView(
-            box(true).apply {
-                pad(4, 5)
-                background = shape(panel, 34)
-                for ((i, t) in tabs.withIndex()) {
-                    val selected = i == tab
-                    put(
-                        label(t, 14, if (selected) accent else muted, selected).apply {
-                            gravity = Gravity.CENTER
-                            minHeight = dp(49)
-                            isSelected = selected
-                            if (selected) background = shape(inset, 29)
-                            press { go(i) }
-                        },
-                        1f,
-                    )
-                }
-            },
-            LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
-                setMargins(dp(10), dp(4), dp(10), dp(8))
-            },
-        )
+        root.addView(navigation(), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         if (y > 0) scroll.apply { post { scrollTo(0, y) } }
     }
+
+    private fun iconButton(
+        icon: Int,
+        label: String,
+        primary: Boolean = false,
+        onClick: () -> Unit,
+    ) =
+        pill("", primary, icon, onClick).apply {
+            contentDescription = label
+            minHeight = dp(48)
+            minWidth = dp(48)
+            pad(12, 12)
+            iconPadding = 0
+            iconSize = dp(24)
+        }
+
+    private fun navigation() =
+        BottomNavigationView(this).apply {
+            setBackgroundColor(panel)
+            elevation = 0f
+            labelVisibilityMode = NavigationBarView.LABEL_VISIBILITY_LABELED
+            val colors =
+                ColorStateList(
+                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                    intArrayOf(accent, muted),
+                )
+            itemIconTintList = colors
+            itemTextColor = colors
+            isItemActiveIndicatorEnabled = true
+            itemActiveIndicatorColor = ColorStateList.valueOf(getColor(R.color.selection))
+            itemActiveIndicatorWidth = dp(64)
+            itemActiveIndicatorHeight = dp(32)
+            tabs.forEachIndexed { i, name -> menu.add(0, i + 1, i, name).setIcon(tabIcons[i]) }
+            selectedItemId = tab + 1
+            setOnItemSelectedListener {
+                val destination = it.itemId - 1
+                if (destination != tab || showingRuns) go(destination)
+                true
+            }
+        }
 
     fun ready(): Boolean {
         if (Engine.busy) {

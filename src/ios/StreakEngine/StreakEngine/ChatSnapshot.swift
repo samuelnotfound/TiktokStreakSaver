@@ -15,11 +15,11 @@ struct ChatSnapshot: Codable {
         let values = fields.dropFirst(3).compactMap { Int64($0) }
         guard values.count == 8 else { return nil }
         func date(_ index: Int) -> Date { Date(timeIntervalSince1970: TimeInterval(values[index])) }
-        mine = date(0)
-        theirs = date(1)
-        last = date(2)
+        mine = max(date(0), previous?.mine ?? .distantPast)
+        theirs = max(date(1), previous?.theirs ?? .distantPast)
+        last = max(date(2), previous?.last ?? .distantPast)
         // A chat read can succeed while the streak service is unavailable.
-        if values[3] < 0, let old = previous {
+        if let old = previous, values[3] < 0 || (values[3] == 0 && old.ended > Date()) {
             days = old.days
             activeBefore = old.activeBefore
             ended = old.ended
@@ -52,7 +52,7 @@ struct ChatSnapshot: Codable {
             }
             if sentToday || wroteToday { return "Waiting for a reply" }
         }
-        guard checked.timeIntervalSince1970 > 0 else { return "Activity unavailable" }
+        guard checked.timeIntervalSince1970 > 0 else { return "" }
         if !Calendar.current.isDateInToday(checked) {
             return "Last checked " + checked.formatted(date: .abbreviated, time: .shortened)
         }

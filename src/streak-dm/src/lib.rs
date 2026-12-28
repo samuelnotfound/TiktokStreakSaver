@@ -86,6 +86,7 @@ unsafe extern "C" fn streak_prepare(
     pin: *const c_char,
     group: i32,
     midnight: i64,
+    read_only: i32,
 ) -> *const c_char {
     call(handle, |s| {
         s.prepared = None;
@@ -97,12 +98,23 @@ unsafe extern "C" fn streak_prepare(
                     s.ready = true;
                 }
                 let (chat, id, h) = s.api.resolve(name, pin, group != 0).await?;
-                let before = s.api.history(&chat, Some(midnight)).await?;
+                let before = match s.api.history(&chat, Some(midnight)).await {
+                    Ok(rows) if !rows.is_empty() || read_only == 0 => rows,
+                    result if read_only != 0 && !matches!(result, Err("login" | "rejected")) => {
+                        if let Some(snapshot) = s.api.display_fallback(&chat, midnight) {
+                            return Ok(format!("ok|{id}|{h}|{snapshot}"));
+                        }
+                        result?
+                    }
+                    result => result?,
+                };
                 if group != 0 && !activity::can_check_group(&chat, &before) {
                     return Err("incomplete");
                 }
                 let activity = s.api.activity(&chat, &before);
-                s.prepared = Some((chat, before));
+                if read_only == 0 {
+                    s.prepared = Some((chat, before));
+                }
                 Ok(format!("ok|{id}|{h}|{activity}"))
             })
             .await

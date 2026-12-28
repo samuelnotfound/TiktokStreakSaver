@@ -31,7 +31,7 @@ precondition(importChats(true) == 0 && skipped == 1 && saved[1].tikTokID == "77"
 print("Manual re-import, automatic exclusions, expiry, duplicate and identity checks passed.")
 
 let imported = ChatSnapshot(importing: data.friends[0], previous: nil)
-precondition(imported.subtitle(group: false) == "Activity unavailable")
+precondition(imported.subtitle(group: false).isEmpty)
 precondition(imported.subtitle(group: false, sentToday: true) == "Waiting for a reply")
 let now = String(Int64(Date().timeIntervalSince1970))
 let fields = ["ok", "12", "river", now, "0", now, "-1", "0", "0", "0", "-1"]
@@ -43,3 +43,8 @@ var answered = fields
 answered[4] = now
 precondition(ChatSnapshot(answered)!.subtitle(group: false).hasPrefix("Replied "))
 print("Waiting, replied, group and missing streak data checks passed.")
+
+var incomplete = fields
+incomplete[6] = "0"
+precondition(ChatSnapshot(incomplete, previous: imported)!.days == imported.days)
+precondition(ChatSnapshot(incomplete, previous: imported)!.remaining == nil)

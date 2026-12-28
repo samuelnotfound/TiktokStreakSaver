@@ -9,6 +9,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Added
 
+- Android can send early on a low-battery warning. Background activity settings show power, alarm and notification restrictions.
 - Android and iPhone import active and fading private streaks with day counts, usernames, names and pictures when available. Manual import can bring back removed friends.
 - Friends shows reply times and remaining restores. Swipe to reveal Delete and confirm in the row.
 - Manual and automatic streak restoration check eligibility and verify the result. Auto-restore defaults to on for both platforms.
@@ -16,12 +17,14 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Changed
 
+- Both apps use Home, Friends and Settings tabs. Tap Last run on Home for previous results. Android uses Material 3 controls.
 - Kotlin replaces the Android MAUI app. Both platforms share the Rust client for inbox reads, messages and streaks.
 - Home shows Daily Automation Progress and the streak message. Settings shows the signed-in TikTok account.
 - The privacy policy describes session cookies, messaging and restores on both platforms.
 
 ### Fixed
 
+- Retry incomplete chat and username reads, preserve verified streaks during partial refreshes and use matching inbox messages as a read-only fallback.
 - Saved account IDs keep username changes tied to the same person. Incomplete history and unconfirmed sends block repeat messages.
 - Home and the iPhone widget count enabled private chats for daily progress. Times follow the device’s local clock.
 

@@ -31,6 +31,7 @@ object Schedule {
         val enabled = p.flag("is_scheduled")
         val alarm = ctx.getSystemService(AlarmManager::class.java)
         val jobs = ctx.getSystemService(JobScheduler::class.java)
+        if (!enabled || !p.flag("send_on_battery_low", true)) jobs.cancel(LOW_JOB)
         val exact = Build.VERSION.SDK_INT < 31 || alarm.canScheduleExactAlarms()
         for ((index, key) in kinds.withIndex()) {
             val pi =
@@ -156,6 +157,23 @@ class AlarmReceiver : BroadcastReceiver() {
 class DelayedRun : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         val mode = params.extras.getString("mode") ?: return false
+        if (mode == LOW_BATTERY) {
+            val db = Store(this)
+            val day = params.extras.getLong("day")
+            val ids = db.lowBatteryTargets(day)
+            if (Preview.enabled || ids.isEmpty() || cookies() == null) return false
+            if (!db.prefs.edit().putLong("low_battery_day", day).commit()) return false
+            Engine.submit(this, LOW_BATTERY, ids) {
+                jobFinished(params, false)
+                val notifications = getSystemService(NotificationManager::class.java)
+                if (notifications.areNotificationsEnabled())
+                    notifications.notify(
+                        4,
+                        Schedule.notice(this, "Low battery · " + it.summary, false),
+                    )
+            }
+            return true
+        }
         if (!Schedule.due(this, mode)) return false
         Engine.submit(this, mode) {
             jobFinished(params, false)
@@ -165,7 +183,7 @@ class DelayedRun : JobService() {
     }
 
     override fun onStopJob(params: JobParameters): Boolean {
-        Schedule.arm(this)
+        if (params.jobId != LOW_JOB) Schedule.arm(this)
         return false
     }
 }
