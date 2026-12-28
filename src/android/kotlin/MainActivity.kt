@@ -330,7 +330,7 @@ class MainActivity : Surface() {
         val bar =
             object : BottomNavigationView(this@MainActivity) {
                     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-                        val width = minOf(dp(316), MeasureSpec.getSize(widthMeasureSpec))
+                        val width = minOf(dp(352), MeasureSpec.getSize(widthMeasureSpec))
                         super.onMeasure(
                             MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
                             heightMeasureSpec,
@@ -339,33 +339,33 @@ class MainActivity : Surface() {
                 }
                 .apply {
                     background =
-                        shape(panel, 56).apply {
-                            setStroke(1, if (dark) 0x1FFFFFFF else 0x10000000)
+                        shape(if (dark) 0xff111113.toInt() else panel, 56).apply {
+                            setStroke(maxOf(1, dp(1) / 2), if (dark) 0x18FFFFFF else 0x10000000)
                         }
                     clipToOutline = true
                     elevation = dp(5).toFloat()
-                    // The root handles system bars. Keep an even inset around the selected tab.
+                    // The root handles system bars. Leave room for the curved ends of the bar.
                     setOnApplyWindowInsetsListener { _, insets -> insets }
-                    pad(5, 5)
-                    minimumHeight = dp(64)
+                    pad(10, 5)
+                    val extraScale = (resources.configuration.fontScale - 1f).coerceAtLeast(0f)
+                    minimumHeight = dp(52) + (dp(16) * extraScale).toInt()
                     isItemHorizontalTranslationEnabled = false
                     itemIconSize = dp(24)
-                    itemPaddingTop = dp(9)
-                    itemPaddingBottom = dp(8)
+                    itemPaddingTop = dp(5)
+                    itemPaddingBottom = dp(5)
                     labelVisibilityMode = NavigationBarView.LABEL_VISIBILITY_LABELED
                     val checked = intArrayOf(android.R.attr.state_checked)
                     val normal = intArrayOf()
-                    itemIconTintList =
-                        ColorStateList(arrayOf(checked, normal), intArrayOf(accent, fg))
-                    itemTextColor = ColorStateList.valueOf(fg)
+                    val states = arrayOf(checked, normal)
+                    itemIconTintList = ColorStateList(states, intArrayOf(Color.WHITE, fg))
+                    itemTextColor = ColorStateList(states, intArrayOf(Color.WHITE, muted))
                     // Paint the whole destination, including its label, in one capsule.
                     isItemActiveIndicatorEnabled = false
-                    val fill = if (dark) 0xff3b3b42.toInt() else 0xffe5e5e8.toInt()
                     val selection =
                         StateListDrawable().apply {
                             setEnterFadeDuration(110)
                             setExitFadeDuration(90)
-                            addState(checked, shape(fill, 56))
+                            addState(checked, shape(accent, 56))
                             addState(normal, shape(Color.TRANSPARENT, 56))
                         }
                     itemBackground =
