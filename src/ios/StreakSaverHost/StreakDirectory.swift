@@ -54,7 +54,7 @@ extension StreakStore {
             }
             let settings = SharedSettings.shared
             var updated = friends
-            let count = directory.merge(into: &updated, skipped: &skipped, includeRemoved: includeRemoved,
+            _ = directory.merge(into: &updated, skipped: &skipped, includeRemoved: includeRemoved,
                                         excluded: { settings.getBool($0) }, clear: { settings.setBool($0, false) },
                                         renamed: { notice = $0 })
             if !directory.friends.isEmpty {
@@ -63,7 +63,7 @@ extension StreakStore {
                 WidgetCenter.shared.reloadAllTimelines()
             }
             if skipped == 0 && unresolved.isEmpty { nextImport = Date().addingTimeInterval(6 * 3600) }
-            importStatus = count == 0 ? "No new streaks" : "Added \(count) \(count == 1 ? "friend" : "friends")"
+            importStatus = ""
             if skipped > 0 { unresolved.append("\(skipped) conflicting or invalid account records. Check saved usernames.") }
         }
         await importTask?.value

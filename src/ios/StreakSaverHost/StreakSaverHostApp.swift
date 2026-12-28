@@ -58,10 +58,8 @@ struct StreakSaverApp: App {
                             .tabItem { Label("Home", systemImage: "flame.fill") }.tag(0)
                         NavigationStack { FriendsView() }
                             .tabItem { Label("Friends", systemImage: "person.2.fill") }.tag(1)
-                        NavigationStack { HistoryView() }
-                            .tabItem { Label("History", systemImage: "clock.arrow.circlepath") }.tag(2)
                         NavigationStack { SettingsView(login: $login) }
-                            .tabItem { Label("Settings", systemImage: "gearshape.fill") }.tag(3)
+                            .tabItem { Label("Settings", systemImage: "gearshape.fill") }.tag(2)
                     }
                 }
             }
@@ -104,6 +102,7 @@ struct TodayView: View {
     @EnvironmentObject private var store: StreakStore
     @Binding var tab: Int
     @State private var selection = false
+    @State private var showRuns = false
     @State private var confirm = false
     @FocusState private var writing: Bool
     private var due: [FriendConfig] { store.due.filter { !$0.isGroup } }
@@ -128,11 +127,17 @@ struct TodayView: View {
                     Text(due.count == 1 ? "1 chat" : "\(due.count) chats").bold().foregroundStyle(Color.streak)
                 }
                 Spacer()
-                VStack(alignment: .trailing, spacing: 4) {
-                    Text("Last run").font(.caption).foregroundStyle(.secondary)
-                    if let last = store.history.first { Text(last.runTime, format: .dateTime.month().day().hour().minute()) }
-                    else { Text("Never") }
-                }
+                Button { showRuns = true } label: {
+                    VStack(alignment: .trailing, spacing: 4) {
+                        Text("Last run").font(.caption).foregroundStyle(.secondary)
+                        HStack(spacing: 5) {
+                            if let last = store.history.first {
+                                Text(last.runTime, format: .dateTime.month().day().hour().minute())
+                            } else { Text("Never") }
+                            Image(systemName: "chevron.right").font(.caption2.bold()).foregroundStyle(.secondary)
+                        }
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityHint("Show run results")
             }.font(.subheadline)
         }.padding(20).progressCard()
     }
@@ -164,7 +169,7 @@ struct TodayView: View {
                     Button {
                         writing = false
                         if dailyCount == 0 { tab = 1 }
-                        else if due.isEmpty { tab = 2 }
+                        else if due.isEmpty { showRuns = true }
                         else { confirm = true }
                     } label: {
                         Text(action).font(.headline).frame(maxWidth: .infinity, alignment: .center).padding(.vertical, 9)
@@ -177,6 +182,7 @@ struct TodayView: View {
         .scrollDismissesKeyboard(.interactively)
         .background(Color(uiColor: .systemGroupedBackground))
         .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(isPresented: $showRuns) { HistoryView() }
         .sheet(isPresented: $selection) { RecipientPicker() }
         .confirmationDialog("Send to \(due.count) chats?", isPresented: $confirm, titleVisibility: .visible) {
             Button("Send now") { Task { await store.run() } }

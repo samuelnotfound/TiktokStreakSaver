@@ -68,12 +68,11 @@ struct FriendsView: View {
                     Task { await store.checkActivity(force: true) }
                 } label: {
                     HStack {
-                        Label(store.importing ? "Finding streaks…" : "Import from TikTok", systemImage: "arrow.triangle.2.circlepath")
+                        Label("Import from TikTok", systemImage: "arrow.down.circle")
                         Spacer()
                         if store.importing || store.checking { ProgressView() }
                     }
                 }.disabled(store.running || store.importing || store.checking)
-                Text("Manual import also adds back removed streaks. New friends are enabled.").font(.footnote).foregroundStyle(.secondary)
                 if !store.importStatus.isEmpty { Text(store.importStatus).font(.footnote).foregroundStyle(.secondary) }
                 if !store.unresolved.isEmpty {
                     DisclosureGroup("\(store.unresolved.count) to check") {
