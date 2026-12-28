@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 pub type Result<T> = std::result::Result<T, &'static str>;
 pub type Chat = ConversationInfoV2;
+#[cfg(not(test))]
 const HOST: &str = "https://im-api-sg.tiktok.com";
 // Compatibility defaults from TikTokConfig::default and DmRestClient::build_headers.
 const CLIENT_ID: &str = "7647502364471903776";
@@ -53,6 +54,7 @@ pub struct Inbox {
     handles: HashMap<i64, String>,
     owner: Option<i64>,
     complete: bool,
+    resume_cursor: Option<i64>,
     attempted: HashSet<String>,
     stats: Option<crate::activity::Streaks>,
     #[cfg(test)]
@@ -164,6 +166,7 @@ impl Inbox {
             handles: HashMap::new(),
             owner: None,
             complete: false,
+            resume_cursor: None,
             attempted: HashSet::new(),
             stats: None,
             #[cfg(test)]
@@ -171,12 +174,20 @@ impl Inbox {
         })
     }
 
+    #[cfg(test)]
+    async fn post(&self, path: &str, _data: Vec<u8>) -> Result<Vec<u8>> {
+        let (expected, result) = self
+            .replies
+            .lock()
+            .unwrap()
+            .pop_front()
+            .expect("unexpected request");
+        assert_eq!(expected, path);
+        result
+    }
+
+    #[cfg(not(test))]
     async fn post(&self, path: &str, data: Vec<u8>) -> Result<Vec<u8>> {
-        #[cfg(test)]
-        if let Some((expected, result)) = self.replies.lock().unwrap().pop_front() {
-            assert_eq!(expected, path);
-            return result;
-        }
         let mut response = self
             .http
             .post(format!("{HOST}/{path}"))
@@ -336,24 +347,44 @@ impl Inbox {
 
     pub async fn load(&mut self) -> Result<()> {
         self.complete = false;
+        self.resume_cursor = None;
         self.owner = None;
         self.recent.clear();
         self.chats.clear();
-        let mut cursor = 0;
-        let mut seen = HashSet::new();
-        let mut cursors = HashSet::from([0]);
-        // Leave time for the actual conversation read within the per-chat timeout.
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        let pages = self.read_pages(0, false).await;
+        if matches!(pages, Err("login" | "rejected")) {
+            return pages;
+        }
+        if self.stats.is_none() {
+            self.stats = self.streaks().await;
+        }
+        self.identify_owner();
+        pages
+    }
+
+    async fn read_pages(&mut self, mut cursor: i64, recovery: bool) -> Result<()> {
+        let mut seen: HashSet<_> = self
+            .chats
+            .iter()
+            .map(|c| c.conversation_id.clone())
+            .collect();
+        let mut cursors = HashSet::from([0, cursor]);
+        // Reserve time for the selected chat's history inside the preparation timeout.
+        let seconds = if recovery { 10 } else { 20 };
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(seconds);
+        let offset = if recovery { 200 } else { 0 };
         for page in 0..100 {
             let mut result = Err("network");
             for attempt in 0..=1 {
                 if attempt == 1 {
                     tokio::time::sleep(Duration::from_millis(350)).await;
                 }
-                result =
-                    tokio::time::timeout_at(deadline, self.inbox_page(cursor, page * 2 + attempt))
-                        .await
-                        .unwrap_or(Err("network"));
+                result = tokio::time::timeout_at(
+                    deadline,
+                    self.inbox_page(cursor, offset + page * 2 + attempt),
+                )
+                .await
+                .unwrap_or(Err("network"));
                 let stalled = result
                     .as_ref()
                     .is_ok_and(|b| b.has_more != 0 && cursors.contains(&b.cursor));
@@ -387,14 +418,24 @@ impl Inbox {
                 self.complete = true;
                 break;
             }
-            if !cursors.insert(cursor) || tokio::time::Instant::now() >= deadline {
+            if !cursors.insert(cursor) {
+                // This cursor loops. A new first page can provide a different chain.
+                cursor = 0;
+                break;
+            }
+            if tokio::time::Instant::now() >= deadline {
                 break;
             }
         }
-        let chats = &self.chats;
-        if self.stats.is_none() {
-            self.stats = self.streaks().await;
+        // Consume at most one recovery pass per inbox, shared across all recipients.
+        if !self.complete && !recovery {
+            self.resume_cursor = Some(cursor);
         }
+        Ok(())
+    }
+
+    fn identify_owner(&mut self) {
+        let chats = &self.chats;
         self.owner = owner(chats).or_else(|| {
             let extra: Vec<_> = self
                 .stats
@@ -415,10 +456,35 @@ impl Inbox {
                 .all(|p| p.contains(&me))
                 .then_some(me)
         });
-        Ok(())
     }
 
     pub async fn resolve(
+        &mut self,
+        name: &str,
+        pin: &str,
+        is_group: bool,
+    ) -> Result<(Chat, String, String)> {
+        let first = self.resolve_loaded(name, pin, is_group).await;
+        let needs_page = matches!(first, Err("inbox"))
+            || (is_group && matches!(first, Err("incomplete")))
+            || (self.owner.is_none() && matches!(first, Err("account")));
+        if !needs_page || self.complete {
+            return first;
+        }
+        let Some(cursor) = self.resume_cursor.take() else {
+            return first;
+        };
+        let previous = self.owner.take();
+        self.read_pages(cursor, true).await?;
+        self.identify_owner();
+        if previous.is_some() && self.owner != previous {
+            self.owner = None;
+            return Err("account");
+        }
+        self.resolve_loaded(name, pin, is_group).await
+    }
+
+    async fn resolve_loaded(
         &mut self,
         name: &str,
         pin: &str,
@@ -597,9 +663,7 @@ impl Inbox {
         response.messages_in_conversation_body.ok_or("incomplete")
     }
 
-    // A pinned streak supplies the conversation ID even when the inbox only
-    // contained messages for this person or stopped before their page.
-    // Never return a prepared chat, ticket or permission to write from this path.
+    // The authenticated streak must identify a single private pair.
     fn streak_pair(&self, peer: i64) -> Option<(i64, String)> {
         let stats = self.stats.as_ref()?;
         let pairs = stats
@@ -636,7 +700,7 @@ impl Inbox {
     async fn streak_activity(&self, peer: i64, midnight: i64) -> Result<String> {
         let (me, id) = self.streak_pair(peer).ok_or("missing")?;
         let recent = self.recent.get(&id).map(Vec::as_slice).unwrap_or_default();
-        if let Some(activity) = self.verified_activity(&id, me, recent, midnight) {
+        if let Some(activity) = self.verified_activity(&id, me, recent, midnight, false) {
             return Ok(activity);
         }
         // As in the Rust client, omit an unknown short ID. Require TikTok's
@@ -647,8 +711,83 @@ impl Inbox {
             ..Default::default()
         };
         let page = self.read_messages(&chat, 100).await?;
-        self.verified_activity(&id, me, &page.messages, midnight)
+        self.verified_activity(&id, me, &page.messages, midnight, true)
             .ok_or("missing")
+    }
+
+    // Only use server messages for the exact conversation and its two participants.
+    // An inbox preview can prove a send, but missing messages cannot prove silence.
+    pub fn include_recent(&self, chat: &Chat, rows: &mut Vec<MessageBody>) -> Result<()> {
+        let ids = pair(chat).ok_or("account")?;
+        let me = self.owner.ok_or("account")?;
+        if !ids.contains(&me) || chat.conversation_short_id <= 0 {
+            return Err("account");
+        }
+        for row in rows
+            .iter()
+            .chain(self.recent.get(&chat.conversation_id).into_iter().flatten())
+        {
+            if row.conversation_id != chat.conversation_id
+                || row.conversation_short_id != chat.conversation_short_id
+                || row.conversation_type != 1
+                || ((1..1000).contains(&row.message_type) && !ids.contains(&row.sender))
+            {
+                return Err("account");
+            }
+        }
+        if let Some(recent) = self.recent.get(&chat.conversation_id) {
+            for row in recent {
+                if !rows
+                    .iter()
+                    .any(|m| m.server_message_id == row.server_message_id)
+                {
+                    rows.push(row.clone());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    // The inbox row is missing. Require the pinned account, an unambiguous
+    // streak pair and a real short ID from this session, never a guessed ID.
+    pub async fn recover_friend(
+        &mut self,
+        name: &str,
+        pin: &str,
+        error: &'static str,
+    ) -> Result<(Chat, Vec<MessageBody>)> {
+        if !valid_handle(name) || !matches!(error, "inbox" | "unavailable" | "network" | "missing")
+        {
+            return Err(error);
+        }
+        let peer = pin.parse::<i64>().map_err(|_| error)?;
+        let (me, id) = self.streak_pair(peer).ok_or(error)?;
+        let mut chat = Chat {
+            conversation_id: id,
+            conversation_type: 1,
+            ..Default::default()
+        };
+        let mut rows = match self.read_messages(&chat, 100).await {
+            Ok(page) => page.messages,
+            Err("network" | "incomplete") => vec![],
+            Err(e) => return Err(e),
+        };
+        let first = rows
+            .first()
+            .or_else(|| self.recent.get(&chat.conversation_id)?.first())
+            .ok_or(error)?;
+        chat.conversation_short_id = first.conversation_short_id;
+        self.owner = Some(me);
+        self.include_recent(&chat, &mut rows)?;
+        if !rows.iter().any(|r| {
+            r.status == 0
+                && r.server_message_id > 0
+                && r.create_time > 0
+                && (1..1000).contains(&r.message_type)
+        }) {
+            return Err(error);
+        }
+        Ok((chat, rows))
     }
 
     fn verified_activity(
@@ -657,6 +796,7 @@ impl Inbox {
         me: i64,
         rows: &[MessageBody],
         midnight: i64,
+        direct_page: bool,
     ) -> Option<String> {
         let ids = private_ids(id)?;
         let short = rows.first()?.conversation_short_id;
@@ -677,7 +817,22 @@ impl Inbox {
             conversation_type: 1,
             ..Default::default()
         };
-        crate::activity::observed_today(&chat, rows, Some(me), midnight)
+        // A direct history page can reach yesterday without containing any
+        // activity today. Sparse inbox previews cannot prove that.
+        let reaches_yesterday = direct_page
+            && rows.iter().any(|r| {
+                let t = if r.create_time > 100_000_000_000 {
+                    r.create_time / 1000
+                } else {
+                    r.create_time
+                };
+                t > 0
+                    && t < midnight
+                    && r.status == 0
+                    && r.server_message_id > 0
+                    && (1..1000).contains(&r.message_type)
+            });
+        (reaches_yesterday || crate::activity::observed_today(&chat, rows, Some(me), midnight))
             .then(|| crate::activity::summary(&chat, Some(me), rows, self.stats.as_ref()))
     }
 
@@ -945,6 +1100,114 @@ mod tests {
         assert_eq!(api.owner, Some(11));
     }
     #[test]
+    fn missing_recipient_resumes_pagination_before_preparing_a_send() {
+        let mut api = sample_inbox();
+        api.handles.insert(22, "friend".into());
+        let target = Chat {
+            is_participant: true,
+            conversation_short_id: 77,
+            ..direct("0:1:11:22")
+        };
+        let history = Response {
+            cmd: 301,
+            body: Some(ResponseBody {
+                messages_in_conversation_body: Some(MessagesInConversationResponseBody {
+                    messages: vec![MessageBody {
+                        sender: 11,
+                        ..reply()
+                    }],
+                    has_more: true,
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        api.replies.get_mut().unwrap().extend([
+            (INIT, Ok(batch(42, vec![direct("0:1:33:11")], vec![]))),
+            (INIT, Err("network")),
+            (INIT, Err("network")),
+            (INIT, Ok(batch(0, vec![target], vec![]))),
+            (HISTORY, Ok(history.encode_to_vec())),
+        ]);
+        run(api.load()).unwrap();
+        assert_eq!(api.resume_cursor, Some(42));
+        let mut session = crate::Session {
+            rt: tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap(),
+            api,
+            ready: true,
+            prepared: None,
+            output: Default::default(),
+        };
+        let result = unsafe {
+            let ptr =
+                crate::streak_prepare(&mut session, c"friend".as_ptr(), c"22".as_ptr(), 0, 100, 0);
+            std::ffi::CStr::from_ptr(ptr).to_str().unwrap()
+        };
+        // The recovered page shows today's earlier outgoing message. Both apps skip it.
+        assert!(result.starts_with("ok|22|friend|120|0|120|"));
+        assert_eq!(session.api.chats.len(), 2);
+        assert!(session.api.complete && session.api.resume_cursor.is_none());
+        assert!(session.api.attempted.is_empty());
+        assert!(session.api.replies.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn looping_page_restarts_once_and_never_overrides_membership() {
+        let mut api = sample_inbox();
+        api.replies.get_mut().unwrap().extend([
+            (INIT, Ok(batch(42, vec![direct("0:1:33:11")], vec![]))),
+            (INIT, Ok(batch(42, vec![], vec![]))),
+            (INIT, Ok(batch(42, vec![], vec![]))),
+            (INIT, Ok(batch(7, vec![direct("0:1:11:22")], vec![]))),
+            (INIT, Err("network")),
+            (INIT, Err("network")),
+        ]);
+        run(api.load()).unwrap();
+        assert_eq!(api.resume_cursor, Some(0));
+        assert_eq!(run(api.resolve("friend", "22", false)), Err("membership"));
+        assert_eq!(api.chats.len(), 2);
+        assert!(api.resume_cursor.is_none() && !api.complete);
+        assert_eq!(run(api.resolve("other", "44", false)), Err("inbox"));
+        assert!(api.replies.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn quiet_streak_requires_verified_history_not_a_preview() {
+        let api = sample_inbox();
+        let old = MessageBody {
+            create_time: 90,
+            ..reply()
+        };
+        let check = |rows: &[MessageBody], direct| {
+            api.verified_activity("0:1:11:22", 11, rows, 100, direct)
+        };
+        assert!(check(std::slice::from_ref(&old), false).is_none());
+        assert!(check(std::slice::from_ref(&old), true)
+            .unwrap()
+            .starts_with("0|90|90|"));
+        assert!(check(&[], true).is_none());
+        assert!(check(
+            &[MessageBody {
+                sender: 99,
+                ..old.clone()
+            }],
+            true
+        )
+        .is_none());
+        assert!(check(
+            &[MessageBody {
+                server_message_id: 0,
+                ..old
+            }],
+            true
+        )
+        .is_none());
+    }
+
+    #[test]
     fn pinned_streak_can_read_by_id_without_an_inbox_row() {
         let mut api = sample_inbox();
         let body = ResponseBody {
@@ -979,7 +1242,7 @@ mod tests {
         assert_eq!(api.streak_pair(22), None);
     }
     #[test]
-    fn only_read_checks_can_use_an_inbox_message_without_a_chat() {
+    fn only_explicit_partial_send_mode_can_prepare_a_verified_streak_from_a_preview() {
         let mut api = sample_inbox();
         api.owner = Some(11);
         api.merge_page(
@@ -999,7 +1262,15 @@ mod tests {
             prepared: None,
             output: Default::default(),
         };
-        for read in [1, 0] {
+        for read in [1, 0, 2] {
+            if read == 2 {
+                session
+                    .api
+                    .replies
+                    .get_mut()
+                    .unwrap()
+                    .push_back((HISTORY, Err("network")));
+            }
             let output = unsafe {
                 let ptr = crate::streak_prepare(
                     &mut session,
@@ -1012,19 +1283,133 @@ mod tests {
                 assert!(!ptr.is_null());
                 std::ffi::CStr::from_ptr(ptr).to_str().unwrap()
             };
-            if read == 1 {
+            if read != 0 {
                 assert!(output.starts_with("ok|22|friend|0|120|"));
             } else {
                 assert_eq!(output, "inbox");
             }
-            assert!(session.prepared.is_none());
+            assert_eq!(session.prepared.is_some(), read == 2);
         }
+        let (chat, _) = session.prepared.unwrap();
+        assert_eq!(chat.conversation_short_id, 77);
+        assert!(!chat.is_participant); // A recovery cannot authorize spending a restore.
+        assert!(session.api.attempted.is_empty());
+    }
+
+    #[test]
+    fn unverified_recipients_and_conflicting_evidence_never_prepare_a_send() {
+        let mut api = sample_inbox();
+        api.owner = Some(11);
+        for error in ["login", "membership", "ambiguous", "account", "rejected"] {
+            assert_eq!(run(api.recover_friend("friend", "22", error)), Err(error));
+        }
+        for pin in ["", "11", "99"] {
+            assert_eq!(
+                run(api.recover_friend("friend", pin, "inbox")),
+                Err("inbox")
+            );
+        }
+        api.replies.get_mut().unwrap().extend([
+            (HISTORY, Err("network")),
+            (HISTORY, Err("network")),
+            (HISTORY, Err("rejected")),
+        ]);
+        assert_eq!(
+            run(api.recover_friend("friend", "22", "inbox")),
+            Err("inbox")
+        );
+        api.recent.insert(
+            "0:1:11:22".into(),
+            vec![MessageBody {
+                sender: 33,
+                ..reply()
+            }],
+        );
+        assert_eq!(
+            run(api.recover_friend("friend", "22", "inbox")),
+            Err("account")
+        );
+        api.recent.insert("0:1:11:22".into(), vec![reply()]);
+        assert_eq!(
+            run(api.recover_friend("friend", "22", "inbox")),
+            Err("rejected")
+        );
+        assert!(api.replies.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn recovered_private_send_needs_a_receipt_and_readback_and_cannot_repeat() {
+        let mut api = sample_inbox();
+        let ack = Response {
+            cmd: 100,
+            body: Some(ResponseBody {
+                send_message_body: Some(SendMessageResponseBody {
+                    server_message_id: 43,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let sent = MessageBody {
+            sender: 11,
+            server_message_id: 43,
+            content: br#"{"text":"test"}"#.to_vec(),
+            ..reply()
+        };
+        let history = Response {
+            cmd: 301,
+            body: Some(ResponseBody {
+                messages_in_conversation_body: Some(MessagesInConversationResponseBody {
+                    messages: vec![sent],
+                    has_more: false,
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        api.recent.insert("0:1:11:22".into(), vec![reply()]);
+        api.replies.get_mut().unwrap().extend([
+            (HISTORY, Err("network")),
+            ("v1/message/send", Ok(ack.encode_to_vec())),
+            (HISTORY, Ok(history.encode_to_vec())),
+        ]);
+        let (chat, before) = run(api.recover_friend("friend", "22", "inbox")).unwrap();
+        assert_eq!(run(api.send(chat.clone(), before.clone(), "test")), Ok(()));
+        assert_eq!(run(api.send(chat, before, "test")), Err("duplicate"));
+        assert!(api.replies.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn partial_history_keeps_known_outgoing_message_and_rejects_foreign_chat() {
+        let mut api = sample_inbox();
+        api.owner = Some(11);
+        let chat = Chat {
+            conversation_short_id: 77,
+            ..direct("0:1:11:22")
+        };
+        api.recent.insert(
+            chat.conversation_id.clone(),
+            vec![MessageBody {
+                sender: 11,
+                ..reply()
+            }],
+        );
+        let mut rows = vec![];
+        api.include_recent(&chat, &mut rows).unwrap();
+        api.include_recent(&chat, &mut rows).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert!(api.activity(&chat, &rows).starts_with("120|0|120|"));
+        assert_eq!(
+            api.include_recent(&direct("0:1:11:22"), &mut rows),
+            Err("account")
+        );
     }
 
     #[test]
     fn fallback_never_infers_silence_or_accepts_unrelated_messages() {
         let api = sample_inbox();
-        let check = |rows: &[MessageBody]| api.verified_activity("0:1:11:22", 11, rows, 100);
+        let check = |rows: &[MessageBody]| api.verified_activity("0:1:11:22", 11, rows, 100, false);
         assert!(check(&[reply()]).is_some());
         assert!(check(&[]).is_none());
         for invalid in [

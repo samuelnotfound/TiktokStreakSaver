@@ -50,13 +50,14 @@ actor NativeSender {
     }
     deinit { if let session { streak_close(session) } }
 
-    func prepare(_ friend: FriendConfig, readOnly: Bool = false) -> (status: String, id: String, name: String, activity: ChatSnapshot?) {
+    func prepare(_ friend: FriendConfig, readOnly: Bool = false, allowPartial: Bool = false) -> (status: String, id: String, name: String, activity: ChatSnapshot?) {
         guard let session else { return ("login", "", "", nil) }
         let name = friend.isGroup ? friend.displayName : friend.username
         guard !name.contains("\0") else { return ("missing", "", "", nil) }
+        let mode: Int32 = readOnly ? 1 : (allowPartial && !friend.isGroup ? 2 : 0)
         let pointer = name.withCString { value in
             (friend.tikTokID ?? "").withCString { peer in
-                streak_prepare(session, value, peer, friend.isGroup ? 1 : 0, Int64(Calendar.current.startOfDay(for: Date()).timeIntervalSince1970), readOnly ? 1 : 0)
+                streak_prepare(session, value, peer, friend.isGroup ? 1 : 0, Int64(Calendar.current.startOfDay(for: Date()).timeIntervalSince1970), mode)
             }
         }
         guard let pointer else { return ("incomplete", "", "", nil) }

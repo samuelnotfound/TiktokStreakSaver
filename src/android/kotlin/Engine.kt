@@ -193,8 +193,8 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
         }
     }
 
-    // An incomplete inbox stays cached for the lifetime of its native handle.
-    // Retry only the affected private reads with one fresh inbox for the run.
+    // Rust resumes incomplete pagination. Only read-only checks get another
+    // independent inbox here, so a retry cannot resubmit a message.
     private fun prepare(f: JSONObject): List<String>? {
         val readOnly = readOnlyCheck(mode, f.group)
         val day = midnight()
@@ -205,7 +205,11 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                     f.peer.toByteArray(),
                     if (f.group) 1 else 0,
                     day,
-                    if (readOnly) 1 else 0,
+                    when {
+                        readOnly -> 1
+                        !f.group && mode in listOf(SEND, RETRY, LOW_BATTERY) -> 2
+                        else -> 0
+                    },
                 )
                 ?.decodeToString()
                 ?.split('|')

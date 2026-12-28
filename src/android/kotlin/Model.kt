@@ -482,7 +482,7 @@ object Native {
         id: ByteArray,
         group: Int,
         midnight: Long,
-        readOnly: Int,
+        mode: Int,
     ): ByteArray?
 
     external fun send(ptr: Long, text: ByteArray): ByteArray?

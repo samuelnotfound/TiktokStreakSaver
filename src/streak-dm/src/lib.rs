@@ -95,11 +95,16 @@ unsafe extern "C" fn streak_prepare(
     pin: *const c_char,
     group: i32,
     midnight: i64,
-    read_only: i32,
+    mode: i32,
 ) -> *const c_char {
     call(handle, |s| {
         s.prepared = None;
         let (name, pin) = (input(name)?, input(pin)?);
+        let read_only = mode == 1;
+        let allow_partial = mode == 2 && group == 0;
+        if !(0..=2).contains(&mode) {
+            return Err("invalid");
+        }
         s.rt.block_on(async {
             timeout(Duration::from_secs(50), async {
                 let resolved = async {
@@ -118,14 +123,21 @@ unsafe extern "C" fn streak_prepare(
                 .await;
                 let (chat, id, h) = match resolved {
                     Ok(found) => found,
-                    Err(err) if read_only != 0 && group == 0 && !pin.is_empty() => {
+                    Err(err) if read_only && group == 0 && !pin.is_empty() => {
                         return s.api.recover_activity(name, pin, midnight, err).await
+                    }
+                    Err(err) if allow_partial && !pin.is_empty() => {
+                        let (chat, before) = s.api.recover_friend(name, pin, err).await?;
+                        let activity = s.api.activity(&chat, &before);
+                        s.prepared = Some((chat, before));
+                        return Ok(format!("ok|{pin}|{name}|{activity}"));
                     }
                     Err(err) => return Err(err),
                 };
-                let before = match s.api.history(&chat, Some(midnight), read_only != 0).await {
-                    Ok(rows) if !rows.is_empty() || read_only == 0 => rows,
-                    result if read_only != 0 && !matches!(result, Err("login" | "rejected")) => {
+                let mut before = match s.api.history(&chat, Some(midnight), read_only).await {
+                    Ok(rows) if !rows.is_empty() || !read_only => rows,
+                    Err("partial" | "network" | "incomplete") if allow_partial => Vec::new(),
+                    result if read_only && !matches!(result, Err("login" | "rejected")) => {
                         if let Some(snapshot) = s.api.display_fallback(&chat, midnight) {
                             return Ok(format!("ok|{id}|{h}|{snapshot}"));
                         }
@@ -133,11 +145,14 @@ unsafe extern "C" fn streak_prepare(
                     }
                     result => result?,
                 };
+                if allow_partial {
+                    s.api.include_recent(&chat, &mut before)?;
+                }
                 if group != 0 && !activity::can_check_group(&chat, &before) {
                     return Err("incomplete");
                 }
                 let activity = s.api.activity(&chat, &before);
-                if read_only == 0 {
+                if !read_only {
                     s.prepared = Some((chat, before));
                 }
                 Ok(format!("ok|{id}|{h}|{activity}"))

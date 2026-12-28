@@ -39,9 +39,9 @@ JNIEXPORT jbyteArray JNICALL JNI(counts)(JNIEnv *env, jobject obj, jlong ptr, jb
 JNIEXPORT jbyteArray JNICALL JNI(directory)(JNIEnv *env, jobject obj, jlong ptr) {
     return result(env, streak_directory(SESSION));
 }
-JNIEXPORT jbyteArray JNICALL JNI(prepare)(JNIEnv *env, jobject obj, jlong ptr, jbyteArray name, jbyteArray id, jint group, jlong midnight, jint read_only) {
+JNIEXPORT jbyteArray JNICALL JNI(prepare)(JNIEnv *env, jobject obj, jlong ptr, jbyteArray name, jbyteArray id, jint group, jlong midnight, jint mode) {
     char *s = text(env,name), *pin = text(env,id);
-    const char *r = (s && pin) ? streak_prepare(SESSION,s,pin,group,midnight,read_only) : NULL;
+    const char *r = (s && pin) ? streak_prepare(SESSION,s,pin,group,midnight,mode) : NULL;
     free(s); free(pin);
     return result(env,r);
 }

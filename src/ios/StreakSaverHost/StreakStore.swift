@@ -131,7 +131,8 @@ final class StreakStore: ObservableObject {
             var status = "unconfirmed"
             do {
                 let readOnly = inspect || (evening && !f.isGroup)
-                var match = await client.prepare(f, readOnly: readOnly)
+                let allowPartial = !inspect && !evening && !f.isGroup
+                var match = await client.prepare(f, readOnly: readOnly, allowPartial: allowPartial)
                 if readOnly && !f.isGroup && ["inbox", "unavailable", "network", "partial"].contains(match.status) {
                     guard !stop, !Task.isCancelled, LoginSession.cookies == cookies else { break }
                     if retryReader == nil {
@@ -155,7 +156,7 @@ final class StreakStore: ObservableObject {
                    let snapshot = match.activity, snapshot.restoreDeadline != nil, (snapshot.remaining ?? 0) > 0 {
                     let outcome = await attemptRestore(f, snapshot: snapshot, client: client)
                     reminders.append("\(f.target) · \(outcome)")
-                    match = await client.prepare(f)
+                    match = await client.prepare(f, allowPartial: allowPartial)
                     guard !stop, !Task.isCancelled, LoginSession.cookies == cookies else { break }
                     status = match.status
                 }

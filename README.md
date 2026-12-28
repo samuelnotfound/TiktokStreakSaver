@@ -45,7 +45,7 @@ Missing a friend? Tap **Friends → + → Import from TikTok** to check again an
 
 **iPhone** · In **Shortcuts → Automation**, create a daily **Time of Day** automation. Choose **Maintain TikTok Streaks** and **Run Immediately**. Pick a time when your phone is usually unlocked. [iPhone setup guide](docs/ios-limitations.md)
 
-Use one device per account to avoid duplicate messages.
+Use one device per account. Manual and scheduled runs skip known sends. If TikTok returns incomplete chat history, a verified friend can still receive a message, even if you already wrote to them in TikTok.
 
 The **Evening check** reminds you who hasn’t replied. It can also message groups that were quiet all day. For reminders only, turn off **Message quiet groups** in Settings.
 

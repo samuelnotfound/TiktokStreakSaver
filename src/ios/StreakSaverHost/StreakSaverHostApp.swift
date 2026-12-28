@@ -164,7 +164,7 @@ struct TodayView: View {
             Button("Send now") { Task { await store.run() } }
         } message: {
             let preview = store.randomize ? "A random message will be chosen for each chat." : store.message
-            Text("\(preview)\n\nSkip anyone you already messaged today, including directly in TikTok.")
+            Text("\(preview)\n\nKnown sends are skipped. If TikTok only loads part of a chat, you may send a duplicate.")
         }
     }
 }
@@ -204,7 +204,7 @@ struct RecipientPicker: View {
             }
             .confirmationDialog("Send to selected chats (\(ids.count))?", isPresented: $confirm, titleVisibility: .visible) {
                 Button("Send now") { let chosen = ids; dismiss(); Task { await store.run(only: chosen) } }
-            } message: { Text("Skip anyone you already messaged today, including directly in TikTok.") }
+            } message: { Text("Known sends are skipped. If TikTok only loads part of a chat, you may send a duplicate.") }
         }
     }
 }

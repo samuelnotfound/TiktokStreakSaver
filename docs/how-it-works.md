@@ -91,7 +91,7 @@ Friends shows a single restore total only when the available counts agree. The a
 
 The client starts at the first inbox page and follows the cursor TikTok returns. It allows up to 100 pages within a 20-second loading window. A network failure, incomplete response or repeated cursor can trigger one retry after 350 milliseconds. The client keeps usable rows from earlier pages and removes duplicates.
 
-If TikTok never signals the final page, the inbox remains incomplete. An already loaded private chat can still pass the identity and membership checks. A missing chat in that situation produces **Only part of the inbox loaded**. Groups require the complete list because a second group with the same name might be on a later page.
+If a selected chat is missing from a partial inbox, the client resumes at the interrupted page. A looping cursor restarts pagination from the first page. This extra pass has a ten-second budget and is shared across recipients. Earlier chats remain available. Groups require the complete list because a second group with the same name might be on a later page.
 
 For a linked friend, the client searches for the saved ID paired with the signed-in account. For an unlinked username, it looks up the handles of inbox participants in batches of four and compares them without regard to letter case. The client requires a unique matching conversation and membership. The app also checks the other saved rows for duplicate recipients.
 
@@ -99,7 +99,7 @@ For a linked friend, the client searches for the saved ID paired with the signed
 
 The phone passes the start of the local day to Rust. The client requests 20 recent messages. When TikTok indicates older messages exist, the client needs evidence that the page reaches before midnight or that there is enough activity to skip sending. In a private chat, a message from the friend alone cannot rule out an earlier outgoing message.
 
-A partial history read gets one retry with up to 100 messages. A network or incomplete-response error gets one retry at the original size. If a send still cannot be checked, it stops before submission. Groups also require a nonempty, consistent chat history before they can be classified as quiet.
+A partial history read gets one retry with up to 100 messages. A network or incomplete-response error gets one retry at the original size. If the history is still incomplete, a manual or scheduled private send can continue for a verified friend. A message sent outside the app can be missed and duplicated. Groups also require a nonempty, consistent chat history before they can be classified as quiet.
 
 The activity summary checks the conversation ID, short ID, chat type, sender, server message ID, status and message type. It normalizes timestamps to seconds and keeps the latest outgoing, incoming and overall times. A later partial read cannot move those stored times backwards.
 
@@ -113,9 +113,9 @@ The activity summary checks the conversation ID, short ID, chat type, sender, se
 
 ### What a partial inbox can tell you
 
-A read-only refresh has two extra ways to find positive evidence of activity. It can use a recent message included with the inbox, or it can look up a saved friend through a unique private conversation ID in the streak list. The recovered message must belong to that chat and fall within the current day. The private lookup also checks the participant IDs. Private evening checks use the same read-only lookup. If the inbox or history is incomplete or the connection fails, the app can try a fresh read once. This retry never sends a message.
+A read-only check can show a reply from a recent inbox message. For a linked friend, the app can also read the conversation identified by the authenticated streak list. A verified direct history page reaching before local midnight can establish that there are no more messages to check today. A sparse preview cannot establish that.
 
-These fallbacks can show a reply time. They cannot establish silence, prepare a send or spend a restore. A missing chat can therefore have a valid day count and a visible reply time while a subsequent send check still fails.
+Manual and scheduled runs check for outgoing messages in both the available chat history and the inbox preview. A missing inbox row can be recovered only for a saved numeric friend ID with one matching private streak, a known account owner and a server message that identifies the conversation and its short ID. Conflicting IDs, rejected requests and membership failures block the send. This recovery cannot authorize a restore. Read-only checks never submit messages.
 
 ## Sending and confirmation
 
@@ -123,7 +123,7 @@ The [Android engine](../src/android/kotlin/Engine.kt) and [iPhone store](../src/
 
 1. **Choose the queue.** A manual run starts with enabled private friends still due, or the selected subset. A scheduled run can import newly discovered streaks first. With auto-restore enabled, it can also check friends already messaged today for a lost streak. **Send now** and **Choose chats** skip yellow streaks. Scheduled runs still check messages since local midnight because a flame can stay yellow overnight.
 2. **Prepare the chat.** Verify the account and conversation, read activity and check restore eligibility. If a restore consumes the prepared conversation, prepare it again before considering a message.
-3. **Skip duplicates.** An outgoing message since local midnight covers the friend for the day, including one sent in TikTok. A pending attempt on this device can also block a repeat. With **Continue after a failed chat** enabled, the app can move on to the next friend.
+3. **Skip duplicates.** An outgoing message since local midnight covers the friend for the day, including one sent in TikTok. A pending attempt on this device can also block a repeat. With the option to continue after errors enabled, the app can move on to the next friend.
 4. **Record the attempt.** Choose the saved text or a built-in random message. Save a pending marker against the local row and the verified peer ID or group name. This also protects against deleting and re-importing a verified friend on the same device.
 5. **Submit once.** Rust records the attempted conversation for this session and assigns a unique client message ID. The receipt must have a positive server message ID, clean status and check codes, and a matching client ID if TikTok returns one. A server ID already present in the earlier history cannot confirm a new send.
 6. **Read back the message.** The client waits 0.5, 1.2 and 2.4 seconds before successive checks, stopping at the first match. It checks the server ID, conversation identifiers, message type, exact text, status and sender when known. These checks only read history.

@@ -85,7 +85,7 @@ fun MainActivity.home() {
             confirm(
                 if (fromPicker) "Send to selected chats (${ids.size})?"
                 else "Check chats and send?",
-                "Skip anyone you already messaged today, including directly in TikTok.$restore",
+                "Known sends are skipped. If TikTok only loads part of a chat, you may send a duplicate.$restore",
                 "Send now",
             ) {
                 val targets = store.pickerIds(ids)
