@@ -2,7 +2,8 @@ name: Android Release Build
 
 on:
   push:
-    tags: ['v*']
+    # Betas are published with the iOS build after both artifacts are verified.
+    tags: ['v*', '!v*-beta.*']
   workflow_dispatch:
     inputs:
       version:
