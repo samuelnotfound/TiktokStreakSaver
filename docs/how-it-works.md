@@ -121,7 +121,7 @@ These fallbacks can show a reply time. They cannot establish silence, prepare a 
 
 The [Android engine](../src/android/kotlin/Engine.kt) and [iPhone store](../src/ios/StreakSaverHost/StreakStore.swift) choose which friends to process. The shared client checks each conversation separately.
 
-1. **Choose the queue.** A manual run starts with enabled private friends still due, or the selected subset. A scheduled run can import newly discovered streaks first. With auto-restore enabled, it can also check friends already messaged today for a lost streak. **Choose chats** also hides yellow streaks. **Send now** and scheduled runs still check messages since local midnight because a flame can stay yellow overnight.
+1. **Choose the queue.** A manual run starts with enabled private friends still due, or the selected subset. A scheduled run can import newly discovered streaks first. With auto-restore enabled, it can also check friends already messaged today for a lost streak. **Send now** and **Choose chats** skip yellow streaks. Scheduled runs still check messages since local midnight because a flame can stay yellow overnight.
 2. **Prepare the chat.** Verify the account and conversation, read activity and check restore eligibility. If a restore consumes the prepared conversation, prepare it again before considering a message.
 3. **Skip duplicates.** An outgoing message since local midnight covers the friend for the day, including one sent in TikTok. A pending attempt on this device can also block a repeat. With **Continue after a failed chat** enabled, the app can move on to the next friend.
 4. **Record the attempt.** Choose the saved text or a built-in random message. Save a pending marker against the local row and the verified peer ID or group name. This also protects against deleting and re-importing a verified friend on the same device.
@@ -174,7 +174,7 @@ TikTok decides whether to grant the restore. Group chats are excluded. A success
 
 [Shortcuts](../src/ios/SharedAppIntents/MaintainStreakShortcutIntent.swift) opens the app for **Maintain TikTok Streaks** or **Check Streak Replies**. The first invokes the scheduled daily run. The second invokes the evening check. A locked device or an interrupted foreground session can prevent completion. See [iPhone scheduling](ios-limitations.md).
 
-The [widget](../src/ios/StreakSaverExtension/StreakSaverExtension/StreakWidget.swift) shows the same streak and fading counts as Home. It uses saved send times for enabled friends to decide whether to offer **Send now**. It requests another timeline at the earlier of local midnight and 30 minutes from now. The system chooses the actual refresh time. A [widget send request](../src/ios/SharedAppIntents/MaintainStreakIntent.swift) opens the host app to do the work. Incompatible signing or App Group settings can leave the widget without the app’s data.
+The [widget](../src/ios/StreakSaverExtension/StreakSaverExtension/StreakWidget.swift) shows the same streak and fading counts as Home. It offers **Send now** only when Home has an eligible recipient. It requests another timeline at the earlier of local midnight and 30 minutes from now. The system chooses the actual refresh time. A [widget send request](../src/ios/SharedAppIntents/MaintainStreakIntent.swift) opens the host app to do the work. Incompatible signing or App Group settings can leave the widget without the app’s data.
 
 ## Troubleshooting
 

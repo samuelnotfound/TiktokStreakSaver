@@ -10,7 +10,7 @@ extension FriendConfig {
         (lastMessageSent.map { Calendar.current.isDateInToday($0) } ?? false) ||
             (isGroup && activity?.activeToday == true)
     }
-    // A yellow flame only filters the manual picker. It doesn't confirm a send.
+    // Hide yellow streaks from manual sends. Scheduled runs still check daily activity.
     var inRecipientPicker: Bool {
         isEnabled && !isGroup && !sentToday && activity?.wroteToday != true && (!live || fading)
     }

@@ -1,6 +1,5 @@
 package com.jon2g.tiktokstreaksaver
 
-import android.text.*
 import android.view.*
 import android.widget.*
 import org.json.*
@@ -10,7 +9,7 @@ const val DEFAULT = "Hey! Keeping our streak alive! 🔥"
 fun MainActivity.home() {
     val contacts = store.friends()
     val enabledFriends = contacts.filter { it.enabled && !it.group }
-    val due = enabledFriends.filterNot { it.sent }
+    val due = enabledFriends.filter { it.inRecipientPicker }
     val streaks = label("", 21, fg, true)
     val fading = label("", 21, fg, true)
     val status = label("", 13, muted)
@@ -65,51 +64,20 @@ fun MainActivity.home() {
             info("Evening check", clock(atMinute(p.eveningMinutes())))
         }
     }
-    body.card(vertical = 18, gap = 18) {
-        line("Streak message", 17, fg, true)
-        val field =
-            EditText(context).apply {
-                setText(p.getString("message_text", DEFAULT))
-                hint = "Write a message"
-                minLines = 2
-                maxLines = 5
-                textSize = 17f
-                setTextColor(fg)
-                setHintTextColor(muted)
-                pad(12, 12)
-                background = shape(inset, 16)
-                gravity = Gravity.START or Gravity.TOP
-                isEnabled = !p.flag("randomize_normal_messages")
-                addTextChangedListener(
-                    object : TextWatcher {
-                        override fun afterTextChanged(s: Editable) {
-                            p.edit().putString("message_text", s.toString()).apply()
-                        }
-
-                        override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-
-                        override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-                    }
-                )
-            }
-        put(field, gap = 12)
-        option("Randomize messages", !field.isEnabled) { on ->
-            p.edit().putBoolean("randomize_normal_messages", on).apply()
-            field.isEnabled = !on
-        }
-    }
     body.put(status, gap = 4)
     updateCheck = { updateProgress(store.friends()) }
     updateProgress(contacts)
     if (Engine.busy && !Engine.refreshing)
         body.button("Stop after this chat") { if (Engine.busy) Engine.stop = true else draw() }
     else if (enabledFriends.isEmpty()) body.button("Add a friend", true) { go(1) }
+    else if (due.isEmpty() && enabledFriends.any { !it.sent })
+        body.button("View streaks", true) { go(1) }
     else if (due.isEmpty()) body.button("See who got it", true) { runResults() }
     else {
         fun send(ids: Set<String>, fromPicker: Boolean = false) {
             if (!ready()) return
-            if (ids.isEmpty()) {
-                tip("Choose at least one friend")
+            if (store.pickerIds(ids).isEmpty()) {
+                if (fromPicker) tip("Choose at least one friend") else draw()
                 return
             }
             val restore =
@@ -120,40 +88,38 @@ fun MainActivity.home() {
                 "Skip anyone you already messaged today, including directly in TikTok.$restore",
                 "Send now",
             ) {
-                val targets = if (fromPicker) store.pickerIds(ids) else ids
+                val targets = store.pickerIds(ids)
                 // An empty ID set would ask the engine to send to everyone.
                 if (targets.isEmpty()) tip("No selected chats are available")
                 else execute(SEND, targets)
             }
         }
         body.button("Send now", true) { send(due.map { it.id }.toSet()) }
-        if (due.any { it.inRecipientPicker })
-            body.put(
-                textButton("Choose recipients") {
-                    val choices = store.friends().filter { it.inRecipientPicker }
-                    if (choices.isEmpty()) {
-                        draw()
-                        return@textButton
+        body.put(
+            textButton("Choose recipients") {
+                val choices = store.friends().filter { it.inRecipientPicker }
+                if (choices.isEmpty()) {
+                    draw()
+                    return@textButton
+                }
+                val checked = BooleanArray(choices.size)
+                alert()
+                    .setTitle("Choose chats")
+                    .setMultiChoiceItems(choices.map { it.title }.toTypedArray(), checked) {
+                        _,
+                        i,
+                        on ->
+                        checked[i] = on
                     }
-                    val checked = BooleanArray(choices.size)
-                    alert()
-                        .setTitle("Choose chats")
-                        .setMultiChoiceItems(choices.map { it.title }.toTypedArray(), checked) {
-                            _,
-                            i,
-                            on ->
-                            checked[i] = on
-                        }
-                        .setPositiveButton("Continue") { _, _ ->
-                            val ids =
-                                choices.filterIndexed { i, _ -> checked[i] }.map { it.id }.toSet()
-                            send(store.pickerIds(ids), fromPicker = true)
-                        }
-                        .setNegativeButton("Cancel", null)
-                        .show()
-                },
-                gap = 5,
-            )
+                    .setPositiveButton("Continue") { _, _ ->
+                        val ids = choices.filterIndexed { i, _ -> checked[i] }.map { it.id }.toSet()
+                        send(store.pickerIds(ids), fromPicker = true)
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            },
+            gap = 5,
+        )
     }
     if (p.flag("is_scheduled") && BackgroundStatus(this).needsReview)
         body.put(

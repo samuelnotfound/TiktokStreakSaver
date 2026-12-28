@@ -97,7 +97,7 @@ val JSONObject.activeStreak
     get() = live && optLong("active") > now()
 val JSONObject.sent
     get() = optLong("mine") >= midnight()
-// A yellow flame only filters the manual picker. It doesn't confirm a send.
+// Hide yellow streaks from manual sends. Scheduled runs still check daily activity.
 val JSONObject.inRecipientPicker
     get() = enabled && !group && !sent && !activeStreak
 val JSONObject.covered

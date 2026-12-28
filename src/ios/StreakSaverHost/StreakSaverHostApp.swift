@@ -99,11 +99,12 @@ struct TodayView: View {
     @State private var selection = false
     @State private var showRuns = false
     @State private var confirm = false
-    @FocusState private var writing: Bool
-    private var due: [FriendConfig] { store.due.filter { !$0.isGroup } }
+    private var due: [FriendConfig] { store.pickerFriends }
+    private var viewStreaks: Bool { due.isEmpty && store.due.contains { !$0.isGroup } }
     private var dailyCount: Int { store.enabled.filter { !$0.isGroup }.count }
     private var action: String {
         if dailyCount == 0 { return "Add a friend" }
+        if viewStreaks { return "View streaks" }
         return due.isEmpty ? "See who got it" : "Send now"
     }
     private var card: some View {
@@ -138,36 +139,27 @@ struct TodayView: View {
                     TimelineView(.periodic(from: .now, by: 60)) { t in Text(t.date, style: .time).font(.subheadline.monospacedDigit()) }
                 }
                 card
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Streak message").font(.headline)
-                    TextField("Write a message", text: $store.message, axis: .vertical)
-                        .lineLimit(2...5).focused($writing).disabled(store.randomize || store.running)
-                        .padding(12).background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 16))
-                        .onChange(of: store.message) { _, _ in store.saveOptions() }
-                    Toggle("Randomize messages", isOn: $store.randomize).onChange(of: store.randomize) { _, _ in store.saveOptions() }
-                }.padding(18).background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 24))
                 if store.importing { ProgressView("Checking streaks…") }
                 if !store.progress.isEmpty { Text(store.progress).font(.footnote).foregroundStyle(.secondary) }
                 if store.running { Button("Stop after this chat", role: .destructive) { store.stop = true } }
                 else {
                     Button {
-                        writing = false
-                        if dailyCount == 0 { tab = 1 }
+                        if dailyCount == 0 || viewStreaks { tab = 1 }
                         else if due.isEmpty { showRuns = true }
                         else { confirm = true }
                     } label: {
                         Text(action).font(.headline).frame(maxWidth: .infinity, alignment: .center).padding(.vertical, 9)
                     }.streakButton().disabled(!due.isEmpty && !store.randomize && store.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    if !store.pickerFriends.isEmpty { Button("Choose recipients") { selection = true } }
+                    if !due.isEmpty { Button("Choose recipients") { selection = true } }
                 }
                 NavigationLink { ShortcutGuide() } label: { Label("Daily automation", systemImage: "clock") }
             }.padding(20)
         }
-        .scrollDismissesKeyboard(.interactively)
         .background(Color(uiColor: .systemGroupedBackground))
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(isPresented: $showRuns) { HistoryView() }
         .sheet(isPresented: $selection) { RecipientPicker() }
+        .onChange(of: due.map(\.id)) { _, ids in if ids.isEmpty { confirm = false } }
         .confirmationDialog("Check chats and send?", isPresented: $confirm, titleVisibility: .visible) {
             Button("Send now") { Task { await store.run() } }
         } message: {

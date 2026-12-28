@@ -34,7 +34,7 @@ struct StreakStatusProvider: TimelineProvider {
         let friends = settings.getFriends().filter { !$0.isGroup }
         return .init(date: .now, shared: AppGroupSupport.isAvailable, signedIn: active,
                      total: friends.filter(\.live).count, fading: friends.filter(\.fading).count,
-                     canSend: friends.contains { $0.isEnabled && !$0.sentToday })
+                     canSend: friends.contains(where: \.inRecipientPicker))
     }
 }
 

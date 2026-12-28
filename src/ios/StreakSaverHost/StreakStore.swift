@@ -84,18 +84,18 @@ final class StreakStore: ObservableObject {
         accountName = AccountProfile.name
         displayName = AccountProfile.displayName
         WidgetCenter.shared.reloadAllTimelines()
-        if !running && PendingStreakRun.consume() { Task { await run(scheduled: true) } }
+        if !running && PendingStreakRun.consume() { Task { await run() } }
         else if signedIn { Task { await checkActivity() } }
         else { nextImport = .distantPast; importStatus = ""; unresolved = [] }
     }
 
     func run(only: Set<String>? = nil, evening: Bool = false, inspect: Bool = false, scheduled: Bool = false) async {
-        let selected = (!scheduled && !inspect && !evening && only == nil) ? Set(due.map(\.id)) : nil
+        let manual = !scheduled && !inspect && !evening
+        let selected: Set<String>? = manual ? (only ?? Set(pickerFriends.map(\.id))) : nil
         if scheduled || inspect { await importStreaks(force: inspect) }
         else if let current = importTask { await current.value }
         guard !running else { return }
-        var queue = only.map { ids in pickerFriends.filter { ids.contains($0.id) } } ?? (evening || inspect ? enabled : (scheduled && autoRestore ? enabled : due).filter { !$0.isGroup })
-        if let selected { queue.removeAll { !selected.contains($0.id) } }
+        var queue = selected.map { ids in pickerFriends.filter { ids.contains($0.id) } } ?? (evening || inspect ? enabled : (scheduled && autoRestore ? enabled : due).filter { !$0.isGroup })
         if evening && !quietGroups { queue.removeAll { $0.isGroup } }
         guard !queue.isEmpty else {
             progress = "No messages due today."
