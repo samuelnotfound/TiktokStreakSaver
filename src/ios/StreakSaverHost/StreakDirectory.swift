@@ -2,13 +2,15 @@ import Foundation
 import WidgetKit
 
 extension StreakStore {
-    func remove(_ friend: FriendConfig) {
+    func remove(_ selected: FriendConfig) {
+        guard !running, let friend = friends.first(where: { $0.id == selected.id }) else { return }
         if !friend.isGroup {
             let key = friend.tikTokID ?? "handle_" + friend.username.lowercased()
             SharedSettings.shared.setBool("excluded_streak_" + key, true)
         }
         friends.removeAll { $0.id == friend.id }
         saveFriends()
+        WidgetCenter.shared.reloadAllTimelines()
     }
 
     // Coalesce foreground refresh, sign-in and Shortcuts without blocking the UI.

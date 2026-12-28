@@ -26,7 +26,7 @@ You need a TikTok account, an internet connection and an existing conversation w
 4. **Set a schedule** using the instructions below. Enable only the chats you want included.
 5. **Check History** after the first run. Open a run to see which sends TikTok confirmed and which need attention.
 
-> **Android users** · Auto-restore is on by default. A manual or scheduled run can spend one of your limited TikTok restores on an eligible friend. Turn off **Settings → Auto-restore streaks** if you’d rather choose when to use them. You can still tap **Restore** in Friends. Groups are excluded.
+> **Auto-restore is on by default on both platforms.** A manual or scheduled run can spend one of your limited TikTok restores on an eligible friend. Turn off **Settings → Auto-restore streaks** if you’d rather choose when to use them. You can still tap **Restore** in Friends. Groups are excluded.
 
 ### Android 7.0 or newer
 
@@ -69,7 +69,7 @@ This fork builds on [Jon2G’s Streak Saver](https://github.com/Jon2G/TiktokStre
 
 Automatic import runs after sign-in and refreshes periodically when you open the app or a scheduled run starts. Import itself sends no messages and uses no restores. It keeps your custom names and disabled switches. **Import from TikTok** in Friends also brings back active and fading streaks you removed. Recovered friends start enabled.
 
-On Android you can restore eligible friendships, see remaining restores when TikTok reports them and export friends or diagnostic logs. On iPhone, use TikTok itself to restore an eligible streak.
+Both apps can restore eligible friendships and show remaining restores when TikTok reports them.
 
 ## Build from source
 

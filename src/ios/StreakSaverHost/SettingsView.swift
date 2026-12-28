@@ -154,7 +154,7 @@ struct SettingsView: View {
         .confirmationDialog("Sign out of TikTok on this device?", isPresented: $logout, titleVisibility: .visible) {
             Button("Sign out", role: .destructive) {
                 Task {
-                    do { try await LoginSession.logout(); AccountProfile.clear(); store.signedIn = false; store.autoRestore = false; store.saveOptions(); store.refresh() }
+                    do { try await LoginSession.logout(); AccountProfile.clear(); store.signedIn = false; store.refresh() }
                     catch { store.notice = "Could not clear the TikTok session." }
                 }
             }

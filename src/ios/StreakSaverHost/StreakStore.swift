@@ -17,7 +17,7 @@ final class StreakStore: ObservableObject {
     @Published var displayName = AccountProfile.displayName
     @Published var checking = false
     @Published var unresolved: [String] = []
-    @Published var autoRestore = SharedSettings.shared.getBool("auto_restore")
+    @Published var autoRestore = SharedSettings.shared.getBool("auto_restore", default: true)
     @Published var remind = SharedSettings.shared.getBool("evening_remind", default: true)
     @Published var quietGroups = SharedSettings.shared.getBool("quiet_groups", default: true)
     @Published var importing = false
@@ -74,7 +74,7 @@ final class StreakStore: ObservableObject {
         if scheduled || inspect { await importStreaks(force: inspect) }
         else if let current = importTask { await current.value }
         guard !running else { return }
-        var queue = only.map { ids in enabled.filter { ids.contains($0.id) } } ?? (evening || inspect ? enabled : due.filter { !$0.isGroup })
+        var queue = only.map { ids in enabled.filter { ids.contains($0.id) } } ?? (evening || inspect ? enabled : (scheduled && autoRestore ? enabled : due).filter { !$0.isGroup })
         if let selected { queue.removeAll { !selected.contains($0.id) } }
         if evening && !quietGroups { queue.removeAll { $0.isGroup } }
         guard !queue.isEmpty else {

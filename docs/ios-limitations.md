@@ -7,7 +7,7 @@ Streak Saver for iOS 17 and later uses Apple Shortcuts for scheduling. Both acti
 
 Choose times when you expect the phone to be unlocked. iOS may prevent an automation from opening the app on a locked device, or suspend a run if the app leaves the foreground. The widget also opens the app. A scheduled trigger alone does not confirm a send.
 
-After setup, check **History** and your TikTok inbox. If a send is unconfirmed, check the conversation before you retry. If the session expires, sign in again. Restore eligible streaks in TikTok on iPhone.
+After setup, check **History** and your TikTok inbox. If a send is unconfirmed, check the conversation before you retry. If the session expires, sign in again. Auto-restore is on by default. A daily run can spend a limited restore for an eligible friend. Use Settings to turn it off or Friends to restore manually.
 
 Workflow IPAs require signing. Check that the app still opens after signing or renewing it and that both Shortcuts actions are available. Shared widget data also depends on the App Group entitlement.
 

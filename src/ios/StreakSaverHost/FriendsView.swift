@@ -86,7 +86,7 @@ struct FriendsView: View {
                 ForEach(store.friends) { f in
                     VStack(alignment: .leading) {
                         HStack {
-                            Button { editing = f } label: { FriendLabel(friend: f).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle()) }
+                            Button { removing = nil; editing = f } label: { FriendLabel(friend: f).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle()) }
                                 .buttonStyle(.plain)
                             Toggle("Enabled", isOn: Binding(get: { f.isEnabled }, set: { value in
                                 guard let i = store.friends.firstIndex(where: { $0.id == f.id }) else { return }
@@ -94,15 +94,35 @@ struct FriendsView: View {
                                 store.saveFriends()
                             })).labelsHidden()
                         }
-                        if !f.isGroup && f.activity?.restoreDeadline != nil && (f.activity?.remaining ?? 0) > 0 && f.tikTokID != nil {
+                        if removing?.id == f.id {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text("Delete this chat from Streak Saver?").font(.subheadline.bold())
+                                Text("Scheduled messages will stop. Your TikTok chat stays intact.")
+                                    .font(.footnote).foregroundStyle(.secondary)
+                                HStack(spacing: 12) {
+                                    Button { removing = nil } label: { Text("Cancel").frame(maxWidth: .infinity) }
+                                        .buttonStyle(.bordered)
+                                    Button(role: .destructive) {
+                                        removing = nil
+                                        withAnimation { store.remove(f) }
+                                    } label: { Text("Delete").frame(maxWidth: .infinity) }
+                                        .buttonStyle(.borderedProminent).tint(.red)
+                                }.buttonBorderShape(.capsule)
+                            }.padding(.vertical, 6)
+                        } else if !f.isGroup && f.activity?.restoreDeadline != nil && (f.activity?.remaining ?? 0) > 0 && f.tikTokID != nil {
                             Button("Restore streak") { restoring = f }.buttonStyle(.bordered).buttonBorderShape(.capsule)
                         }
                     }.disabled(store.running)
-                    .swipeActions { Button("Remove", role: .destructive) { removing = f }.disabled(store.running) }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        // The destructive action belongs to the confirmation, not the swipe.
+                        Button { withAnimation { removing = f } } label: { Label("Delete", systemImage: "trash") }
+                            .tint(.red).disabled(store.running || store.importing)
+                    }
                 }
             }
         }
         .navigationTitle("Friends")
+        .onDisappear { removing = nil }
         .task { await store.checkActivity() }
         .toolbar {
             Menu {
@@ -113,9 +133,6 @@ struct FriendsView: View {
         .sheet(item: $editing) { EditFriend(friend: $0) }
         .confirmationDialog("Use one restore for \(restoring?.target ?? "")?", isPresented: Binding(get: { restoring != nil }, set: { if !$0 { restoring = nil } }), titleVisibility: .visible, presenting: restoring) { friend in
             Button("Use restore") { Task { await store.restore(friend) } }
-        }
-        .confirmationDialog("Remove \(removing?.target ?? "") from Streak Saver?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { f in
-            Button("Remove", role: .destructive) { store.remove(f) }
         }
     }
 }

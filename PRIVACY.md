@@ -12,7 +12,7 @@ Streak Saver stores your TikTok session cookies, account details, chat names, us
 
 - You sign in to TikTok in an embedded browser. TikTok handles your login. Streak Saver uses the session cookies after login.
 - The app sends session cookies directly to TikTok’s unofficial messaging service at `im-api-sg.tiktok.com` to identify conversations, read recent activity, send your message and check the result. TikTok receives the recipient and message text. The app also looks up public usernames and profile photos from TikTok without adding login cookies to those requests.
-- Both platforms send the `sessionid` cookie over HTTPS to TikTok’s unofficial mobile API at `api-va.tiktokv.com` to read streak counts, deadlines and remaining restores. Eligibility requests include user and conversation IDs. Restore requests include the other person’s user ID. Manual or automatic restores can spend a limited TikTok restore. Auto-restore defaults to on for Android and off for iPhone. Groups are excluded.
+- Both platforms send the `sessionid` cookie over HTTPS to TikTok’s unofficial mobile API at `api-va.tiktokv.com` to read streak counts, deadlines and remaining restores. Eligibility requests include user and conversation IDs. Restore requests include the other person’s user ID. Manual or automatic restores can spend a limited TikTok restore. Auto-restore is on by default on both platforms. Groups are excluded.
 - Links to GitHub open the project or its documentation. The app does not send TikTok cookies or chat data to GitHub.
 
 ## Your choices
