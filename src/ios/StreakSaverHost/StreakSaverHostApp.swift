@@ -107,9 +107,10 @@ struct TodayView: View {
     @State private var confirm = false
     @FocusState private var writing: Bool
     private var due: [FriendConfig] { store.due.filter { !$0.isGroup } }
-    private var sent: Int { store.enabled.filter { $0.lastMessageSent.map(Calendar.current.isDateInToday) == true }.count }
+    private var dailyCount: Int { store.enabled.filter { !$0.isGroup }.count }
+    private var sent: Int { dailyCount - due.count }
     private var action: String {
-        if store.enabled.isEmpty { return "Add a friend" }
+        if dailyCount == 0 { return "Add a friend" }
         return due.isEmpty ? "See who got it" : "Send now"
     }
     private var card: some View {
@@ -120,11 +121,11 @@ struct TodayView: View {
                 Metric(label: "Sent today", count: "\(sent)", icon: "checkmark.circle.fill", color: .green)
                 Metric(label: "Fading", count: "\(store.friends.filter(\.fading).count)", icon: "flame.fill", color: .gray)
             }
-            ProgressView(value: Double(store.enabled.count - store.due.count), total: Double(max(1, store.enabled.count))).tint(.streak)
+            ProgressView(value: Double(sent), total: Double(max(1, dailyCount))).tint(.streak)
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Remaining").font(.caption).foregroundStyle(.secondary)
-                    Text(store.due.count == 1 ? "1 chat" : "\(store.due.count) chats").bold().foregroundStyle(Color.streak)
+                    Text(due.count == 1 ? "1 chat" : "\(due.count) chats").bold().foregroundStyle(Color.streak)
                 }
                 Spacer()
                 VStack(alignment: .trailing, spacing: 4) {
@@ -162,7 +163,7 @@ struct TodayView: View {
                 else {
                     Button {
                         writing = false
-                        if store.enabled.isEmpty { tab = 1 }
+                        if dailyCount == 0 { tab = 1 }
                         else if due.isEmpty { tab = 2 }
                         else { confirm = true }
                     } label: {

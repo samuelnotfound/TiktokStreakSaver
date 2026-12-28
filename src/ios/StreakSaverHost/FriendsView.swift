@@ -28,8 +28,10 @@ struct FriendLabel: View {
                 }
                 if !friend.isGroup && !friend.displayName.isEmpty { Text(friend.target).font(.subheadline).foregroundStyle(.secondary) }
                 if let activity = friend.activity {
-                    Text(activity.subtitle(group: friend.isGroup)).font(.caption).foregroundStyle(.secondary)
+                    Text(activity.subtitle(group: friend.isGroup, sentToday: friend.sentToday)).font(.caption).foregroundStyle(.secondary)
                     if !friend.isGroup, let left = activity.remaining { Text("\(left) restores left").font(.caption).foregroundStyle(.secondary) }
+                } else if !friend.isGroup && friend.sentToday {
+                    Text("Waiting for a reply").font(.caption).foregroundStyle(.secondary)
                 }
             }
         }

@@ -104,8 +104,8 @@ final class StreakStore: ObservableObject {
             guard !stop, !Task.isCancelled, LoginSession.cookies == cookies else { break }
             progress = "\(checked + 1) of \(queue.count) · \(f.target)"
             let key = "pending_send_" + f.id
-            let held = settings.getString(key)
-            let pending = Double(held).map { Calendar.current.isDateInToday(Date(timeIntervalSince1970: $0)) } ?? false
+            var holds = [key]
+            var pending = false
             var status = "unconfirmed"
             do {
                 var match = await client.prepare(f)
@@ -127,10 +127,16 @@ final class StreakStore: ObservableObject {
                     status = match.status
                 }
                 if status == "ok", let snapshot = match.activity {
+                    // The row ID changes after deleting and re-importing a friend.
+                    holds.append(f.isGroup ? "pending_group_" + f.displayName.lowercased() : "pending_peer_" + match.id)
+                    pending = holds.contains { hold in
+                        guard let time = Double(settings.getString(hold)) else { return false }
+                        return Calendar.current.isDateInToday(Date(timeIntervalSince1970: time))
+                    }
                     f.activity = snapshot
                     if snapshot.wroteToday {
                         f.lastMessageSent = snapshot.mine
-                        settings.setString(key, "")
+                        holds.forEach { settings.setString($0, "") }
                     }
                     if let i = friends.firstIndex(where: { $0.id == f.id }) {
                         friends[i] = f
@@ -154,7 +160,8 @@ final class StreakStore: ObservableObject {
                     if pool.isEmpty { pool = settings.builtInMessages().shuffled() }
                     let text = randomize ? (pool.popLast() ?? message) : message
                     guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { notice = "Write a message first."; break }
-                    settings.setString(key, String(Date().timeIntervalSince1970))
+                    let attempted = String(Date().timeIntervalSince1970)
+                    holds.forEach { settings.setString($0, attempted) }
                     status = await client.send(text)
                     if status == "ok" && !f.isGroup {
                         if match.name.lowercased() != f.username.lowercased() {
@@ -180,7 +187,7 @@ final class StreakStore: ObservableObject {
                 friends[index] = f
                 saveFriends()
             }
-            if ok || (status == "rejected" && !pending) { settings.setString(key, "") }
+            if ok || (status == "rejected" && !pending) { holds.forEach { settings.setString($0, "") } }
             results.append(FriendMessageResult(friendId: f.id, username: f.target, success: ok,
                                                errorMessage: ok ? nil : failureMessage(status), timestamp: Date()))
             if status == "login" {

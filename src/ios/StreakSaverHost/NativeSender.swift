@@ -61,7 +61,7 @@ actor NativeSender {
         }
         guard let pointer else { return ("incomplete", "", "", nil) }
         let fields = String(cString: pointer).components(separatedBy: "|")
-        guard fields.count == 11, fields[0] == "ok", let snapshot = ChatSnapshot(fields) else {
+        guard fields.count == 11, fields[0] == "ok", let snapshot = ChatSnapshot(fields, previous: friend.activity) else {
             return (fields[0] == "ok" ? "incomplete" : fields[0], "", "", nil)
         }
         return ("ok", fields[1], fields[2], snapshot)
