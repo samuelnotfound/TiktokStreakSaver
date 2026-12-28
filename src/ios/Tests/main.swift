@@ -1,0 +1,31 @@
+import Foundation
+
+func entry(_ id: String, _ handle: String, end: Int64 = 4_000_000_000) -> StreakDirectory.Entry {
+    .init(id: id, username: handle, name: "A friend", remaining: 2, avatar: nil, reason: nil,
+          days: 18, active: 3_999_000_000, end: end, until: end + 3600)
+}
+
+let data = StreakDirectory(account: nil, available: true,
+                           friends: [entry("12", "river"), entry("13", "avery"), entry("14", "old", end: 1)],
+                           skipped: 0, missing: [])
+var saved: [FriendConfig] = []
+var excluded = Set(["excluded_streak_12", "excluded_streak_handle_avery", "excluded_streak_14"])
+var skipped = 0
+func importChats(_ manual: Bool) -> Int {
+    data.merge(into: &saved, skipped: &skipped, includeRemoved: manual, excluded: { excluded.contains($0) },
+               clear: { excluded.remove($0) }, renamed: { _ in })
+}
+precondition(importChats(false) == 0 && saved.isEmpty)
+precondition(importChats(true) == 2 && saved.count == 2)
+precondition(excluded == Set(["excluded_streak_14"]))
+saved[0].isEnabled = false
+saved[0].displayName = "Favorite"
+precondition(importChats(true) == 0 && saved.count == 2)
+precondition(!saved[0].isEnabled && saved[0].displayName == "Favorite")
+saved.removeAll()
+excluded.insert("excluded_streak_12")
+excluded.insert("excluded_streak_13")
+precondition(importChats(false) == 0 && importChats(true) == 2)
+saved[1].tikTokID = "77"
+precondition(importChats(true) == 0 && skipped == 1 && saved[1].tikTokID == "77")
+print("Manual re-import, automatic exclusions, expiry, duplicate and identity checks passed.")

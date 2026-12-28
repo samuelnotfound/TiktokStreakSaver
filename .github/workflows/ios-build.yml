@@ -24,6 +24,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Check manual and automatic imports
+        working-directory: src/ios
+        run: |
+          swiftc StreakEngine/StreakEngine/{SharedConstants,SharedSettings,AppGroupSupport,ChatSnapshot}.swift \
+            StreakSaverHost/StreakMerge.swift Tests/main.swift -o "$RUNNER_TEMP/check-import"
+          "$RUNNER_TEMP/check-import"
       - name: Prepare XcodeGen
         timeout-minutes: 3
         run: bash scripts/install-xcodegen-ci.sh

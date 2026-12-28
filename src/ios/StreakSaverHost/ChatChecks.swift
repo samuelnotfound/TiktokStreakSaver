@@ -6,7 +6,7 @@ extension StreakStore {
         guard signedIn, !running, !checking else { return }
         checking = true
         defer { checking = false }
-        await importStreaks(force: force)
+        await importStreaks(force: force, includeRemoved: force)
         guard !running, let session = LoginSession.cookies else { return }
         let client = NativeSender(cookies: session)
         for f in friends {

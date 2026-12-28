@@ -34,7 +34,7 @@ Install the APK from [Releases](../../releases) if a build of this fork is avail
 
 In **Settings**, turn on **Scheduled runs**. Choose **Daily Schedule** for a fixed time or **Run Interval** for a recurring check. Set **Evening check** for a time when your friends have had a chance to reply. Allow notifications, alarms and background activity when prompted. Android can delay a run if the device is offline or battery restrictions are in effect.
 
-### iOS 17 or newer · Experimental
+### iOS 17 or newer
 
 Download **StreakSaver-iOS-unsigned** from a successful [iOS SwiftUI build](../../actions/workflows/ios-build.yml) and extract the IPA. It needs signing before installation. See the [iPhone build guide](src/ios/README.md).
 
@@ -67,7 +67,7 @@ This fork builds on [Jon2G’s Streak Saver](https://github.com/Jon2G/TiktokStre
 - **Could not verify the original TikTok account** means the sender stopped before sending. You can select just one friend, but TikTok must return enough inbox data to identify your account. A single one-to-one conversation in the entire inbox is insufficient. Check the signed-in account and the saved username.
 - **Unconfirmed** means the app couldn’t verify the send. Check the conversation in TikTok before trying again. A confirmed send shows that the message appeared in the chat. It doesn’t tell you whether your friend read it.
 
-Automatic import runs after sign-in and refreshes periodically when you open the app or a scheduled run starts. Import itself sends no messages and uses no restores. It keeps your custom names and disabled switches. **Import from TikTok** in Friends lets you check again.
+Automatic import runs after sign-in and refreshes periodically when you open the app or a scheduled run starts. Import itself sends no messages and uses no restores. It keeps your custom names and disabled switches. **Import from TikTok** in Friends also brings back active and fading streaks you removed. Recovered friends start enabled.
 
 On Android you can restore eligible friendships, see remaining restores when TikTok reports them and export friends or diagnostic logs. On iPhone, use TikTok itself to restore an eligible streak.
 

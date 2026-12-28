@@ -71,6 +71,7 @@ struct FriendsView: View {
                         if store.importing || store.checking { ProgressView() }
                     }
                 }.disabled(store.running || store.importing || store.checking)
+                Text("Manual import also adds back removed streaks. New friends are enabled.").font(.footnote).foregroundStyle(.secondary)
                 if !store.importStatus.isEmpty { Text(store.importStatus).font(.footnote).foregroundStyle(.secondary) }
                 if !store.unresolved.isEmpty {
                     DisclosureGroup("\(store.unresolved.count) to check") {
