@@ -81,7 +81,7 @@ The [Android image cache](../src/android/kotlin/Surface.kt) keeps a previously d
 | `restore_until` | Last boundary for requesting recovery. The deadline must still be in the future. |
 | `remaining` | Optional restore count. A missing count means unknown. A reported zero means none left. Neither allows a restore. |
 
-Friends shows a single restore total only when the available counts agree. The app never adds the per-friend counts together. A previous flame can stay visible through a failed refresh. The flame’s timing comes from TikTok, while “today” for the daily message uses local midnight on the phone.
+Friends shows the restore count under each name when TikTok supplies it. A missing count stays hidden, while a reported zero appears as “0 restores left.” Tap a name for the username, replies and any inbox warning. A previous flame can stay visible through a failed refresh. The flame’s timing comes from TikTok, while “today” for the daily message uses local midnight on the phone.
 
 ## Inbox and message history
 
@@ -140,7 +140,7 @@ The [Android engine](../src/android/kotlin/Engine.kt) and [iPhone store](../src/
 
 ## Restoring a streak
 
-**Settings → Auto-restore streaks** defaults to on. The automatic path runs during a send. **Friends → Restore streak** starts a manual attempt for one eligible friend. The evening check can report a deadline without spending a restore.
+**Settings → Auto-restore streaks** defaults to on. The automatic path runs during a send. To restore one eligible streak manually, tap the name in **Friends** and choose **Restore streak**. The evening check can report a deadline without spending a restore.
 
 1. A verified private conversation must contain the signed-in account and the linked friend. [The restorer](../src/streak-dm/src/restore.rs) requires one matching record, at least three days, the expected loss time, an open recovery window and a positive remaining count.
 2. The app records the peer ID and loss time locally before attempting recovery. This distinguishes a repeat attempt for the same loss from a separate loss in the future.

@@ -31,6 +31,20 @@ precondition(importChats(true) == 0 && skipped == 1 && saved[1].tikTokID == "77"
 print("Manual re-import, automatic exclusions, expiry, duplicate and identity checks passed.")
 
 let imported = ChatSnapshot(importing: data.friends[0], previous: nil)
+var detail = FriendConfig(group: false)
+detail.username = "hidden_handle"
+precondition(detail.listName == "TikTok friend" && detail.restoreLabel == nil)
+detail.displayName = "Sunny"
+detail.activity = imported
+precondition(detail.listName == "Sunny" && detail.restoreLabel == "2 restores left")
+detail.activity?.remaining = 1
+precondition(detail.restoreLabel == "1 restore left")
+detail.activity?.remaining = 0
+precondition(detail.restoreLabel == "0 restores left")
+detail.lastMessageSent = Date()
+precondition(detail.detailStatus == "Waiting for a reply")
+detail.isGroup = true
+precondition(detail.restoreLabel == nil)
 precondition(imported.subtitle(group: false).isEmpty)
 precondition(imported.subtitle(group: false, sentToday: true) == "Waiting for a reply")
 var yellow = FriendConfig(group: false)

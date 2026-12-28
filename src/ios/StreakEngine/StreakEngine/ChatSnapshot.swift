@@ -1,6 +1,18 @@
 import Foundation
 
 extension FriendConfig {
+    var listName: String {
+        if !displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return displayName }
+        return isGroup ? username : "TikTok friend"
+    }
+    var restoreLabel: String? {
+        guard !isGroup, let left = activity?.remaining, left >= 0 else { return nil }
+        return left == 1 ? "1 restore left" : "\(left) restores left"
+    }
+    var detailStatus: String {
+        if let activity { return activity.subtitle(group: isGroup, sentToday: sentToday) }
+        return !isGroup && sentToday ? "Waiting for a reply" : ""
+    }
     var live: Bool {
         guard !isGroup, let a = activity else { return false }
         return a.days >= 3 && a.ended > Date()

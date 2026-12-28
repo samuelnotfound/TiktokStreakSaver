@@ -33,7 +33,7 @@ On both build pages, look under **Artifacts** after opening a finished build.
 ## Get started
 
 1. Tap **Log in to TikTok**.
-2. Open **Friends**. Newly imported friends start enabled. Turn off anyone you want to skip, or tap **+** to add a friend or group.
+2. Open **Friends**. Tap a name to see the username, replies and chat warnings. Newly imported friends start enabled. Turn off **Include in daily runs** to skip someone, or tap **+** to add a friend or group.
 3. In **Settings → Sending → Message**, write your streak message or turn on **Randomize messages**.
 4. Tap **Choose recipients** to pick friends for one run, or **Send now** to check all eligible friends. Both skip yellow streaks. Scheduled runs still check for messages sent today.
 
@@ -61,7 +61,7 @@ The **Evening check** reminds you who hasn’t replied. It can also message grou
 
 ### Lost a streak?
 
-Auto-restore is on by default. When Streak Saver checks your chats before sending, it can use one of your limited TikTok restores. To pick which streaks to recover yourself, turn off **Settings → Auto-restore streaks** and use **Restore streak** in **Friends**.
+Auto-restore is on by default. When Streak Saver checks your chats before sending, it can use one of your limited TikTok restores. To pick which streaks to recover yourself, turn off **Settings → Auto-restore streaks**, tap a name in **Friends** and choose **Restore streak**.
 
 ## Privacy
 

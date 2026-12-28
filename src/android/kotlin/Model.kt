@@ -101,6 +101,17 @@ val JSONObject.avatar
     get() = str("avatar").ifBlank { publicProfile?.str("avatar").orEmpty() }
 val JSONObject.title
     get() = displayName.ifEmpty { if (group) handle else "@$handle" }
+val JSONObject.listName
+    get() = displayName.ifBlank { if (group) handle else "TikTok friend" }
+val JSONObject.restoreLabel: String
+    get() {
+        val left = optInt("remaining", -1)
+        return when {
+            group || left < 0 -> ""
+            left == 1 -> "1 restore left"
+            else -> "$left restores left"
+        }
+    }
 
 fun publicUser(html: String, username: String): JSONObject? {
     val marker = "id=\"__UNIVERSAL_DATA_FOR_REHYDRATION__\""

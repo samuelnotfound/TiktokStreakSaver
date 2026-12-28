@@ -68,6 +68,16 @@ private fun MainActivity.showAddMenu(anchor: View) {
     item("Add friend", R.drawable.ic_add_friend) { editChat(null, false) }
     item("Add group", R.drawable.ic_friends) { editChat(null, true) }
     val importRow = item("Import from TikTok", R.drawable.ic_import_chats) { refresh(true) }
+    val issues = p.getString("import_issues", "").orEmpty()
+    if (issues.isNotEmpty()) {
+        item("Review missing streaks", R.drawable.ic_info) {
+            alert()
+                .setTitle("Streaks to check")
+                .setMessage(issues)
+                .setPositiveButton("Done", null)
+                .show()
+        }
+    }
     updateImportItem = {
         importRow.isEnabled = !Engine.busy
         importRow.alpha = if (importRow.isEnabled) 1f else 0.45f
@@ -95,19 +105,7 @@ fun MainActivity.friends() {
         rows
             .filter { !it.group && it.has("profileNext") && now() >= it.optLong("profileNext") }
             .forEach { requestProfile(store, it) }
-    val restores = label("", 15, muted, true)
     val updates = mutableMapOf<String, (JSONObject) -> Unit>()
-    fun updateRestores(current: List<JSONObject>) {
-        val quotas =
-            current
-                .filterNot { it.group }
-                .map { it.optInt("remaining", -1) }
-                .filter { it >= 0 }
-                .distinct()
-        restores.showValue(quotas.singleOrNull()?.let { "$it restores left" }.orEmpty())
-    }
-    updateRestores(rows)
-    body.put(restores, gap = 8)
     updateCheck = {
         val current = store.friends()
         if (
@@ -125,21 +123,9 @@ fun MainActivity.friends() {
             // Render imported names and photos without waiting for the last chat check.
             draw()
         } else {
-            updateRestores(current)
             for (f in current) updates[f.id]?.invoke(f)
         }
     }
-    val issues = p.getString("import_issues", "").orEmpty()
-    if (issues.isNotEmpty())
-        body.form {
-            action("Review missing streaks") {
-                alert()
-                    .setTitle("Streaks to check")
-                    .setMessage(issues)
-                    .setPositiveButton("Done", null)
-                    .show()
-            }
-        }
     if (rows.isEmpty()) {
         body.card {
             line("Add a chat", 18, fg, true)
@@ -152,80 +138,50 @@ fun MainActivity.friends() {
             if (i > 0) rule()
             val icon = flame(orange, 17)
             val days = label("", 15, fg, true)
-            val status = label("", 13, muted)
             val remaining = label("", 13, muted)
             fun update(current: JSONObject) {
                 val live = current.live
                 icon.visibility = if (live) View.VISIBLE else View.GONE
                 if (live) icon.setColorFilter(if (current.activeStreak) orange else muted)
                 days.showValue(if (live) current.optInt("days").toString() else "")
-                status.showValue(current.subtitle({ clock(it) }, { stamp(it) }))
-                val left = current.optInt("remaining", -1)
-                remaining.showValue(if (!current.group && left >= 0) "$left restores left" else "")
+                remaining.showValue(current.restoreLabel)
             }
             updates[f.id] = ::update
             update(f)
             val row =
                 box(true).apply {
                     pad(0, 6)
-                    put(portrait(f.title, f.avatar, 44, f.peer, f.group))
+                    put(portrait(f.listName, f.avatar, 44, f.peer, f.group))
                     put(
                         box().apply {
                             put(
                                 box(true).apply {
                                     put(
-                                        label(f.title, 17, fg, true).apply {
-                                            maxLines = 1
-                                            ellipsize = TextUtils.TruncateAt.END
-                                        },
+                                        label(f.listName, 17, if (f.enabled) fg else muted, true)
+                                            .apply {
+                                                maxLines = 1
+                                                ellipsize = TextUtils.TruncateAt.END
+                                            },
                                         1f,
                                     )
                                     put(icon)
                                     put(days, gap = 3)
                                 }
                             )
-                            if (!f.group && f.displayName.isNotEmpty())
-                                line("@" + f.handle, 14, muted)
-                            if (f.str("PreviousUsername").isNotEmpty())
-                                note("Previously @" + f.str("PreviousUsername"))
-                            put(status, gap = 4)
-                            put(remaining, gap = 4)
+                            put(remaining, gap = 3)
                         },
                         1f,
-                        10,
+                        12,
                     )
-                    val enabled =
-                        switch(f.enabled, f.title) { on ->
-                            if (!ready()) {
-                                draw()
-                                return@switch
-                            }
-                            val latest = store.friends()
-                            latest.firstOrNull { it.id == f.id }?.put("IsEnabled", on)
-                            store.save(latest)
-                        }
-                    put(enabled, gap = 5)
-                    press { if (ready()) editChat(f, f.group) }
+                    press {
+                        // Checks update the stored row without rebuilding the list.
+                        store
+                            .friends()
+                            .firstOrNull { it.id == f.id }
+                            ?.let { editChat(it, it.group) }
+                    }
                 }
             put(SwipeRow(this@friends, row) { remove(f) })
-            if (f.restorable) {
-                val target = if (f.group) f.title else "@${f.handle}"
-                addView(
-                    pill("Restore streak") {
-                            confirm(
-                                "Use one restore for $target?",
-                                "This spends one of your limited restores.",
-                                "Use restore",
-                            ) {
-                                execute(RESTORE, setOf(f.id))
-                            }
-                        }
-                        .apply {
-                            setTextColor(accent)
-                            minHeight = dp(48)
-                        }
-                )
-            }
         }
     }
 }
@@ -372,26 +328,53 @@ fun MainActivity.editChat(original: JSONObject?, group: Boolean) {
     val form =
         box().apply {
             pad(22, 8)
-            put(input)
+            if (original != null) {
+                if (pinned) line("@" + original.handle, 16, fg, true)
+                val prior = original.str("PreviousUsername")
+                if (prior.isNotBlank()) note("Previously @$prior")
+                val status = original.subtitle({ clock(it) }, { stamp(it) })
+                val issue = original.str("readIssue")
+                if (
+                    status.isNotBlank() &&
+                        status != issue &&
+                        (issue.isBlank() ||
+                            original.sent ||
+                            original.optLong("theirs") >= midnight() ||
+                            original.restorable)
+                ) {
+                    line(status, 15, muted, gap = 5)
+                }
+                if (issue.isNotBlank()) note(issue)
+            }
+            if (!pinned) put(input)
             if (!group && original != null) put(name)
             if (original != null || group) option("Include in daily runs", include) { include = it }
             val last = original?.optLong("mine") ?: 0L
             if (last > 0) note("Last message " + stamp(last))
-            if (pinned)
-                note(
-                    "Linked to the original TikTok account. Handle changes are checked automatically."
-                )
         }
     val dlg =
         alert()
-            .setTitle(
-                if (original != null) "Edit chat" else if (group) "Add group" else "Add friend"
-            )
-            .setView(form)
+            .setTitle(original?.listName ?: if (group) "Add group" else "Add friend")
+            .setView(ScrollView(this).apply { addView(form) })
             .setPositiveButton("Save", null)
             .setNegativeButton("Cancel", null)
     if (original != null) dlg.setNeutralButton("Delete") { _, _ -> remove(original) }
     val shown = dlg.show()
+    if (original?.restorable == true) {
+        form.put(
+            textButton("Restore streak", R.drawable.ic_restore) {
+                if (ready())
+                    confirm(
+                        "Use one restore for @${original.handle}?",
+                        "This spends one of your limited restores.",
+                        "Use restore",
+                    ) {
+                        shown.dismiss()
+                        execute(RESTORE, setOf(original.id))
+                    }
+            }
+        )
+    }
     shown.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
         if (original != null && !ready()) return@setOnClickListener
         val handle = input.text.toString().trim().let { if (group) it else it.trimStart('@') }

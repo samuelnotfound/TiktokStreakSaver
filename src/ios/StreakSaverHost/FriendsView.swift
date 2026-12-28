@@ -3,6 +3,7 @@ import SwiftUI
 struct FriendLabel: View {
     @EnvironmentObject private var store: StreakStore
     let friend: FriendConfig
+    var showUsername = false
     @State private var loaded: FriendPhoto?
     private var image: UIImage? {
         guard !friend.isGroup, let id = friend.tikTokID, !id.isEmpty else { return nil }
@@ -12,7 +13,7 @@ struct FriendLabel: View {
     }
     var body: some View {
         HStack(spacing: 12) {
-            let name = friend.displayName.isEmpty ? friend.username : friend.displayName
+            let name = showUsername && friend.displayName.isEmpty ? friend.target : friend.listName
             ZStack {
                 Circle().fill(Color.streak.opacity(0.12))
                 if let image { Image(uiImage: image).resizable().scaledToFill() }
@@ -24,25 +25,21 @@ struct FriendLabel: View {
                 }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
-                    Text(friend.displayName.isEmpty ? friend.target : friend.displayName).font(.headline).lineLimit(1)
+                    Text(name).font(.headline).lineLimit(1)
                     if friend.live, let a = friend.activity {
-                        Image(systemName: "flame.fill").foregroundStyle(friend.fading ? Color.gray : Color.orange)
-                        Text(String(a.days)).font(.subheadline.bold()).monospacedDigit()
+                        if !showUsername { Spacer(minLength: 4) }
+                        HStack(spacing: 3) {
+                            Image(systemName: "flame.fill").foregroundStyle(friend.fading ? Color.gray : Color.orange)
+                            Text(String(a.days)).font(.subheadline.bold()).monospacedDigit()
+                        }.fixedSize()
                     }
                 }
-                if !friend.isGroup && !friend.displayName.isEmpty { Text(friend.target).font(.subheadline).foregroundStyle(.secondary) }
-                if let activity = friend.activity {
-                    let status = activity.subtitle(group: friend.isGroup, sentToday: friend.sentToday)
-                    if !status.isEmpty {
-                        Text(status).font(.caption).foregroundStyle(.secondary)
-                    } else if let issue = store.readIssues[friend.id] {
-                        Text(issue).font(.caption).foregroundStyle(.secondary)
+                if showUsername {
+                    if !friend.isGroup && !friend.displayName.isEmpty {
+                        Text(friend.target).font(.subheadline).foregroundStyle(.secondary)
                     }
-                    if !friend.isGroup, let left = activity.remaining { Text("\(left) restores left").font(.caption).foregroundStyle(.secondary) }
-                } else if !friend.isGroup && friend.sentToday {
-                    Text("Waiting for a reply").font(.caption).foregroundStyle(.secondary)
-                } else if let issue = store.readIssues[friend.id] {
-                    Text(issue).font(.caption).foregroundStyle(.secondary)
+                } else if let label = friend.restoreLabel {
+                    Text(label).font(.subheadline).foregroundStyle(.secondary)
                 }
             }
         }
@@ -89,51 +86,28 @@ struct FriendsView: View {
     @EnvironmentObject private var store: StreakStore
     @State private var editing: FriendConfig?
     @State private var removing: FriendConfig?
-    @State private var restoring: FriendConfig?
-    private var summary: String {
-        let values = Set(store.friends.filter { !$0.isGroup }.compactMap { $0.activity?.remaining })
-        if values.count == 1 { return "\(values.first!) restores left" }
-        return ""
-    }
+    @State private var reviewImport = false
     var body: some View {
         List {
-            if !store.importStatus.isEmpty || !store.unresolved.isEmpty {
-                Section {
-                    if !store.importStatus.isEmpty { Text(store.importStatus).font(.footnote).foregroundStyle(.secondary) }
-                    if !store.unresolved.isEmpty {
-                        DisclosureGroup("\(store.unresolved.count) to check") {
-                            ForEach(store.unresolved.indices,id: \.self) { i in Text(store.unresolved[i]).font(.footnote) }
-                        }
-                    }
-                }
-            }
             if store.friends.isEmpty && !store.importing {
                 ContentUnavailableView("Add a chat", systemImage: "person.badge.plus", description: Text("Tap + to add a friend or group, or import from TikTok."))
             }
             Section {
                 ForEach(store.friends) { f in
-                    VStack(alignment: .leading) {
-                        HStack {
-                            Button { editing = f } label: { FriendLabel(friend: f).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle()) }
-                                .buttonStyle(.plain)
-                            Toggle("Enabled", isOn: Binding(get: { f.isEnabled }, set: { value in
-                                guard let i = store.friends.firstIndex(where: { $0.id == f.id }) else { return }
-                                store.friends[i].isEnabled = value
-                                store.saveFriends()
-                            })).labelsHidden()
-                        }
-                        if !f.isGroup && f.activity?.restoreDeadline != nil && (f.activity?.remaining ?? 0) > 0 && f.tikTokID != nil {
-                            Button("Restore streak") { restoring = f }.buttonStyle(.bordered).buttonBorderShape(.capsule)
-                        }
-                    }.disabled(store.running)
+                    Button { editing = f } label: {
+                        FriendLabel(friend: f)
+                            .foregroundStyle(f.isEnabled ? Color.primary : Color.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Show activity and edit chat")
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         // The destructive action belongs to the confirmation, not the swipe.
                         Button { removing = f } label: { Label("Delete", systemImage: "trash") }
                             .tint(.red).disabled(store.running || store.importing)
                     }
                 }
-            } header: {
-                if !summary.isEmpty { Text(summary).font(.subheadline.bold()).textCase(nil) }
             }
         }
         .navigationTitle("Friends")
@@ -153,6 +127,9 @@ struct FriendsView: View {
                     Button("Import from TikTok", systemImage: "arrow.down.circle") {
                         Task { await store.checkActivity(force: true) }
                     }.disabled(store.importing || store.checking)
+                    if !store.importStatus.isEmpty || !store.unresolved.isEmpty {
+                        Button("Review missing streaks", systemImage: "info.circle") { reviewImport = true }
+                    }
                 } label: { Label("Add chat", systemImage: "plus") }.disabled(store.running)
             }
         }
@@ -168,8 +145,10 @@ struct FriendsView: View {
         } message: { _ in
             Text("Scheduled messages will stop. Your TikTok chat stays intact.")
         }
-        .confirmationDialog("Use one restore for \(restoring?.target ?? "")?", isPresented: Binding(get: { restoring != nil }, set: { if !$0 { restoring = nil } }), titleVisibility: .visible, presenting: restoring) { friend in
-            Button("Use restore") { Task { await store.restore(friend) } }
+        .alert("Streaks to check", isPresented: $reviewImport) {
+            Button("Done", role: .cancel) {}
+        } message: {
+            Text(([store.importStatus] + store.unresolved).filter { !$0.isEmpty }.joined(separator: "\n"))
         }
     }
 }
@@ -178,9 +157,9 @@ private struct EditFriend: View {
     @EnvironmentObject private var store: StreakStore
     @Environment(\.dismiss) private var dismiss
     @State var friend: FriendConfig
-    private var addingFriend: Bool {
-        !friend.isGroup && !store.friends.contains { $0.id == friend.id }
-    }
+    @State private var restoring = false
+    private var saved: FriendConfig? { store.friends.first { $0.id == friend.id } }
+    private var addingFriend: Bool { !friend.isGroup && saved == nil }
     private var name: String {
         friend.username.trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: "@"))
@@ -197,9 +176,13 @@ private struct EditFriend: View {
             Form {
                 Section {
                     if !friend.isGroup {
-                        TextField("Username", text: $friend.username)
-                            .textInputAutocapitalization(.never).autocorrectionDisabled()
-                            .disabled(friend.tikTokID != nil)
+                        if let saved, saved.tikTokID != nil {
+                            LabeledContent("Username", value: saved.target)
+                                .textSelection(.enabled)
+                        } else {
+                            TextField("Username", text: $friend.username)
+                                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        }
                     }
                     if !addingFriend {
                         TextField(friend.isGroup ? "Exact group name" : "Display name (optional)", text: $friend.displayName)
@@ -210,19 +193,42 @@ private struct EditFriend: View {
                          (friend.tikTokID == nil ? "Enter a unique TikTok username from an existing conversation." :
                          "This friend is linked by account ID. A username change will follow the same account."))
                 }
-                if let last = friend.lastMessageSent {
-                    LabeledContent("Last message") { Text(last, format: .dateTime.month().day().hour().minute()) }
+                if let saved, !saved.detailStatus.isEmpty || store.readIssues[saved.id] != nil || saved.lastMessageSent != nil {
+                    Section("Activity") {
+                        let issue = store.readIssues[saved.id]
+                        let status = saved.detailStatus
+                        if !status.isEmpty && (issue == nil || saved.sentToday || saved.activity?.activeToday == true || saved.activity?.restoreDeadline != nil) {
+                            Text(status)
+                        }
+                        if let issue { Text(issue).foregroundStyle(.secondary) }
+                        if let last = saved.lastMessageSent {
+                            LabeledContent("Last message") { Text(last, format: .dateTime.month().day().hour().minute()) }
+                        }
+                        if !saved.isGroup, saved.activity?.restoreDeadline != nil,
+                           (saved.activity?.remaining ?? 0) > 0, saved.tikTokID != nil {
+                            Button("Restore streak") { restoring = true }
+                                .disabled(store.running || store.checking || store.importing)
+                                .confirmationDialog("Use one restore for \(saved.target)?", isPresented: $restoring, titleVisibility: .visible) {
+                                    Button("Use restore") {
+                                        dismiss()
+                                        Task { await store.restore(saved) }
+                                    }
+                                }
+                        }
+                    }
                 }
             }
-            .navigationTitle(addingFriend ? "Add friend" : (friend.isGroup ? "Group" : "Friend"))
+            .navigationTitle(saved?.listName ?? (friend.isGroup ? "Add group" : "Add friend"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
-                        var value = friend
-                        value.username = friend.isGroup ? display : name
+                        // Preserve activity and account links refreshed while this sheet was open.
+                        var value = saved ?? friend
+                        if value.tikTokID == nil { value.username = friend.isGroup ? display : name }
                         value.displayName = display
+                        value.isEnabled = friend.isEnabled
                         if let i = store.friends.firstIndex(where: { $0.id == friend.id }) {
                             store.friends[i] = value
                         } else { store.friends.append(value) }

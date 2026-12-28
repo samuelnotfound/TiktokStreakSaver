@@ -183,7 +183,7 @@ struct RecipientPicker: View {
                 } label: {
                     HStack {
                         Image(systemName: ids.contains(f.id) ? "checkmark.circle.fill" : "circle")
-                        FriendLabel(friend: f).foregroundStyle(.primary)
+                        FriendLabel(friend: f, showUsername: true).foregroundStyle(.primary)
                         Spacer()
                     }
                 }
