@@ -30,6 +30,12 @@ JNIEXPORT jlong JNICALL JNI(open)(JNIEnv *env, jobject obj, jbyteArray cookie) {
     return (jlong)(intptr_t)session;
 }
 JNIEXPORT void JNICALL JNI(close)(JNIEnv *env, jobject obj, jlong ptr) { streak_close(SESSION); }
+JNIEXPORT jbyteArray JNICALL JNI(counts)(JNIEnv *env, jobject obj, jlong ptr, jbyteArray ids) {
+    char *s = text(env,ids);
+    const char *r = s ? streak_counts(SESSION,s) : NULL;
+    free(s);
+    return result(env,r);
+}
 JNIEXPORT jbyteArray JNICALL JNI(directory)(JNIEnv *env, jobject obj, jlong ptr) {
     return result(env, streak_directory(SESSION));
 }

@@ -14,14 +14,15 @@ The two apps share a Rust client for reading TikTok data, sending a message and 
 | [activity.rs](../src/streak-dm/src/activity.rs) | Decodes streak data and checks whether the recent messages are sufficient for a daily decision. |
 | [restore.rs](../src/streak-dm/src/restore.rs) | Checks the lost streak and verifies restoration against a fresh list. |
 
-[lib.rs](../src/streak-dm/src/lib.rs) exposes six calls through [Messaging.h](../src/ios/StreakSaverHost/Messaging.h). Android uses [JNI](../src/android/bridge.c) and packages a shared library for each processor. [Swift](../src/ios/StreakSaverHost/NativeSender.swift) links a static library.
+[lib.rs](../src/streak-dm/src/lib.rs) exposes seven calls through [Messaging.h](../src/ios/StreakSaverHost/Messaging.h). Android uses [JNI](../src/android/bridge.c) and packages a shared library for each processor. [Swift](../src/ios/StreakSaverHost/NativeSender.swift) links a static library.
 
 1. `streak_open` creates a session from the current TikTok cookies.
-2. `streak_directory` returns a read-only snapshot of the account and its streaks.
-3. `streak_prepare` resolves one chat and reads its messages and streak status.
-4. `streak_send` submits one text to the prepared conversation.
-5. `streak_restore` tries to restore the prepared private streak.
-6. `streak_close` releases the session.
+2. `streak_counts` matches saved account IDs against the private streak list.
+3. `streak_directory` returns a read-only snapshot of the account and its streaks.
+4. `streak_prepare` resolves one chat and reads its messages and streak status.
+5. `streak_send` submits one text to the prepared conversation.
+6. `streak_restore` tries to restore the prepared private streak.
+7. `streak_close` releases the session.
 
 The messaging requests use `get_by_user_init` for the inbox, `get_by_conversation` for recent history and `send` for text. This fork adds the separate mobile streak calls for listing streaks, checking information and requesting a restore. It also adds the account checks and the read after a send. The app does not use the upstream project’s general client as a runtime dependency.
 
@@ -34,6 +35,8 @@ TikTok handles sign-in inside [Android WebView](../src/android/kotlin/LoginActiv
 The client sends applicable cookies to TikTok’s messaging service. The mobile streak requests receive only the session cookie. Public profile requests omit login cookies. The apps display a profile photo when TikTok supplies a usable image, with a fallback initial. See [the privacy policy](../PRIVACY.md) for storage and sign-out behavior.
 
 ## Finding friends and groups
+
+On refresh, both apps check saved account IDs first. A single matching private chat can update the count even if the profile or message history is unavailable. Missing or ambiguous matches leave the last known count in place. This check alone cannot add a friend, send a message or spend a restore. Import reuses the same streak list when available.
 
 **Import from TikTok** reads the private streak list separately from the paginated inbox. A friend doesn’t have to appear on the first page of messages. The client looks for the account ID shared by private conversation pairs and falls back to the inbox if needed. One pair alone can’t establish which of two IDs belongs to the signed-in person.
 

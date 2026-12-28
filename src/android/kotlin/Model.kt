@@ -212,6 +212,21 @@ class Store(val prefs: SharedPreferences) {
         prefs.edit().putString("run_history", JSONArray(h.take(50)).toString()).apply()
     }
 
+    // An absent ID is not evidence of an ended streak. Only refresh the metrics
+    // of a uniquely pinned friend, without touching the chat's reply status.
+    fun applyCounts(rows: List<JSONObject>, counts: JSONArray) {
+        val byId = counts.rows().associateBy { it.str("id") }
+        for (f in rows) {
+            if (f.group || f.peer.isEmpty()) continue
+            val fresh = byId[f.peer] ?: continue
+            for (key in listOf("days", "active", "end", "until", "remaining")) f.put(
+                key,
+                fresh.opt(key),
+            )
+        }
+        save(rows)
+    }
+
     fun merge(
         dir: JSONObject,
         rows: MutableList<JSONObject>,
@@ -296,6 +311,8 @@ object Native {
     external fun open(cookies: ByteArray): Long
 
     external fun close(ptr: Long)
+
+    external fun counts(ptr: Long, ids: ByteArray): ByteArray?
 
     external fun directory(ptr: Long): ByteArray?
 

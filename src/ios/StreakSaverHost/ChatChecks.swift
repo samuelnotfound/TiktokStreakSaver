@@ -6,9 +6,18 @@ extension StreakStore {
         guard signedIn, !running, !checking else { return }
         checking = true
         defer { checking = false }
-        await importStreaks(force: force, includeRemoved: force)
-        guard !running, let session = LoginSession.cookies else { return }
+        guard let session = LoginSession.cookies else { return }
         let client = NativeSender(cookies: session)
+        let pins = friends.filter { !$0.isGroup }.compactMap { $0.tikTokID }
+        let counts = await client.counts(pins)
+        guard !running, !Task.isCancelled, signedIn, LoginSession.cookies == session else { return }
+        if !counts.isEmpty {
+            var updated = friends
+            StreakDirectory.refreshCounts(counts, in: &updated)
+            friends = updated
+            saveFriends()
+        }
+        await importStreaks(force: force, includeRemoved: force, using: client)
         for f in friends {
             guard !running, !Task.isCancelled, signedIn, LoginSession.cookies == session else { return }
             if !force, let date = f.activity?.checked, Date().timeIntervalSince(date) < 90 { continue }

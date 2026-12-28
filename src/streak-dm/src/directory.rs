@@ -184,15 +184,73 @@ async fn lookup(
     results
 }
 
-impl Inbox {
-    // Import is independent of the paged DM inbox whenever the streak list
-    // itself has enough distinct private pairs to establish the owner.
-    pub async fn discover(&mut self) -> Result<String> {
-        self.stats = self.streaks().await;
-        if self.stats.is_none() {
-            tokio::time::sleep(Duration::from_millis(500)).await;
-            self.stats = self.streaks().await;
+// The old Android check matched previously verified IDs directly against
+// exactly one valid private pair. Display only. No guessed owner or recipient.
+fn saved_counts(stats: &Streaks, saved: &HashSet<i64>, now: i64) -> Vec<Value> {
+    let mut by_id = HashMap::new();
+    for row in &stats.records {
+        if row.kind != 1 {
+            continue;
         }
+        let Some(pair) = private_ids(&row.chat) else {
+            continue;
+        };
+        for id in pair {
+            if saved.contains(&id) {
+                by_id
+                    .entry(id)
+                    .and_modify(|r| *r = None)
+                    .or_insert(Some(row));
+            }
+        }
+    }
+    by_id
+        .into_iter()
+        .filter_map(|(id, row)| {
+            let s = row?;
+            if s.days < 3
+                || s.end_at <= 0
+                || (s.end_at > now && (s.active_before <= 0 || s.active_before > s.end_at))
+            {
+                return None;
+            }
+            Some(json!({"id": id.to_string(), "username": "", "name": "",
+            "days":s.days, "active":s.active_before, "end":s.end_at,
+            "until":s.restore_until, "remaining":s.remaining}))
+        })
+        .collect()
+}
+
+impl Inbox {
+    async fn fetch_streaks(&mut self) -> Result<()> {
+        if self.stats.is_none() {
+            self.stats = self.streaks().await;
+            if self.stats.is_none() {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                self.stats = self.streaks().await;
+            }
+        }
+        self.stats.as_ref().map(|_| ()).ok_or("incomplete")
+    }
+
+    pub async fn counts(&mut self, ids: &str) -> Result<String> {
+        let saved: HashSet<i64> = ids.split(',').filter_map(|id| id.parse().ok()).collect();
+        if saved.is_empty() {
+            return Ok("[]".into());
+        }
+        self.fetch_streaks().await?;
+        let rows = saved_counts(
+            self.stats.as_ref().ok_or("incomplete")?,
+            &saved,
+            super::now() / 1000,
+        );
+        serde_json::to_string(&rows).map_err(|_| "incomplete")
+    }
+
+    // Import does not require a complete inbox whenever the streak list
+    // contains enough distinct private pairs to establish the owner.
+    pub async fn discover(&mut self) -> Result<String> {
+        self.fetch_streaks().await?;
         let chats: Vec<_> = self
             .stats
             .as_ref()
@@ -273,6 +331,25 @@ mod tests {
             end_at: end,
             ..Default::default()
         }
+    }
+    #[test]
+    fn saved_ids_do_not_depend_on_names_or_inbox_coverage() {
+        let mut stats = Streaks {
+            records: vec![
+                row("0:1:9:10", 110, 150),
+                row("0:1:11:9", 80, 150),
+                row("0:1:9:12", 70, 90),
+                row("0:1:13:9", 90, 150),
+            ],
+        };
+        let saved = HashSet::from([10, 11, 12, 13, 99]);
+        let got = saved_counts(&stats, &saved, 100);
+        assert_eq!(got.len(), 4);
+        assert!(got.iter().all(|v| v["days"] == 23 && v["username"] == ""));
+        stats.records.push(row("0:1:9:10", 105, 155));
+        assert_eq!(saved_counts(&stats, &saved, 100).len(), 3);
+        stats.records.truncate(1);
+        assert_eq!(saved_counts(&stats, &saved, 100)[0]["id"], "10");
     }
     #[test]
     fn includes_only_verified_bright_and_fading_private_chats() {

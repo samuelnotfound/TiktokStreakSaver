@@ -61,6 +61,18 @@ pub fn covers_today(chat: &Chat, rows: &[MessageBody], owner: Option<i64>, midni
     })
 }
 
+// Incoming messages prove that a friend wrote, but cannot authorize a new send.
+pub fn usable_page(
+    chat: &Chat,
+    rows: &[MessageBody],
+    owner: Option<i64>,
+    midnight: i64,
+    read_only: bool,
+) -> bool {
+    covers_today(chat, rows, owner, midnight)
+        || (read_only && observed_today(chat, rows, owner, midnight))
+}
+
 pub fn observed_today(
     chat: &Chat,
     rows: &[MessageBody],
@@ -191,7 +203,14 @@ mod tests {
             ..msg.clone()
         }));
         assert!(!observed_today(&c, &[], Some(11), start));
-        assert!(!covers_today(&c, &[msg], Some(11), start));
+        assert!(usable_page(
+            &c,
+            std::slice::from_ref(&msg),
+            Some(11),
+            start,
+            true
+        ));
+        assert!(!usable_page(&c, &[msg], Some(11), start, false));
     }
     #[test]
     fn incomplete_history_cannot_mark_a_group_idle() {

@@ -408,23 +408,25 @@ impl Inbox {
                     }
                 }
             }
-            find(&self.handles).ok_or(if !self.complete || self.handles.len() < ids.len() {
-                "incomplete"
-            } else {
-                "missing"
+            find(&self.handles).ok_or_else(|| {
+                if !self.complete {
+                    "inbox"
+                } else if ids.iter().any(|id| !self.handles.contains_key(id)) {
+                    "username"
+                } else {
+                    "missing"
+                }
             })?
         };
         let mut rows = self.chats.iter().filter(|c| peer(c) == Some(id));
-        let c = rows.next().ok_or(if self.complete {
-            "missing"
-        } else {
-            "incomplete"
-        })?;
+        let c = rows
+            .next()
+            .ok_or(if self.complete { "missing" } else { "inbox" })?;
         if rows.next().is_some() {
             return Err("ambiguous");
         }
         if !c.is_participant {
-            return Err("account");
+            return Err("membership");
         }
         if !self.handles.contains_key(&id) {
             if let Some(h) = handle(self.http.clone(), id).await {
@@ -470,8 +472,13 @@ impl Inbox {
         response.body.ok_or("incomplete")
     }
 
-    pub async fn history(&self, c: &Chat, midnight: Option<i64>) -> Result<Vec<MessageBody>> {
-        let first = self.history_page(c, midnight, 20).await;
+    pub async fn history(
+        &self,
+        c: &Chat,
+        midnight: Option<i64>,
+        read_only: bool,
+    ) -> Result<Vec<MessageBody>> {
+        let first = self.history_page(c, midnight, 20, false).await;
         if midnight.is_none() || !matches!(first, Err("network" | "incomplete" | "partial")) {
             return first;
         }
@@ -483,7 +490,7 @@ impl Inbox {
             20
         };
         tokio::time::sleep(Duration::from_millis(350)).await;
-        self.history_page(c, midnight, limit).await
+        self.history_page(c, midnight, limit, read_only).await
     }
 
     async fn history_page(
@@ -491,6 +498,7 @@ impl Inbox {
         c: &Chat,
         midnight: Option<i64>,
         limit: i32,
+        read_only: bool,
     ) -> Result<Vec<MessageBody>> {
         let query = MessagesInConversationRequestBody {
             conversation_id: c.conversation_id.clone(),
@@ -512,7 +520,8 @@ impl Inbox {
             .await?;
         let page = response.messages_in_conversation_body.ok_or("incomplete")?;
         if let Some(start) = midnight {
-            if page.has_more && !crate::activity::covers_today(c, &page.messages, self.owner, start)
+            if page.has_more
+                && !crate::activity::usable_page(c, &page.messages, self.owner, start, read_only)
             {
                 return Err("partial");
             }
@@ -564,7 +573,7 @@ impl Inbox {
         let id = receipt(&ack, &uuid, &before)?;
         for delay in [500, 1200, 2400] {
             tokio::time::sleep(Duration::from_millis(delay)).await;
-            if let Ok(rows) = self.history(&c, None).await {
+            if let Ok(rows) = self.history(&c, None, false).await {
                 if rows.iter().any(|m| confirmed(&c, m, self.owner, id, text)) {
                     return Ok(());
                 }

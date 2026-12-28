@@ -67,6 +67,14 @@ actor NativeSender {
         return ("ok", fields[1], fields[2], snapshot)
     }
 
+    func counts(_ ids: [String]) -> [StreakDirectory.Entry] {
+        guard !ids.isEmpty, let session else { return [] }
+        let saved = ids.joined(separator: ",")
+        guard let reply = saved.withCString({ streak_counts(session, $0) }) else { return [] }
+        let data = Data(String(cString: reply).utf8)
+        return (try? JSONDecoder().decode([StreakDirectory.Entry].self, from: data)) ?? []
+    }
+
     func directory() -> StreakDirectory? {
         guard let session, let reply = streak_directory(session) else { return nil }
         return try? JSONDecoder().decode(StreakDirectory.self, from: Data(String(cString: reply).utf8))
@@ -88,6 +96,9 @@ func failureMessage(_ code: String) -> String {
     switch code {
     case "login": return "Sign in to TikTok again."
     case "account": return "Could not verify the original account."
+    case "username": return "TikTok didn’t return a username."
+    case "inbox": return "Only part of the inbox loaded."
+    case "membership": return "TikTok didn’t confirm chat membership."
     case "partial": return "Only part of today’s chat loaded."
     case "network": return "Could not reach TikTok."
     case "missing": return "No exact match in your inbox."

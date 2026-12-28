@@ -48,3 +48,12 @@ var incomplete = fields
 incomplete[6] = "0"
 precondition(ChatSnapshot(incomplete, previous: imported)!.days == imported.days)
 precondition(ChatSnapshot(incomplete, previous: imported)!.remaining == nil)
+
+let oldName = saved[0].username
+saved[0].activity = waiting
+let changed = StreakDirectory.Entry(id: "12", username: "", name: "", remaining: 1,
+    avatar: nil, reason: nil, days: 44, active: 3_999_000_000, end: 4_000_000_000, until: 4_000_003_600)
+StreakDirectory.refreshCounts([changed], in: &saved)
+precondition(saved[0].activity?.days == 44 && saved[0].username == oldName)
+precondition(saved[0].activity?.mine == waiting.mine && saved[1].activity?.days == 18)
+print("Saved streaks refresh independently of profile and inbox lookups.")

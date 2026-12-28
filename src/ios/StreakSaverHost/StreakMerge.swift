@@ -19,6 +19,15 @@ struct StreakDirectory: Decodable {
 }
 
 extension StreakDirectory {
+    static func refreshCounts(_ entries: [Entry], in friends: inout [FriendConfig]) {
+        let byID = Dictionary(grouping: entries, by: { $0.id })
+        for i in friends.indices where !friends[i].isGroup {
+            guard let id = friends[i].tikTokID, let rows = byID[id], rows.count == 1 else { continue }
+            let old = friends[i].activity
+            friends[i].activity = ChatSnapshot(importing: rows[0], previous: old)
+        }
+    }
+
     func merge(into friends: inout [FriendConfig], skipped: inout Int, includeRemoved: Bool,
                excluded: (String) -> Bool, clear: (String) -> Void, renamed: (String) -> Void) -> Int {
         var updated = friends

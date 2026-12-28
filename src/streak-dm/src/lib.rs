@@ -65,6 +65,15 @@ unsafe fn call(
 }
 
 #[no_mangle]
+unsafe extern "C" fn streak_counts(handle: *mut Session, ids: *const c_char) -> *const c_char {
+    call(handle, |s| {
+        s.prepared = None;
+        let saved = input(ids)?;
+        s.rt.block_on(s.api.counts(saved))
+    })
+}
+
+#[no_mangle]
 unsafe extern "C" fn streak_directory(handle: *mut Session) -> *const c_char {
     call(handle, |s| {
         s.prepared = None;
@@ -94,11 +103,14 @@ unsafe extern "C" fn streak_prepare(
         s.rt.block_on(async {
             timeout(Duration::from_secs(50), async {
                 if !s.ready {
-                    s.api.load().await?;
+                    s.api
+                        .load()
+                        .await
+                        .map_err(|err| if err == "incomplete" { "inbox" } else { err })?;
                     s.ready = true;
                 }
                 let (chat, id, h) = s.api.resolve(name, pin, group != 0).await?;
-                let before = match s.api.history(&chat, Some(midnight)).await {
+                let before = match s.api.history(&chat, Some(midnight), read_only != 0).await {
                     Ok(rows) if !rows.is_empty() || read_only == 0 => rows,
                     result if read_only != 0 && !matches!(result, Err("login" | "rejected")) => {
                         if let Some(snapshot) = s.api.display_fallback(&chat, midnight) {

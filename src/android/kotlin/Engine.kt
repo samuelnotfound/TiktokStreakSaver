@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
+import org.json.JSONArray
 import org.json.JSONObject
 
 class Run(val summary: String, val retry: Boolean = false)
@@ -85,6 +86,23 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
         if (ptr == 0L) return Run("Log in to TikTok")
         try {
             var status = ""
+            if (read) {
+                val pins =
+                    rows
+                        .filterNot { it.group }
+                        .map { it.peer }
+                        .filter { it.toLongOrNull() != null }
+                        .distinct()
+                        .joinToString(",")
+                if (pins.isNotEmpty()) {
+                    val fresh = Native.counts(ptr, pins.toByteArray())?.decodeToString()
+                    if (!valid()) return Run("Session changed")
+                    if (fresh?.startsWith("[") == true) {
+                        db.applyCounts(rows, JSONArray(fresh))
+                        Engine.showPartialResults()
+                    }
+                }
+            }
             if (
                 ids.isEmpty() &&
                     mode != RESTORE &&
@@ -156,6 +174,9 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                     when (reason) {
                         "network" -> "Couldn’t reach TikTok"
                         "missing" -> "Chat missing from inbox"
+                        "username" -> "TikTok didn’t return a username"
+                        "inbox" -> "Only part of the inbox loaded"
+                        "membership" -> "TikTok didn’t confirm chat membership"
                         "partial" -> "Only part of today’s chat loaded"
                         "account",
                         "ambiguous",
@@ -172,6 +193,9 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                         when (reason) {
                             "unconfirmed" -> "Send unconfirmed. Check TikTok."
                             "missing" -> "Chat not in inbox"
+                            "username" -> "TikTok didn’t return a username"
+                            "inbox" -> "Only part of the inbox loaded"
+                            "membership" -> "TikTok didn’t confirm chat membership"
                             "account",
                             "ambiguous",
                             "duplicate" -> "Couldn’t verify the account"
@@ -182,7 +206,8 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                         }
                 )
                 skipped++
-                if (reason in listOf("incomplete", "network", "missing")) retry = true
+                if (reason in listOf("incomplete", "network", "missing", "inbox", "username"))
+                    retry = true
             }
             return false
         }

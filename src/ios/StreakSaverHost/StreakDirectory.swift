@@ -14,7 +14,7 @@ extension StreakStore {
     }
 
     // Coalesce foreground refresh, sign-in and Shortcuts without blocking the UI.
-    func importStreaks(force: Bool = false, includeRemoved: Bool = false) async {
+    func importStreaks(force: Bool = false, includeRemoved: Bool = false, using existing: NativeSender? = nil) async {
         if let current = importTask {
             await current.value
             if !includeRemoved { return }
@@ -24,7 +24,7 @@ extension StreakStore {
         importTask = Task {
             importing = true
             defer { importing = false; importTask = nil }
-            let client = NativeSender(cookies: session)
+            let client = existing ?? NativeSender(cookies: session)
             let directory = await client.directory()
             guard signedIn, LoginSession.cookies == session else { return }
             nextImport = Date().addingTimeInterval(300)
