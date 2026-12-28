@@ -6,60 +6,107 @@
 
 <p align="center"><strong>Keep up with TikTok streaks on Android and iPhone.</strong></p>
 <p align="center">
+  <a href="#what-this-fork-adds">What’s different</a> ·
   <a href="#get-started">Get started</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#build-from-source">Build</a> ·
   <a href="PRIVACY.md">Privacy</a>
 </p>
 
-Streak Saver finds your existing streaks, shows how many days you’ve kept them going, and sends your daily message to enabled friends. If you’ve already written to someone today, the app skips them when it can see that message in the chat.
+Streak Saver finds your TikTok streaks, sends a daily message to friends you haven’t messaged yet and can remind you who hasn’t replied. Your friends still need to write back to keep each streak going.
 
-**Auto-restore is on by default.** A send run can spend one of your limited TikTok restores on an eligible one-to-one streak. Turn off **Settings → Auto-restore streaks** if you want to choose each restore yourself.
+> [!IMPORTANT]
+> **Newly imported friends start enabled. Auto-restore is on by default.** A send run can use one of your limited TikTok restores. Review **Friends** and **Settings → Auto-restore streaks** before scheduling your first run.
+
+## What this fork adds
+
+[Jon2G’s original Streak Saver](https://github.com/Jon2G/TiktokStreakSaver/blob/ee50c6ce556b1a269af738e4363db52d4fb568ba/README.md) opens TikTok’s web inbox to send messages. This fork uses an embedded browser for sign-in, then sends through TikTok’s unofficial messaging service. Changes to the web page’s buttons and text fields no longer affect the sender.
+
+| Feature | What it means for you |
+| --- | --- |
+| Automatic streak import | Find active and fading private streaks without typing usernames or scrolling through your inbox. |
+| Account matching | A linked friend keeps the same TikTok account ID when they change usernames. The app follows that ID and flags the change. |
+| Streak recovery | See remaining restores when TikTok provides them. Restore an eligible streak yourself or let a send run try automatically. |
+| Per-chat results | See which messages appeared in the chat, which checks stopped a send and which attempts still need verification. |
+| One client for both platforms | The Kotlin and SwiftUI apps use the same [Rust client](src/streak-dm) for streak counts, messaging and restores. Each platform handles its own scheduling. |
+
+### Why not fork Feener?
+
+[Feener](https://github.com/eulfn/tiktok-streak-saver/tree/v5.4.1#how-it-works) inspired the evening check and quiet-group messaging. It uses TikTok’s web inbox and estimates streak lengths from milestone notices and chat activity.
+
+We built around TikTok’s streak records so both platforms can read the reported day count, fading time and restore deadline even when older notices are missing. TikTok can change these unofficial services. If a refresh fails, the last known count may stay visible.
 
 ## Get started
 
-1. Tap **Log in to TikTok**. Check your picture, name and username in **Settings → TikTok account**.
-2. Review **Friends** before scheduling. Newly imported friends start enabled. Use **+** to add a username or an exact group name, including a chat without a streak. You need an existing TikTok conversation.
-3. Write a **Streak message** on Home or turn on **Randomize messages**. Use **Choose recipients** to send to a smaller selection.
-4. Set up a daily send and an evening check. Tap **Last run** on Home to see what TikTok confirmed.
+1. Tap **Log in to TikTok**. Check the signed-in account in **Settings → TikTok account**.
+2. Open **Friends** and turn off anyone you want to exclude. Use **+** to add a username or an exact group name. An existing conversation can receive messages even before it has a streak.
+3. Write your **Streak message** on Home or turn on **Randomize messages**. Use **Choose recipients** for a one-time selection.
+4. Schedule each account on one device to avoid duplicates. Pending sends are tracked locally.
 
 ### Android 7.0 or newer
 
-The Kotlin APK supports 64-bit ARM and x86 devices. Download a compatible APK from [Releases](../../releases) when available, or [build locally](#build-from-source). The [Android workflow](../../actions/workflows/ci.yml) also produces test APKs. Test builds can have different signing keys.
+Install an APK from [Releases](../../releases) when available, download the **StreakSaver-Android** artifact from a successful [Android build](../../actions/workflows/ci.yml), or [build locally](#build-from-source). The APK supports ARM64 and x86-64. Test builds can use different signing keys.
 
-In **Settings → Daily automation**, enable **Scheduled runs**. Choose a fixed time or an interval, then set **Evening check → Check time**. Check **Settings → Background activity** for Battery Saver, optimization, background restrictions, alarms and notification access.
+In **Settings → Daily automation**, enable **Scheduled runs**, choose a fixed time or an interval, and set **Evening check → Check time**. The **Background activity** section on the same screen shows battery restrictions, alarm access and notification settings.
 
-**Send on low battery** defaults to on. With scheduling enabled, Android’s low-battery warning can trigger an early run once a day for friends still due. It needs a running app process, network access and enough battery to complete the check. Android can delay background work. A powered-off phone cannot send.
+**Send on low battery** is on by default. With scheduling enabled, Android’s low-battery warning can trigger one early run per day for friends still due. The app process must be running, and the phone needs a connection and enough power to finish.
 
 ### iOS 17 or newer
 
-Download **StreakSaver-iOS-unsigned** from a successful [iOS build](../../actions/workflows/ios-build.yml), unzip it, and [sign the app and widget](src/ios/README.md). The widget needs a shared App Group. The interface uses Liquid Glass on iOS 26 and native controls on earlier versions.
+Download **StreakSaver-iOS-unsigned** from a successful [iOS build](../../actions/workflows/ios-build.yml), unzip it and [sign the app and widget](src/ios/README.md). The widget needs a shared App Group. The SwiftUI interface uses Liquid Glass on iOS 26.
 
-Create two **Time of Day** automations in **Shortcuts → Automation**. Select **Run Immediately** and choose times when your phone is usually unlocked. Both actions open Streak Saver. See [iPhone scheduling limits](docs/ios-limitations.md).
+In **Shortcuts → Automation**, create two **Time of Day** automations and select **Run Immediately**.
 
 | When | Shortcuts action |
 | --- | --- |
 | Daily send | Maintain TikTok Streaks |
 | Evening | Check Streak Replies |
 
+Both actions open Streak Saver. Choose times when your phone is usually unlocked. iOS can interrupt a run if the app leaves the foreground. See [iPhone scheduling limits](docs/ios-limitations.md).
+
 ## How it works
 
-- **Home** shows Daily Automation Progress, including live streaks, friends messaged today, fading streaks and how many private chats still need a message. **See who got it** opens History.
-- **Friends** combines people and groups. Tap a row to edit. Swipe left, tap **Delete**, then confirm in the row. This keeps the chat in TikTok and excludes the friend from automatic imports. **Import from TikTok** brings back removed active and fading streaks and enables them again. Import itself sends nothing.
-- **Flames and replies** come from two separate checks. TikTok supplies the day count and the time the flame turns gray. The app reads recent messages to show **Waiting for a reply** or **Replied** with the time in your device’s format. Someone writing today counts even if they messaged first.
-- **Daily sends** check the account and recent conversation before sending. A confirmed send means the new message appeared in that chat. If the result is unconfirmed, check TikTok before trying again. The app holds that recipient out of automatic repeats for the day.
-- **Evening check** can remind you about missing replies and restore deadlines. It never sends another private message. With **Message quiet groups** on, enabled groups can get one message if nobody has written today.
-- **Streak restorer** checks the friend, lost streak, deadline and remaining restores before trying. Friends shows the remaining count when TikTok supplies it. You can also tap **Restore** on an eligible chat. Groups are excluded. The app rechecks TikTok before reporting a successful restore.
+### Finding friends and reading flames
 
-[Read the technical guide](docs/how-it-works.md) for the login flow, chat matching, Rust calls, send confirmation, restore limits and troubleshooting.
+The app matches saved account IDs against TikTok’s private streak list before loading names, photos or chat history. That’s why a flame can appear while a reply check is still pending. A missing photo won’t block import. An unverified new account stays out of scheduled sends.
 
-## What’s different in this fork
+In **Friends**, tap a row to edit it. Swipe left, tap **Delete**, then **Remove** to exclude it from automatic imports. Your TikTok chat stays intact. **Import from TikTok** adds eligible removed friends back and enables them again. Importing alone sends nothing.
 
-[Jon2G’s Streak Saver](https://github.com/Jon2G/TiktokStreakSaver) provided the starting point. This fork uses Kotlin on Android, SwiftUI on iPhone and one Rust client for messaging and streaks. An embedded browser handles sign-in. Sending uses TikTok’s unofficial messaging service directly. A saved TikTok account ID helps keep a streak with the same person when they change usernames.
+| In Friends | Meaning |
+| --- | --- |
+| Orange flame | The streak is active. The number is TikTok’s reported day count. |
+| Gray flame | The streak is fading and still has time left. |
+| Waiting for a reply | You wrote today and the app hasn’t seen a message from this friend today. |
+| Replied, with a time | The latest message the app saw from this friend today, even if they wrote first. |
+| Restore by, with a deadline | The streak ended and TikTok reported a restore window. Eligibility still needs to be checked. |
 
-### Why not fork Feener?
+### Sending and confirming a message
 
-[Feener](https://github.com/eulfn/tiktok-streak-saver) inspired the daily and evening routines. We wanted to keep the app small and share the same messaging logic across both platforms. Feener estimates streak length from chat milestones and activity. Streak Saver reads TikTok’s reported count when available. It doesn’t invent a day count from missing data.
+If you’ve already messaged three of ten enabled friends in TikTok, **Daily Automation Progress** can show three sent before the first run. The app checks each conversation and skips anyone it can see you’ve messaged since local midnight.
+
+If an inbox page stalls, the app retries it and keeps earlier pages. It can sometimes recover a reply time from a streak’s conversation ID. Sending still requires a verified chat.
+
+After sending, the app checks TikTok’s acknowledgement and looks for the new message ID and matching text in that chat. It can read the chat up to three times without resending. Open **Home → Last run** for the result per chat.
+
+| Result | What happened |
+| --- | --- |
+| Confirmed | The message appeared in the intended chat. The recipient may not have read it yet. |
+| Not sent | A check failed before submission. For example, the inbox didn’t load far enough to verify the chat. |
+| Rejected | TikTok declined the submission. |
+| Unconfirmed | The app tried to send but couldn’t verify the result. Check the conversation in TikTok. |
+| On hold | An earlier attempt is still uncertain. The app blocks a repeat for the rest of the local day. |
+
+### Evening check and groups
+
+The evening check can remind you about missing replies and restore deadlines. It never sends a follow-up private message. **Message quiet groups** is on by default. An enabled group can receive one message if the app verifies that nobody has written today. Turn this option off for a read-only evening check.
+
+### Restoring a streak
+
+A daily send run can attempt **Auto-restore** for a lost one-to-one streak. To choose manually, turn it off in **Settings** and tap **Restore streak** beside an eligible friend.
+
+The app verifies both accounts, checks when the streak ended and requires an open restore window and at least one remaining restore. It records the attempt to avoid spending another restore on the same loss. It reports success only after TikTok shows the streak active again with at least its previous day count. Groups are excluded.
+
+[Read the technical guide](docs/how-it-works.md) for the login flow, account matching, message checks, restore rules and troubleshooting.
 
 ## Build from source
 
