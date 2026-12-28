@@ -74,6 +74,13 @@ private fun MainActivity.showAddMenu(anchor: View) {
     }
     updateImportItem?.invoke()
     popup.setOnDismissListener { updateImportItem = null }
+    // END positioning needs the menu's pixel width before the window is attached.
+    val available = (anchor.rootView.width - dp(40)).coerceAtLeast(anchor.width)
+    list.measure(
+        View.MeasureSpec.makeMeasureSpec(available, View.MeasureSpec.AT_MOST),
+        View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+    )
+    popup.width = list.measuredWidth
     popup.showAsDropDown(
         anchor,
         if (anchor.layoutDirection == View.LAYOUT_DIRECTION_RTL) dp(4) else -dp(4),
