@@ -9,21 +9,21 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Added
 
-- Import selected one-to-one streaks from TikTok with friends' usernames and display names when available.
-- The Friends tab shows each streak's day count and flame, with separate totals for active and gray streaks.
-- When a status check fails, saved results show a “Last known” label and the time of the last successful check.
-- Restore eligible one-to-one streaks manually or automatically. Auto-restore is on by default and can be turned off in Profile.
-- See how many restores remain for each streak when TikTok provides a count.
-- Dashboard and Profile show the signed-in TikTok account's display name and photo. Profile also shows the username.
+- Android and iPhone import active and fading private streaks with day counts, usernames, names and pictures when available. Manual import can bring back removed friends.
+- Friends shows reply times and remaining restores. Swipe to reveal Delete and confirm in the row.
+- Manual and automatic streak restoration check eligibility and verify the result. Auto-restore defaults to on for both platforms.
+- Evening checks can remind you about missing replies and message quiet groups.
 
 ### Changed
 
-- Streak Saver matches friends by TikTok user ID and flags username changes so messages stay with the same account.
-- The privacy policy explains how streak checks, imports, and restores use the TikTok session cookie.
+- Kotlin replaces the Android MAUI app. Both platforms share the Rust client for inbox reads, messages and streaks.
+- Home shows Daily Automation Progress and the streak message. Settings shows the signed-in TikTok account.
+- The privacy policy describes session cookies, messaging and restores on both platforms.
 
 ### Fixed
 
-- Standalone Debug APKs now include the app assemblies needed to launch without an IDE.
+- Saved account IDs keep username changes tied to the same person. Incomplete history and unconfirmed sends block repeat messages.
+- Home and the iPhone widget count enabled private chats for daily progress. Times follow the device’s local clock.
 
 ## [2.3.0] - 2026-12-07
 
