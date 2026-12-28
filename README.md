@@ -18,8 +18,8 @@ Streak Saver checks who you’ve already messaged today and sends your daily mes
 ## What this fork adds
 
 - **Automatic import.** Find your streaks without typing usernames. The app can follow a friend’s account if they change their username.
-- **Streak tracking.** See TikTok’s day count, who replied and which streaks are fading.
-- **Direct messaging.** The app sends straight to TikTok and checks the chat for your message. See the results in **Home → Last run**.
+- **Streak tracking.** TikTok’s internal APIs provide the day count and tell the app when each streak starts fading or ends. The app also checks your chats to show who replied and when.
+- **Direct messaging.** [Jon2G’s original app](https://github.com/Jon2G/TiktokStreakSaver) and [Feener](https://github.com/eulfn/tiktok-streak-saver#how-it-works) load TikTok’s web inbox to send messages. This fork calls TikTok’s messaging API directly to find the chat, send your message and check that it appeared. See **Home → Last run** for the results.
 - **Streak recovery.** See your remaining restores when TikTok provides them. Restore a streak yourself or let the app try automatically.
 
 ## Install
@@ -73,6 +73,6 @@ For educational purposes only. Automated messages can get a TikTok account limit
 
 ## Project and license
 
-This project builds on [Jon2G’s Streak Saver](https://github.com/Jon2G/TiktokStreakSaver). [Why not fork Feener?](docs/how-it-works.md#why-not-fork-feener)
+This project builds on [Jon2G’s Streak Saver](https://github.com/Jon2G/TiktokStreakSaver).
 
 [MIT License](LICENSE) · [Credits](docs/how-it-works.md#shared-rust-client-and-project-origins) · [Changelog](CHANGELOG.md) · [Build from source](docs/build.md)

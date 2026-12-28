@@ -194,9 +194,7 @@ The [widget](../src/ios/StreakSaverExtension/StreakSaverExtension/StreakWidget.s
 
 The library adapts the direct-message Protocol Buffers and request format from [etrnkz/tiktok-api-rs at e76afef](https://github.com/etrnkz/tiktok-api-rs/tree/e76afef). See its [MIT license](../src/streak-dm/LICENSE.tiktok-api-rs) and the local [message definitions](../src/streak-dm/src/proto.rs). This project supplies the mobile streak lookups, restore logic, recipient checks and message verification. [RusdiEneri](https://github.com/RusdiEneri/TiktokStreakSaver/commit/cca1651688862e0fbb87eace55b64cc8549b672e) contributed the original login navigation fixes.
 
-### Why not fork Feener?
-
-[Feener](https://github.com/eulfn/tiktok-streak-saver) inspired the evening check and the option to message quiet groups. We kept the Android and iPhone apps together so a fix to the shared sender or restorer can reach both. Each app keeps its own interface, storage and scheduling.
+[Feener](https://github.com/eulfn/tiktok-streak-saver) inspired the evening check and the option to message quiet groups.
 
 ### Native interface
 
