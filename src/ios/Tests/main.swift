@@ -98,6 +98,7 @@ progressFriends[11].activity = nil
 let partialDay = DailyProgress(progressFriends, issues: [progressFriends[7].id: "network"])
 precondition(partialDay.streaks == 10 && partialDay.sent == 8 && partialDay.waiting == 0 && partialDay.unverified == 2)
 precondition(partialDay.pendingActivity == "2 chats haven’t updated yet" && daily.pendingActivity == nil)
+precondition(partialDay.pending.map(\.id) == [progressFriends[6].id, progressFriends[7].id])
 var activityFriend = FriendConfig(group: false)
 activityFriend.activity = ChatSnapshot(answered)
 activityFriend.lastMessageSent = .distantPast
@@ -108,6 +109,25 @@ precondition(Calendar.current.date(byAdding: .day, value: -1, to: Date())!.activ
 precondition(!activityFriend.retryActivity(after: "account"))
 activityFriend.tikTokID = "12"
 precondition(activityFriend.retryActivity(after: "account"))
+precondition(activityFriend.retryActivity(after: "ok", peer: "12", snapshot: waiting))
+precondition(!activityFriend.retryActivity(after: "ok", peer: "13", snapshot: waiting))
+precondition(!activityFriend.retryActivity(after: "ok", peer: "12", snapshot: activityFriend.activity))
+let freshRead = ChatSnapshot(answered + ["", "1"], previous: waiting)!
+precondition(!activityFriend.retryActivity(after: "ok", peer: "12", snapshot: freshRead))
+precondition(freshRead.bothWroteToday && freshRead.dayChecked)
+var fadingChats = (1...5).map { index -> FriendConfig in
+    var f = FriendConfig(group: false)
+    f.activity = ChatSnapshot(["ok", String(index), "test", now, "0", now, "9", "1", "4000000000", "0", "1", "", index <= 3 ? "1" : "0"])
+    return f
+}
+precondition(fadingChats.allSatisfy(\.fading))
+let beforeRetry = DailyProgress(fadingChats)
+precondition(beforeRetry.sent == 5 && beforeRetry.waiting == 3 && beforeRetry.unverified == 2)
+fadingChats[3].activity = freshRead
+fadingChats[4].activity?.completeDay = true
+let afterRetry = DailyProgress(fadingChats)
+precondition(afterRetry.sent == 5 && afterRetry.waiting == 4 && afterRetry.pending.isEmpty)
+print("Five fading streaks distinguish waiting and pending until history is confirmed.")
 for code in ["login", "membership", "mismatch", "rejected", "duplicate", "ambiguous"] {
     precondition(!activityFriend.retryActivity(after: code))
 }

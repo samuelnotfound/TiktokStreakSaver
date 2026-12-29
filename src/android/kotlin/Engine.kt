@@ -198,7 +198,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
     private fun prepare(f: JSONObject): List<String>? {
         val readOnly = readOnlyCheck(mode, f.group)
         val day = midnight()
-        fun lookup(handle: Long) =
+        fun lookup(handle: Long, saved: String) =
             Native.prepare(
                     handle,
                     (if (f.group) f.title else f.handle).toByteArray(),
@@ -210,20 +210,22 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                         !f.group && mode in listOf(SEND, RETRY, LOW_BATTERY) -> 2
                         else -> 0
                     },
-                    f.str("SavedDm").toByteArray(),
+                    saved.toByteArray(),
                 )
                 ?.decodeToString()
                 ?.split('|')
 
-        val first = lookup(ptr) ?: return null
-        if (!valid() || !retryPrivateRead(mode, f.group, first.first())) return first
+        val first = lookup(ptr, f.str("SavedDm")) ?: return null
+        val partial = retryPartialRead(mode, f, first, day)
+        if (!valid() || (!partial && !retryPrivateRead(mode, f.group, first.first()))) return first
         if (retryReader == 0L) {
             retryReader = Native.open(session!!.toByteArray())
             if (retryReader == 0L) return first
             if (f.peer.isNotEmpty()) Native.counts(retryReader, f.peer.toByteArray())
         }
         if (!valid() || midnight() != day) return first
-        val retry = lookup(retryReader) ?: return first
+        val retry = lookup(retryReader, "") ?: return first
+        if (partial) return combineActivity(first, retry)
         return if (retry.first() in listOf("inbox", "unavailable") &&
             first.first() in listOf("network", "partial")) first else retry
     }

@@ -2,7 +2,7 @@ import Foundation
 import WidgetKit
 
 extension StreakStore {
-    func checkActivity(force: Bool = false, refreshMessages: Bool = false) async {
+    func checkActivity(force: Bool = false, refreshMessages: Bool = false, only: Set<String>? = nil) async {
         guard signedIn, !running, !checking else { return }
         checking = true
         defer { checking = false }
@@ -17,9 +17,9 @@ extension StreakStore {
             friends = updated
             saveFriends()
         }
-        await importStreaks(force: force, includeRemoved: force, using: client)
+        if only == nil { await importStreaks(force: force, includeRemoved: force, using: client) }
         var retryReader: NativeSender?
-        for f in friends {
+        for f in friends where only?.contains(f.id) ?? true {
             guard !running, !Task.isCancelled, signedIn, LoginSession.cookies == session else { return }
             if !force, !refreshMessages, readIssues[f.id] == nil, let a = f.activity,
                f.isGroup || a.dayChecked || a.bothWroteToday,
@@ -27,12 +27,18 @@ extension StreakStore {
             var match = await client.prepare(f, readOnly: true)
             // Try a fresh inbox once before publishing a transient lookup failure.
             // Keep the pinned friend ID and drop only the saved chat address.
-            if f.retryActivity(after: match.status) {
+            if f.retryActivity(after: match.status, peer: match.id, snapshot: match.activity) {
                 guard !running, !Task.isCancelled, signedIn, LoginSession.cookies == session else { return }
                 if retryReader == nil { retryReader = NativeSender(cookies: session) }
                 var lookup = f
+                if let partial = match.activity { lookup.activity = partial }
                 lookup.activity?.savedDM = nil
-                if let retryReader { match = await retryReader.prepare(lookup, readOnly: true) }
+                if let retryReader {
+                    let retry = await retryReader.prepare(lookup, readOnly: true)
+                    if match.status != "ok" || !["network", "unavailable", "partial", "incomplete", "inbox"].contains(retry.status) {
+                        match = retry
+                    }
+                }
             }
             guard !running, !Task.isCancelled, signedIn, LoginSession.cookies == session else { return }
             if match.status == "login" { signedIn = false; SharedSettings.shared.setBool(SharedConstants.authRequiredKey, true); return }

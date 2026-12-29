@@ -16,6 +16,15 @@ const val RESTORE = "restore"
 const val RETRY = "retry"
 const val LOW_BATTERY = "low_battery"
 
+object LoginZoom {
+    const val MIN = 50
+    const val MAX = 150
+    const val STEP = 10
+
+    // Measure a larger viewport when zooming out so the extra space is usable.
+    fun viewport(pixels: Int, percent: Int) = (pixels * 100 + percent - 1) / percent
+}
+
 fun readOnlyCheck(mode: String, group: Boolean) =
     mode == READ || mode == IMPORT || (mode == CHECK && !group)
 
@@ -160,12 +169,39 @@ val JSONObject.sent
 
 data class DailyProgress(val streaks: Int, val sent: Int, val waiting: Int, val unverified: Int)
 
+fun JSONObject.pendingActivity(start: Long = midnight(), tomorrow: Long = nextMidnight(start)): Boolean {
+    if (!live) return false
+    val both = optLong("verifiedMine") in start until tomorrow && optLong("theirs") in start until tomorrow
+    return !both && (!optBoolean("completeDay") || optLong("checked") !in start until tomorrow ||
+        str("readIssue").isNotEmpty())
+}
+
+fun nextMidnight(start: Long): Long = Calendar.getInstance().apply {
+    timeInMillis = start * 1000
+    add(Calendar.DATE, 1)
+}.timeInMillis / 1000
+
+fun retryPartialRead(mode: String, f: JSONObject, parts: List<String>, day: Long): Boolean {
+    if (f.group || !readOnlyCheck(mode, false) || parts.firstOrNull() != "ok" ||
+        parts.size !in 11..13 || parts.getOrNull(12) == "1" || f.peer.isBlank() || f.peer != parts[1]) return false
+    val tomorrow = nextMidnight(day)
+    val mine = maxOf(f.optLong("verifiedMine"), parts[3].toLongOrNull() ?: 0)
+    val theirs = maxOf(f.optLong("theirs"), parts[4].toLongOrNull() ?: 0)
+    return mine !in day until tomorrow || theirs !in day until tomorrow
+}
+
+fun combineActivity(first: List<String>, retry: List<String>): List<String> {
+    if (retry.firstOrNull() in setOf("network", "unavailable", "partial", "incomplete", "inbox")) return first
+    if (retry.firstOrNull() != "ok" || retry.size !in 11..13 || retry[1] != first[1]) return retry
+    // Both reads are for the pinned peer. Keep evidence from either read.
+    return retry.toMutableList().apply {
+        for (i in 3..5) this[i] = maxOf(first[i].toLongOrNull() ?: 0L, retry[i].toLongOrNull() ?: 0L).toString()
+    }
+}
+
 fun dailyProgress(rows: List<JSONObject>): DailyProgress {
     val start = midnight()
-    val tomorrow = Calendar.getInstance().apply {
-        timeInMillis = start * 1000
-        add(Calendar.DATE, 1)
-    }.timeInMillis / 1000
+    val tomorrow = nextMidnight(start)
     val live = rows.filter { it.live }
     var sent = 0
     var waiting = 0
@@ -173,11 +209,10 @@ fun dailyProgress(rows: List<JSONObject>): DailyProgress {
     for (row in live) {
         val wrote = row.optLong("verifiedMine") in start until tomorrow
         val replied = row.optLong("theirs") in start until tomorrow
-        val checked = row.optBoolean("completeDay") && row.optLong("checked") in start until tomorrow &&
-            row.str("readIssue").isEmpty()
+        val pending = row.pendingActivity(start, tomorrow)
         if (wrote) sent++
-        if (wrote && !replied && checked) waiting++
-        if (!checked && !(wrote && replied)) unverified++
+        if (wrote && !replied && !pending) waiting++
+        if (pending) unverified++
     }
     return DailyProgress(live.size, sent, waiting, unverified)
 }

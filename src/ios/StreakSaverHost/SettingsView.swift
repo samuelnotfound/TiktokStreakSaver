@@ -113,9 +113,10 @@ struct SettingsView: View {
                         }
                     } label: { Label("Refresh profile", systemImage: "arrow.clockwise") }
                     .disabled(store.importing).listRowSeparator(.hidden)
-                    Button(role: .destructive) { logout = true } label: {
+                    Button { logout = true } label: {
                         Label("Sign out", systemImage: "rectangle.portrait.and.arrow.right")
-                    }.listRowSeparator(.hidden)
+                            .foregroundStyle(Color.streak)
+                    }.tint(.streak).listRowSeparator(.hidden)
                 } else {
                     Button { login = true } label: { Label("Sign in to TikTok", systemImage: "person.crop.circle") }
                         .listRowSeparator(.hidden)
@@ -173,12 +174,12 @@ struct SettingsView: View {
         .formStyle(.grouped)
         .navigationTitle("Settings")
         .confirmationDialog("Sign out of TikTok on this device?", isPresented: $logout, titleVisibility: .visible) {
-            Button("Sign out", role: .destructive) {
+            Button("Sign out") {
                 Task {
                     do { try await LoginSession.logout(); AccountProfile.clear(); store.signedIn = false; store.refresh() }
                     catch { store.notice = "Could not clear the TikTok session." }
                 }
-            }
+            }.tint(.streak)
         }
     }
 

@@ -98,6 +98,7 @@ struct TodayView: View {
     @Binding var tab: Int
     @State private var selection = false
     @State private var showRuns = false
+    @State private var showPending = false
     @State private var confirm = false
     private var due: [FriendConfig] { store.pickerFriends }
     private var viewStreaks: Bool { due.isEmpty && store.due.contains { !$0.isGroup } }
@@ -117,8 +118,12 @@ struct TodayView: View {
                 Metric(label: "Waiting", count: "\(progress.waiting)", icon: "clock", color: .secondary)
             }
             if let pending = progress.pendingActivity, !store.checking, !store.running {
-                Text(pending)
-                    .font(.caption).foregroundStyle(.secondary)
+                Button { showPending = true } label: {
+                    HStack {
+                        Text(pending)
+                        Image(systemName: "chevron.right").font(.caption2)
+                    }.font(.footnote).foregroundStyle(.secondary)
+                }.accessibilityHint("Review chats and retry activity checks")
             }
             Button { showRuns = true } label: {
                 HStack(spacing: 6) {
@@ -131,6 +136,20 @@ struct TodayView: View {
                 }.font(.subheadline).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityHint("Show run results")
         }.padding(20).progressCard()
+        .alert("Pending activity", isPresented: $showPending) {
+            Button("Retry checks") {
+                let ids = Set(progress.pending.map(\.id))
+                Task { await store.checkActivity(refreshMessages: true, only: ids) }
+            }.disabled(store.checking || store.running || progress.pending.isEmpty)
+            Button("Close", role: .cancel) {}
+        } message: {
+            Text(progress.pending.map { f in
+                let reason = store.readIssues[f.id] ?? (f.activity?.verifiedToday == true
+                    ? "Sent today. Reply history is incomplete." : "Today’s messages haven’t fully loaded.")
+                let flame = f.fading ? "Fading" : "Active"
+                return "\(f.listName) · \(flame)\n\(reason)"
+            }.joined(separator: "\n\n"))
+        }
     }
     var body: some View {
         ScrollView {

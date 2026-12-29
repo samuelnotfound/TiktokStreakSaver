@@ -133,7 +133,7 @@ final class StreakStore: ObservableObject {
                 let readOnly = inspect || (evening && !f.isGroup)
                 let allowPartial = !inspect && !evening && !f.isGroup
                 var match = await client.prepare(f, readOnly: readOnly, allowPartial: allowPartial)
-                if readOnly && f.retryActivity(after: match.status) {
+                if readOnly && f.retryActivity(after: match.status, peer: match.id, snapshot: match.activity) {
                     guard !stop, !Task.isCancelled, LoginSession.cookies == cookies else { break }
                     if retryReader == nil {
                         let fresh = NativeSender(cookies: cookies)
@@ -143,10 +143,12 @@ final class StreakStore: ObservableObject {
                     guard !stop, !Task.isCancelled, LoginSession.cookies == cookies else { break }
                     if let retryReader {
                         var lookup = f
+                        if let partial = match.activity { lookup.activity = partial }
                         lookup.activity?.savedDM = nil
                         let retry = await retryReader.prepare(lookup, readOnly: true)
-                        if !["inbox", "unavailable"].contains(retry.status) ||
-                            !["network", "partial"].contains(match.status) { match = retry }
+                        if match.status != "ok" || !["network", "unavailable", "partial", "incomplete", "inbox"].contains(retry.status) {
+                            match = retry
+                        }
                     }
                 }
                 guard !stop, !Task.isCancelled, LoginSession.cookies == cookies else { break }

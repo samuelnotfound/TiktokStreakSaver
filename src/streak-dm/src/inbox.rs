@@ -641,6 +641,7 @@ impl Inbox {
         let mut rows = Vec::new();
         let mut anchor = 0;
         let mut seen = HashSet::from([0]);
+        let small_first_page = first.is_none();
         for index in 0..5 {
             let mut result = match first.take() {
                 Some(page) => Ok(page),
@@ -691,13 +692,19 @@ impl Inbox {
             }
             if page.next_cursor > 0 && seen.insert(page.next_cursor) {
                 anchor = page.next_cursor;
-            } else if index != 0
-                || page.next_cursor != 0
-                || crate::activity::usable_page(c, &rows, owner, midnight, read_only)
-            {
-                break;
+            } else {
+                // One side is enough to show a message, but not to decide
+                // whether the other person replied. With no cursor, widen
+                // the initial 20-message read once, without retrying a send.
+                let widen = index == 0
+                    && small_first_page
+                    && page.next_cursor == 0
+                    && ((read_only && c.conversation_type == 1)
+                        || !crate::activity::usable_page(c, &rows, owner, midnight, read_only));
+                if !widen {
+                    break;
+                }
             }
-            // Older responses without a cursor get one larger first page.
         }
         if crate::activity::usable_page(c, &rows, owner, midnight, read_only) {
             Ok((rows, false))
@@ -1308,15 +1315,39 @@ mod tests {
             sender: 11,
             ..reply()
         };
-        s.api
-            .replies
-            .get_mut()
-            .unwrap()
-            .push_back((HISTORY, Ok(history_batch(vec![mine], 0, true))));
+        s.api.replies.get_mut().unwrap().extend([
+            (HISTORY, Ok(history_batch(vec![mine], 0, true))),
+            (HISTORY, Err("network")),
+        ]);
         let result = prepare_dm(&mut s, 1, &learn_dm());
         assert!(result.starts_with("ok|22|friend|120|0|120|"));
         assert!(result.ends_with("|0"));
         assert!(!s.ready && s.prepared.is_none());
+    }
+
+    #[test]
+    fn one_sided_page_without_a_cursor_widens_before_reporting_incomplete() {
+        for first_sender in [11, 22] {
+            let mut s = dm_session();
+            let first = MessageBody {
+                sender: first_sender,
+                ..reply()
+            };
+            let other = MessageBody {
+                sender: 33 - first_sender,
+                server_message_id: 41,
+                create_time: 111,
+                ..reply()
+            };
+            s.api.replies.get_mut().unwrap().extend([
+                (HISTORY, Ok(history_batch(vec![first.clone()], 0, true))),
+                (HISTORY, Ok(history_batch(vec![first, other], 0, true))),
+            ]);
+            let result = prepare_dm(&mut s, 1, &learn_dm());
+            assert!(result.ends_with("|1"));
+            assert_eq!(s.api.history_anchors.get_mut().unwrap().as_slice(), &[0, 0]);
+            assert!(s.prepared.is_none() && s.api.attempted.is_empty());
+        }
     }
 
     #[test]

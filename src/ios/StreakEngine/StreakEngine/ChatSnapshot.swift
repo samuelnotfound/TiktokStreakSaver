@@ -37,8 +37,11 @@ extension FriendConfig {
               Calendar.current.isDateInToday(a.theirs) else { return nil }
         return a.theirs
     }
-    func retryActivity(after status: String) -> Bool {
+    func retryActivity(after status: String, peer: String = "", snapshot: ChatSnapshot? = nil) -> Bool {
         guard !isGroup else { return false }
+        if status == "ok", let snapshot {
+            return tikTokID == peer && !peer.isEmpty && !snapshot.dayChecked && !snapshot.bothWroteToday
+        }
         if status == "account" { return tikTokID != nil }
         return ["inbox", "unavailable", "network", "partial", "incomplete"].contains(status)
     }
@@ -61,7 +64,8 @@ struct DailyProgress {
     let streaks: Int
     let sent: Int
     let waiting: Int
-    let unverified: Int
+    let pending: [FriendConfig]
+    var unverified: Int { pending.count }
 
     var pendingActivity: String? {
         guard unverified > 0 else { return nil }
@@ -73,11 +77,11 @@ struct DailyProgress {
         streaks = live.count
         sent = live.filter { $0.activity?.verifiedToday == true }.count
         waiting = live.filter { issues[$0.id] == nil && $0.activity?.waiting == true }.count
-        unverified = live.filter { friend in
+        pending = live.filter { friend in
             guard let a = friend.activity else { return true }
             return !a.bothWroteToday &&
                 (issues[friend.id] != nil || !a.dayChecked)
-        }.count
+        }
     }
 }
 

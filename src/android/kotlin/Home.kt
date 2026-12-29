@@ -13,7 +13,31 @@ fun MainActivity.home() {
     val streaks = label("", 21, fg, true)
     val sent = label("", 21, fg, true)
     val waiting = label("", 21, fg, true)
-    val unknown = label("", 12, muted)
+    val unknown = label("", 14, muted).apply {
+        minimumHeight = dp(44)
+        gravity = Gravity.CENTER_VERTICAL
+        setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, symbol(R.drawable.ic_chevron, muted, 16).drawable, null)
+        press {
+            val pending = store.friends().filter { it.pendingActivity() }
+            if (pending.isEmpty() || Engine.busy) return@press
+            val details = pending.joinToString("\n\n") { f ->
+                val flame = if (f.activeStreak) "Active" else "Fading"
+                val reason = f.str("readIssue").ifEmpty {
+                    if (f.optLong("verifiedMine") >= midnight()) "Sent today. Reply history is incomplete."
+                    else "Today’s messages haven’t fully loaded."
+                }
+                "${f.listName} · $flame\n$reason"
+            }
+            alert().setTitle("Pending activity").setMessage(details)
+                .setNegativeButton("Close", null)
+                .setPositiveButton("Retry checks") { _, _ ->
+                    if (!Engine.busy && loggedIn()) {
+                        Engine.submit(this@home, READ, pending.map { it.id }.toSet())
+                        updateCheck?.invoke()
+                    }
+                }.show()
+        }
+    }
     val status = label("", 13, muted)
     fun updateProgress(rows: List<JSONObject>) {
         val progress = dailyProgress(rows)

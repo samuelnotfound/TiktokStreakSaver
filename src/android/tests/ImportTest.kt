@@ -34,6 +34,14 @@ private fun memory(): SharedPreferences {
 }
 
 fun main() {
+    for (size in listOf(0, 320, 607, 1080, 2400)) {
+        for (zoom in LoginZoom.MIN..LoginZoom.MAX step LoginZoom.STEP) {
+            val measured = LoginZoom.viewport(size, zoom)
+            check(measured * zoom >= size * 100 && (measured - 1) * zoom < size * 100)
+        }
+    }
+    check(LoginZoom.viewport(360, 50) == 720 && LoginZoom.viewport(360, 100) == 360)
+    println("Login viewport fills the available screen at every zoom level.")
     val streaks = (1..12).map { id ->
         friend("friend$id", "", false).put("days", 8).put("end", now() + 3600)
             .put("checked", now()).put("completeDay", true)
@@ -47,6 +55,27 @@ fun main() {
     streaks[10].put("IsGroup", true)
     streaks[11].put("end", now() - 1)
     check(dailyProgress(streaks) == DailyProgress(10, 8, 0, 2))
+    val grayChats = (1..5).map { n ->
+        friend("test$n", "", false).put("days", 9).put("end", now() + 3600).put("active", now() - 1)
+            .put("TikTokId", n.toString()).put("checked", now()).put("verifiedMine", now()).put("completeDay", n <= 3)
+    }
+    check(grayChats.all { it.live && !it.activeStreak })
+    check(dailyProgress(grayChats) == DailyProgress(5, 5, 3, 2))
+    check(grayChats.filter { it.pendingActivity() }.map { it.peer } == listOf("4", "5"))
+    val partialRead = "ok|4|test4|${now()}|0|${now()}|9|1|4000000000|0|1||0".split('|')
+    val fresh = "ok|4|test4|0|${now()}|${now()}|9|1|4000000000|0|1||1".split('|')
+    check(retryPartialRead(READ, grayChats[3], partialRead, midnight()))
+    check(!retryPartialRead(READ, grayChats[4], partialRead, midnight()))
+    for (mode in listOf(SEND, RESTORE, LOW_BATTERY, RETRY))
+        check(!retryPartialRead(mode, grayChats[3], partialRead, midnight()))
+    val combined = combineActivity(partialRead, fresh)
+    check(combined[3] == partialRead[3] && combined[4] == fresh[4] && combined[12] == "1")
+    check(combineActivity(partialRead, listOf("network")) == partialRead)
+    check(combineActivity(partialRead, listOf("membership")) == listOf("membership"))
+    grayChats[3].put("theirs", now())
+    grayChats[4].put("completeDay", true)
+    check(dailyProgress(grayChats) == DailyProgress(5, 5, 4, 0))
+    println("Five fading streaks distinguish waiting and pending until history is confirmed.")
     println("Progress counts verified TikTok sends once and excludes uncertain replies.")
     checkPublicProfiles()
     checkAddDuringRefresh()

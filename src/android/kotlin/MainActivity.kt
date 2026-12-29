@@ -23,6 +23,7 @@ class MainActivity : Surface() {
     private var tabBar: LinearLayout? = null
     lateinit var body: LinearLayout
     var updateCheck: (() -> Unit)? = null
+    var updateChatSheet: (() -> Unit)? = null
     var updateImportItem: (() -> Unit)? = null
     private var checking: ProgressBar? = null
     private var visibleProfile: String? = null
@@ -101,6 +102,7 @@ class MainActivity : Surface() {
         Schedule.arm(this)
         Engine.updated = {
             updateImportItem?.invoke()
+            updateChatSheet?.invoke()
             val profileChanged = visibleProfile?.let { it != p.getString("profile", "{}") } == true
             if (currentFocus is EditText || (Engine.refreshing && !profileChanged))
                 updateCheck?.invoke()
@@ -296,7 +298,12 @@ class MainActivity : Surface() {
             else -> settings()
         }
         val bar = tabBar ?: attachTabBar()
-        tabs.indices.forEach { bar.getChildAt(it).isSelected = it == tab }
+        tabs.indices.forEach {
+            bar.getChildAt(it).apply {
+                isSelected = it == tab
+                jumpDrawablesToCurrentState()
+            }
+        }
     }
 
     private fun iconButton(
@@ -330,16 +337,17 @@ class MainActivity : Surface() {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     background =
-                        shape(if (dark) 0xff151518.toInt() else panel, 56).apply {
-                            setStroke(maxOf(1, dp(1) / 2), if (dark) 0x18FFFFFF else 0x10000000)
+                        shape(if (dark) 0xe137373e.toInt() else 0xe6ffffff.toInt(), 56).apply {
+                            setStroke(maxOf(1, dp(1) / 2), if (dark) 0x2effffff else 0x12000000)
                         }
                     clipToOutline = true
-                    elevation = dp(5).toFloat()
+                    elevation = dp(3).toFloat()
                     // Equal insets keep the inner and outer curves concentric at both ends.
                     pad(4, 4)
                     val states = arrayOf(intArrayOf(android.R.attr.state_selected), intArrayOf())
-                    val ink = ColorStateList(states, intArrayOf(accent, muted))
-                    val fill = ColorStateList(states, intArrayOf(inset, Color.TRANSPARENT))
+                    val ink = ColorStateList(states, intArrayOf(accent, if (dark) 0xffdbdbe4.toInt() else muted))
+                    val selected = if (dark) 0xf018181d.toInt() else 0xdde0e0e7.toInt()
+                    val fill = ColorStateList(states, intArrayOf(selected, Color.TRANSPARENT))
                     tabs.forEachIndexed { index, name ->
                         val button =
                             pill(name, iconRes = tabIcons[index]) {
@@ -354,6 +362,7 @@ class MainActivity : Surface() {
                                     textSize = 12f
                                     includeFontPadding = false
                                     backgroundTintList = fill
+                                    rippleColor = ColorStateList.valueOf(Color.TRANSPARENT)
                                     stateListAnimator = null
                                     minHeight = dp(52)
                                     pad(2, 5)

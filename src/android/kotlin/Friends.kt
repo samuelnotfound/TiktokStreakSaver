@@ -1,6 +1,9 @@
 package com.jon2g.tiktokstreaksaver
 
-import android.app.AlertDialog
+import androidx.core.widget.NestedScrollView
+import com.google.android.material.bottomsheet.BottomSheetBehavior
+import com.google.android.material.bottomsheet.BottomSheetDialog
+import com.google.android.material.bottomsheet.BottomSheetDragHandleView
 import android.content.res.ColorStateList
 import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.RippleDrawable
@@ -325,69 +328,144 @@ fun MainActivity.editChat(original: JSONObject?, group: Boolean) {
             setHintTextColor(muted)
         }
     var include = original?.enabled ?: true
-    val form =
-        box().apply {
-            pad(22, 8)
-            if (original != null) {
-                if (pinned) line("@" + original.handle, 16, fg, true)
-                val prior = original.str("PreviousUsername")
-                if (prior.isNotBlank()) note("Previously @$prior")
-                val status = original.subtitle({ clock(it) }, { stamp(it) })
-                val issue = original.str("readIssue")
-                fun activityRow(title: String, time: Long) {
-                    put(box(true).apply {
-                        put(label(title, 15), 1f)
-                        put(label(stamp(time), 15, muted), gap = 8)
-                    }, gap = 8)
-                }
-                val reply = original.optLong("theirs")
-                if (!group && reply >= midnight() && !original.restorable) {
-                    activityRow("Replied", reply)
-                } else if (
-                    status.isNotBlank() &&
-                        status != issue &&
-                        (issue.isBlank() ||
-                            original.sent ||
-                            original.optLong("theirs") >= midnight() ||
-                            original.restorable)
-                ) {
-                    line(status, 15, muted, gap = 5)
-                }
-                val last = original.optLong("mine")
-                if (last > 0) activityRow("Last message", last)
-                if (issue.isNotBlank()) note(issue)
-            }
-            if (!pinned) put(input)
-            if (!group && original != null) put(name)
-            if (original != null || group) option("Include in daily runs", include) { include = it }
+    val shown = BottomSheetDialog(this)
+    val save = textButton("Save") {}
+    val activity = box()
+    val title = label(original?.listName ?: if (group) "Add group" else "Add friend", 17, fg, true).apply {
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+        gravity = Gravity.CENTER
+    }
+    val username = label("", 16, muted).apply {
+        setTextIsSelectable(true)
+        gravity = Gravity.END
+    }
+    for (field in listOf(input, name)) {
+        field.background = null
+        field.minimumHeight = dp(50)
+        field.pad(0, 6)
+        field.onFocusChangeListener = View.OnFocusChangeListener { _, active ->
+            if (active) shown.behavior.state = BottomSheetBehavior.STATE_EXPANDED
         }
-    val dlg =
-        alert()
-            .setTitle(original?.listName ?: if (group) "Add group" else "Add friend")
-            .setView(ScrollView(this).apply { addView(form) })
-            .setPositiveButton("Save", null)
-            .setNegativeButton("Cancel", null)
-    if (original != null) dlg.setNeutralButton("Delete") { _, _ -> remove(original) }
-    val shown = dlg.show()
-    if (original?.restorable == true) {
-        form.put(
-            textButton("Restore streak", R.drawable.ic_restore) {
-                if (ready())
-                    confirm(
-                        "Use one restore for @${original.handle}?",
+    }
+    val form = box().apply {
+        pad(16, 12)
+        form {
+            if (pinned) {
+                put(box(true).apply {
+                    minimumHeight = dp(50)
+                    put(label("Username"), 1f)
+                    put(username, 1.5f, 8)
+                })
+                val prior = original?.str("PreviousUsername").orEmpty()
+                if (prior.isNotBlank()) note("Previously @$prior")
+            } else put(input)
+            if (!group && original != null) {
+                rule()
+                put(name)
+            }
+            if (original != null || group) {
+                rule()
+                option("Include in daily runs", include) { include = it }
+            }
+        }
+        footer(when {
+            group -> "Use the exact name shown in your TikTok inbox."
+            pinned -> "This friend is linked by account ID. A username change will follow the same account."
+            else -> "Enter a unique TikTok username from an existing conversation."
+        })
+        put(activity)
+    }
+
+    fun updateDetails(f: JSONObject) {
+        title.text = f.listName
+        username.text = "@" + f.handle
+        val status = f.subtitle({ clock(it) }, { stamp(it) })
+        val issue = f.str("readIssue")
+        val last = f.optLong("mine")
+        activity.removeAllViews()
+        if (status.isBlank() && issue.isBlank() && last <= 0 && !f.restorable) return
+        activity.section("Activity")
+        activity.form {
+            fun row(labelText: String, time: Long) {
+                put(box(true).apply {
+                    minimumHeight = dp(48)
+                    put(label(labelText), 1f)
+                    put(label(stamp(time), 16, muted).apply { gravity = Gravity.END }, 1.25f, 8)
+                })
+            }
+            val reply = f.optLong("theirs")
+            if (!group && reply >= midnight() && !f.restorable) {
+                row("Replied", reply)
+            } else if (status.isNotBlank() && status != issue &&
+                (issue.isBlank() || f.sent || f.covered || f.restorable)) {
+                put(label(status).apply { pad(0, 12) })
+            }
+            if (last > 0) {
+                if (childCount > 0) rule()
+                row("Last message", last)
+            }
+            if (issue.isNotBlank()) put(label(issue, 14, muted).apply { pad(0, 8) })
+            if (f.restorable) {
+                if (childCount > 0) rule()
+                put(textButton("Restore streak", R.drawable.ic_restore) {
+                    if (ready()) confirm(
+                        "Use one restore for @${f.handle}?",
                         "This spends one of your limited restores.",
                         "Use restore",
                     ) {
                         shown.dismiss()
-                        execute(RESTORE, setOf(original.id))
+                        execute(RESTORE, setOf(f.id))
                     }
+                }.apply { isEnabled = !Engine.busy })
             }
-        )
+        }
     }
-    shown.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+    if (original != null) {
+        updateDetails(original)
+        // Keep edits in progress while the worker updates the activity rows.
+        updateChatSheet = {
+            store.friends().firstOrNull { it.id == original.id }?.let { updateDetails(it) }
+        }
+    }
+
+    val sheet = box().apply {
+        background = shape(page, 26)
+        clipToOutline = true
+        isFocusableInTouchMode = true
+        addView(BottomSheetDragHandleView(context), LinearLayout.LayoutParams(-1, dp(26)))
+        put(box(true).apply {
+            pad(8, 0)
+            put(textButton("Cancel") { shown.dismiss() }, 1f)
+            put(title, 2f)
+            put(save, 1f)
+        })
+        addView(NestedScrollView(context).apply {
+            addView(form)
+            clipToPadding = false
+            setPadding(0, 0, 0, dp(28))
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+    }
+    shown.setContentView(sheet)
+    shown.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+    shown.setOnDismissListener { updateChatSheet = null }
+    shown.setOnShowListener {
+        val container = sheet.parent as FrameLayout
+        container.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+        container.layoutParams = container.layoutParams.apply { height = ViewGroup.LayoutParams.MATCH_PARENT }
+        shown.behavior.apply {
+            isFitToContents = false
+            halfExpandedRatio = 0.56f
+            expandedOffset = dp(42)
+            skipCollapsed = true
+            state = BottomSheetBehavior.STATE_HALF_EXPANDED
+        }
+        sheet.requestFocus()
+    }
+    save.setOnClickListener {
         if (original != null && !ready()) return@setOnClickListener
         val handle = input.text.toString().trim().let { if (group) it else it.trimStart('@') }
-        if (handle.isEmpty() || !group && !handle.matches(Regex("[a-zA-Z0-9_.]+"))) {
+        if (handle.isEmpty() || !group && !handle.matches(Regex("[a-zA-Z0-9_.]{1,64}"))) {
             input.error = "Enter a valid name"
             return@setOnClickListener
         }
@@ -436,4 +514,5 @@ fun MainActivity.editChat(original: JSONObject?, group: Boolean) {
         shown.dismiss()
         draw()
     }
+    shown.show()
 }
