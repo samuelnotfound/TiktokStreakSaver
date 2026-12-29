@@ -106,7 +106,7 @@ No website scraping. No hoping the page loaded correctly. Just direct API calls.
 ## ⚠️ Important Notes
 
 - Your friends still have to reply. The app only handles **your** side of the streak.
-- Partial chat history from TikTok can occasionally cause a duplicate. The app tries hard to avoid this.
+- The app will not send if it detects that you have already sent a message that day. If it fails to detect an existing message because TikTok returned incomplete history, it will proceed to send.
 - Automated messaging may violate TikTok’s Terms of Service. Use at your own risk.
 - Everything is stored locally. No data leaves your phone except to TikTok itself.
 
