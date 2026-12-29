@@ -57,12 +57,15 @@ actor NativeSender {
         let mode: Int32 = readOnly ? 1 : (allowPartial && !friend.isGroup ? 2 : 0)
         let pointer = name.withCString { value in
             (friend.tikTokID ?? "").withCString { peer in
-                streak_prepare(session, value, peer, friend.isGroup ? 1 : 0, Int64(Calendar.current.startOfDay(for: Date()).timeIntervalSince1970), mode)
+                (friend.activity?.savedDM ?? "").withCString { saved in
+                    streak_prepare(session, value, peer, friend.isGroup ? 1 : 0,
+                                   Int64(Calendar.current.startOfDay(for: Date()).timeIntervalSince1970), mode, saved)
+                }
             }
         }
         guard let pointer else { return ("incomplete", "", "", nil) }
         let fields = String(cString: pointer).components(separatedBy: "|")
-        guard fields.count == 11, fields[0] == "ok", let snapshot = ChatSnapshot(fields, previous: friend.activity) else {
+        guard fields[0] == "ok", let snapshot = ChatSnapshot(fields, previous: friend.activity) else {
             return (fields[0] == "ok" ? "incomplete" : fields[0], "", "", nil)
         }
         return ("ok", fields[1], fields[2], snapshot)

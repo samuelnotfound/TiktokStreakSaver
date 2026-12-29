@@ -27,6 +27,7 @@ extension StreakStore {
             guard let i = friends.firstIndex(where: { $0.id == f.id && $0.username == f.username && $0.displayName == f.displayName && $0.tikTokID == f.tikTokID }) else { continue }
             guard match.status == "ok", let snapshot = match.activity else {
                 readIssues[f.id] = failureMessage(match.status)
+                if friends[i].discardInvalidDM(after: match.status) { saveFriends() }
                 continue
             }
             if !f.isGroup && f.tikTokID != nil && f.tikTokID != match.id { continue }
@@ -61,6 +62,7 @@ extension StreakStore {
         notice = await attemptRestore(friend, snapshot: snapshot, client: client)
         if let fresh = await client.prepare(friend).activity, let i = friends.firstIndex(where: { $0.id == friend.id }) {
             friends[i].activity = fresh
+            readIssues.removeValue(forKey: friend.id)
             saveFriends()
         }
     }

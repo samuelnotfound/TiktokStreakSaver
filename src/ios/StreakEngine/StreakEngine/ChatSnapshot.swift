@@ -1,6 +1,13 @@
 import Foundation
 
 extension FriendConfig {
+    mutating func discardInvalidDM(after status: String) -> Bool {
+        guard activity?.savedDM != nil,
+              ["rejected", "membership", "account", "ambiguous", "missing"].contains(status) else { return false }
+        activity?.savedDM = nil
+        return true
+    }
+
     var listName: String {
         if !displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return displayName }
         return isGroup ? username : "TikTok friend"
@@ -29,6 +36,7 @@ extension FriendConfig {
 }
 
 struct ChatSnapshot: Codable {
+    var savedDM: String?
     var mine: Date
     let theirs: Date
     var last: Date
@@ -40,7 +48,9 @@ struct ChatSnapshot: Codable {
     let checked: Date
 
     init?(_ fields: [String], previous: ChatSnapshot? = nil) {
-        let values = fields.dropFirst(3).compactMap { Int64($0) }
+        guard fields.count == 11 || fields.count == 12 else { return nil }
+        savedDM = fields.count == 12 ? fields[11] : previous?.savedDM
+        let values = fields[3..<11].compactMap { Int64($0) }
         guard values.count == 8 else { return nil }
         func date(_ index: Int) -> Date { Date(timeIntervalSince1970: TimeInterval(values[index])) }
         mine = max(date(0), previous?.mine ?? .distantPast)

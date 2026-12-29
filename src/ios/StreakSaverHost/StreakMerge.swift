@@ -80,6 +80,7 @@ extension StreakDirectory {
 // Discovery supplies the flame and deadlines, not a check of today's messages.
 extension ChatSnapshot {
     init(importing item: StreakDirectory.Entry, previous: ChatSnapshot?) {
+        savedDM = previous?.savedDM
         let epoch = Date(timeIntervalSince1970: 0)
         mine = previous?.mine ?? epoch
         theirs = previous?.theirs ?? epoch

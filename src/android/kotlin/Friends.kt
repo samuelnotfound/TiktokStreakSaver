@@ -409,6 +409,7 @@ fun MainActivity.editChat(original: JSONObject?, group: Boolean) {
                     "last",
                     "checked",
                     "LastMessageSent",
+                    "SavedDm",
                     "publicProfile",
                     "avatar",
                 )

@@ -96,6 +96,7 @@ unsafe extern "C" fn streak_prepare(
     group: i32,
     midnight: i64,
     mode: i32,
+    saved_dm: *const c_char,
 ) -> *const c_char {
     call(handle, |s| {
         s.prepared = None;
@@ -107,6 +108,20 @@ unsafe extern "C" fn streak_prepare(
         }
         s.rt.block_on(async {
             timeout(Duration::from_secs(50), async {
+                let saved = input(saved_dm)?;
+                if group == 0 && mode != 0 && !saved.is_empty() {
+                    if let Some((chat, rows, handle)) = s
+                        .api
+                        .direct_dm(name, pin, saved, midnight, read_only)
+                        .await?
+                    {
+                        let activity = s.api.activity(&chat, &rows);
+                        if !read_only {
+                            s.prepared = Some((chat, rows));
+                        }
+                        return Ok(format!("ok|{pin}|{handle}|{activity}|{saved}"));
+                    }
+                }
                 let resolved = async {
                     if !s.ready {
                         s.api.load().await.map_err(|err| {
@@ -152,10 +167,15 @@ unsafe extern "C" fn streak_prepare(
                     return Err("incomplete");
                 }
                 let activity = s.api.activity(&chat, &before);
+                let mut output = format!("ok|{id}|{h}|{activity}");
+                if let Some(dm) = s.api.saved_dm(&chat, &id) {
+                    output.push('|');
+                    output.push_str(&dm);
+                }
                 if !read_only {
                     s.prepared = Some((chat, before));
                 }
-                Ok(format!("ok|{id}|{h}|{activity}"))
+                Ok(output)
             })
             .await
             .map_err(|_| "incomplete")?

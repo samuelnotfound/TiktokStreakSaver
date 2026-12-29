@@ -20,7 +20,17 @@ precondition(importChats(true) == 2 && saved.count == 2)
 precondition(excluded == Set(["excluded_streak_14"]))
 saved[0].isEnabled = false
 saved[0].displayName = "Favorite"
+let legacyFields = ["ok", "12", "river", "0", "0", "0", "18", "0", "0", "0", "-1"]
+precondition(ChatSnapshot(legacyFields)?.savedDM == nil)
+saved[0].activity = ChatSnapshot(legacyFields + ["verified-chat"])
+let encodedFriend = try JSONEncoder().encode(saved[0])
+let restoredFriend = try JSONDecoder().decode(FriendConfig.self, from: encodedFriend)
+precondition(restoredFriend.activity?.savedDM == "verified-chat")
 precondition(importChats(true) == 0 && saved.count == 2)
+precondition(saved[0].activity?.savedDM == "verified-chat")
+precondition(!saved[0].discardInvalidDM(after: "network"))
+precondition(saved[0].discardInvalidDM(after: "rejected"))
+precondition(saved[0].activity?.savedDM == nil)
 precondition(!saved[0].isEnabled && saved[0].displayName == "Favorite")
 saved.removeAll()
 excluded.insert("excluded_streak_12")

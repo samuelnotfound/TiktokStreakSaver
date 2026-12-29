@@ -1,6 +1,8 @@
 // Adapted from etrnkz/tiktok-api-rs e76afef (MIT, see LICENSE.tiktok-api-rs).
 // Preserve the tested protobuf request format. Validate both the acknowledgement
 // and the persisted outgoing message before reporting success.
+#[path = "direct.rs"]
+mod direct;
 #[path = "directory.rs"]
 mod directory;
 #[path = "restore.rs"]
@@ -387,7 +389,7 @@ impl Inbox {
                 .unwrap_or(Err("network"));
                 let stalled = result
                     .as_ref()
-                    .is_ok_and(|b| b.has_more != 0 && cursors.contains(&b.cursor));
+                    .is_ok_and(|b| b.has_more && cursors.contains(&b.next_cursor));
                 if !stalled && !matches!(result, Err("network" | "incomplete")) {
                     break;
                 }
@@ -411,8 +413,8 @@ impl Inbox {
                 }
                 Err(e) => return Err(e),
             };
-            let done = batch.has_more == 0;
-            cursor = batch.cursor;
+            let done = !batch.has_more;
+            cursor = batch.next_cursor;
             self.merge_page(batch, &mut seen);
             if done {
                 self.complete = true;
@@ -1046,8 +1048,8 @@ mod tests {
     }
     fn batch(cursor: i64, conversations: Vec<Chat>, messages: Vec<MessageBody>) -> Vec<u8> {
         let body = GetMessagesByUserInitBody {
-            cursor,
-            has_more: i32::from(cursor != 0),
+            next_cursor: cursor,
+            has_more: cursor != 0,
             conversations,
             messages,
         };
@@ -1068,6 +1070,210 @@ mod tests {
             .unwrap()
             .block_on(task)
     }
+
+    fn dm_session() -> crate::Session {
+        let mut api = sample_inbox();
+        api.handles.insert(22, "friend".into());
+        crate::Session {
+            rt: tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap(),
+            api,
+            ready: false,
+            prepared: None,
+            output: Default::default(),
+        }
+    }
+    fn target_dm() -> Chat {
+        Chat {
+            is_participant: true,
+            conversation_short_id: 77,
+            ..direct("0:1:11:22")
+        }
+    }
+    fn dm_page(rows: Vec<MessageBody>) -> Vec<u8> {
+        Response {
+            cmd: 301,
+            body: Some(ResponseBody {
+                messages_in_conversation_body: Some(MessagesInConversationResponseBody {
+                    messages: rows,
+                    has_more: false,
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+        .encode_to_vec()
+    }
+    fn prepare_dm(session: &mut crate::Session, mode: i32, saved: &str) -> String {
+        let saved = std::ffi::CString::new(saved).unwrap();
+        unsafe {
+            let output = crate::streak_prepare(
+                session,
+                c"friend".as_ptr(),
+                c"22".as_ptr(),
+                0,
+                100,
+                mode,
+                saved.as_ptr(),
+            );
+            assert!(!output.is_null());
+            std::ffi::CStr::from_ptr(output)
+                .to_str()
+                .unwrap()
+                .to_owned()
+        }
+    }
+    fn learn_dm() -> String {
+        let mut first = dm_session();
+        first.api.replies.get_mut().unwrap().extend([
+            (INIT, Ok(batch(0, vec![target_dm()], vec![]))),
+            (HISTORY, Ok(dm_page(vec![reply()]))),
+        ]);
+        let result = prepare_dm(&mut first, 1, "");
+        assert!(result.starts_with("ok|22|friend|0|120|"));
+        assert!(first.prepared.is_none());
+        result.split('|').nth(11).unwrap().to_owned()
+    }
+
+    #[test]
+    fn linked_dm_checks_history_without_requesting_any_inbox_page() {
+        let saved = learn_dm();
+        assert!(!saved.contains("fixture"));
+        for mode in [1, 2] {
+            let mut next = dm_session();
+            let mine = MessageBody {
+                sender: 11,
+                ..reply()
+            };
+            next.api
+                .replies
+                .get_mut()
+                .unwrap()
+                .push_back((HISTORY, Ok(dm_page(vec![mine]))));
+            let result = prepare_dm(&mut next, mode, &saved);
+            // Both clients use this timestamp to skip an existing outgoing DM.
+            assert!(result.starts_with("ok|22|friend|120|0|120|"));
+            assert_eq!(result.split('|').nth(11), Some(saved.as_str()));
+            assert!(!next.ready && next.api.chats.is_empty());
+            assert_eq!(next.prepared.is_some(), mode == 2);
+            assert!(next.api.attempted.is_empty());
+            assert!(next.api.replies.get_mut().unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn cached_dm_cannot_cross_logins_peers_or_membership_checks() {
+        let saved = learn_dm();
+        let mut api = sample_inbox();
+        api.owner = Some(11);
+        for (pin, hint) in [("33", saved.clone()), ("22", saved.replace(",77,", ",88,"))] {
+            assert!(run(api.direct_dm("friend", pin, &hint, 100, false))
+                .unwrap()
+                .is_none());
+        }
+        assert!(api.saved_dm(&direct("0:1:11:22"), "22").is_none());
+        api.cookie = header::HeaderValue::from_static("sessionid=other-fixture");
+        assert!(run(api.direct_dm("friend", "22", &saved, 100, false))
+            .unwrap()
+            .is_none());
+        for mode in [0, 2] {
+            let mut s = dm_session();
+            s.api
+                .replies
+                .get_mut()
+                .unwrap()
+                .push_back((INIT, Ok(batch(0, vec![direct("0:1:11:22")], vec![]))));
+            if mode == 2 {
+                s.rt.block_on(s.api.load()).unwrap();
+                s.ready = true;
+            }
+            assert_eq!(prepare_dm(&mut s, mode, &saved), "membership");
+            assert!(s.prepared.is_none());
+        }
+    }
+
+    #[test]
+    fn expired_streak_rechecks_membership_before_auto_restore() {
+        let mut s = dm_session();
+        let streak = &mut s.api.stats.as_mut().unwrap().records[0];
+        streak.restore_until = now() / 1000 + 600;
+        streak.remaining = Some(1);
+        s.api.replies.get_mut().unwrap().extend([
+            (INIT, Ok(batch(0, vec![target_dm()], vec![]))),
+            (HISTORY, Ok(dm_page(vec![reply()]))),
+        ]);
+        assert!(prepare_dm(&mut s, 2, &learn_dm()).starts_with("ok|"));
+        assert!(s.ready && s.prepared.unwrap().0.is_participant);
+    }
+
+    #[test]
+    fn stale_dm_identifiers_are_replaced_only_after_rediscovery() {
+        let saved = learn_dm();
+        for rows in [
+            vec![],
+            vec![MessageBody {
+                conversation_short_id: 88,
+                ..reply()
+            }],
+        ] {
+            let mut s = dm_session();
+            let refreshed = Chat {
+                conversation_short_id: 88,
+                ..target_dm()
+            };
+            s.api.replies.get_mut().unwrap().extend([
+                (HISTORY, Ok(dm_page(rows))),
+                (INIT, Ok(batch(0, vec![refreshed], vec![]))),
+                (
+                    HISTORY,
+                    Ok(dm_page(vec![MessageBody {
+                        conversation_short_id: 88,
+                        ..reply()
+                    }])),
+                ),
+            ]);
+            let result = prepare_dm(&mut s, 2, &saved);
+            assert!(result.starts_with("ok|22|friend|0|120|"));
+            assert_ne!(result.split('|').nth(11).unwrap(), saved);
+            assert_eq!(s.prepared.unwrap().0.conversation_short_id, 88);
+            assert!(s.api.attempted.is_empty());
+        }
+    }
+
+    #[test]
+    fn direct_history_rejection_or_foreign_sender_never_prepares_a_send() {
+        let saved = learn_dm();
+        for (response, reason) in [
+            (Err("rejected"), "rejected"),
+            (Err("login"), "login"),
+            (
+                Ok(dm_page(vec![MessageBody {
+                    sender: 33,
+                    ..reply()
+                }])),
+                "account",
+            ),
+            (
+                Ok(dm_page(vec![MessageBody {
+                    conversation_id: "0:1:11:33".into(),
+                    ..reply()
+                }])),
+                "account",
+            ),
+        ] {
+            let mut s = dm_session();
+            s.api
+                .replies
+                .get_mut()
+                .unwrap()
+                .push_back((HISTORY, response));
+            assert_eq!(prepare_dm(&mut s, 2, &saved), reason);
+            assert!(s.prepared.is_none() && s.api.attempted.is_empty());
+        }
+    }
+
     #[test]
     fn later_failure_keeps_earlier_rows_and_message_evidence() {
         let mut api = sample_inbox();
@@ -1142,8 +1348,15 @@ mod tests {
             output: Default::default(),
         };
         let result = unsafe {
-            let ptr =
-                crate::streak_prepare(&mut session, c"friend".as_ptr(), c"22".as_ptr(), 0, 100, 0);
+            let ptr = crate::streak_prepare(
+                &mut session,
+                c"friend".as_ptr(),
+                c"22".as_ptr(),
+                0,
+                100,
+                0,
+                c"".as_ptr(),
+            );
             std::ffi::CStr::from_ptr(ptr).to_str().unwrap()
         };
         // The recovered page shows today's earlier outgoing message. Both apps skip it.
@@ -1279,6 +1492,7 @@ mod tests {
                     0,
                     100,
                     read,
+                    c"".as_ptr(),
                 );
                 assert!(!ptr.is_null());
                 std::ffi::CStr::from_ptr(ptr).to_str().unwrap()
@@ -1337,9 +1551,7 @@ mod tests {
         assert!(api.replies.lock().unwrap().is_empty());
     }
 
-    #[test]
-    fn recovered_private_send_needs_a_receipt_and_readback_and_cannot_repeat() {
-        let mut api = sample_inbox();
+    fn mock_delivery(api: &mut Inbox) {
         let ack = Response {
             cmd: 100,
             body: Some(ResponseBody {
@@ -1357,23 +1569,41 @@ mod tests {
             content: br#"{"text":"test"}"#.to_vec(),
             ..reply()
         };
-        let history = Response {
-            cmd: 301,
-            body: Some(ResponseBody {
-                messages_in_conversation_body: Some(MessagesInConversationResponseBody {
-                    messages: vec![sent],
-                    has_more: false,
-                }),
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        api.recent.insert("0:1:11:22".into(), vec![reply()]);
         api.replies.get_mut().unwrap().extend([
-            (HISTORY, Err("network")),
             ("v1/message/send", Ok(ack.encode_to_vec())),
-            (HISTORY, Ok(history.encode_to_vec())),
+            (HISTORY, Ok(dm_page(vec![sent]))),
         ]);
+    }
+
+    #[test]
+    fn direct_dm_uses_the_verified_chat_once_and_checks_the_receipt_without_inbox() {
+        let mut s = dm_session();
+        s.api
+            .replies
+            .get_mut()
+            .unwrap()
+            .push_back((HISTORY, Ok(dm_page(vec![reply()]))));
+        mock_delivery(&mut s.api);
+        assert!(prepare_dm(&mut s, 2, &learn_dm()).starts_with("ok|22|friend|0|120|"));
+        for expected in ["ok", "missing"] {
+            let output = unsafe { crate::streak_send(&mut s, c"test".as_ptr()) };
+            assert!(!output.is_null());
+            let result = unsafe { std::ffi::CStr::from_ptr(output) };
+            assert_eq!(result.to_str().unwrap(), expected);
+        }
+        assert!(s.api.replies.get_mut().unwrap().is_empty());
+        assert!(!s.ready && s.prepared.is_none());
+    }
+
+    #[test]
+    fn recovered_private_send_needs_a_receipt_and_readback_and_cannot_repeat() {
+        let mut api = sample_inbox();
+        api.recent.insert("0:1:11:22".into(), vec![reply()]);
+        api.replies
+            .get_mut()
+            .unwrap()
+            .push_back((HISTORY, Err("network")));
+        mock_delivery(&mut api);
         let (chat, before) = run(api.recover_friend("friend", "22", "inbox")).unwrap();
         assert_eq!(run(api.send(chat.clone(), before.clone(), "test")), Ok(()));
         assert_eq!(run(api.send(chat, before, "test")), Err("duplicate"));
@@ -1445,6 +1675,67 @@ mod tests {
         ])
         .is_none());
     }
+
+    // Independent IM init-v2 wire fixtures. Encoding the first page with our
+    // own protobuf type would silently reproduce a wrong field mapping.
+    #[test]
+    fn resume_uses_the_64_bit_next_cursor_not_the_user_sync_cursor() {
+        let mut api = sample_inbox();
+        // Field 3 = 7, field 4 = 2^32 + 42, field 5 = true.
+        let page = vec![
+            0x08, 0xcb, 0x01, 0x32, 0x0d, 0xda, 0x0c, 0x0a, 0x18, 0x07, 0x20, 0xaa, 0x80, 0x80,
+            0x80, 0x10, 0x28, 0x01,
+        ];
+        api.replies.get_mut().unwrap().extend([
+            (INIT, Ok(page)),
+            (INIT, Err("network")),
+            (INIT, Err("network")),
+        ]);
+        run(api.load()).unwrap();
+        assert!(!api.complete);
+        assert_eq!(api.resume_cursor, Some((1_i64 << 32) + 42));
+    }
+
+    #[test]
+    fn final_page_can_still_contain_a_nonzero_cursor() {
+        let mut api = sample_inbox();
+        // Field 3 = 7, field 4 = 42, field 5 = false.
+        let page = vec![
+            0x08, 0xcb, 0x01, 0x32, 0x09, 0xda, 0x0c, 0x06, 0x18, 0x07, 0x20, 0x2a, 0x28, 0x00,
+        ];
+        api.replies.get_mut().unwrap().extend([
+            (INIT, Ok(page)),
+            (INIT, Err("network")),
+            (INIT, Err("network")),
+        ]);
+        run(api.load()).unwrap();
+        assert!(api.complete);
+        assert_eq!(api.replies.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_large_cursor_with_zero_low_bits_still_reaches_the_selected_friend() {
+        let mut api = sample_inbox();
+        api.handles.insert(22, "friend".into());
+        // The next cursor is 2^32, so its low 32 bits cannot serve as has_more.
+        let page = vec![
+            0x08, 0xcb, 0x01, 0x32, 0x0d, 0xda, 0x0c, 0x0a, 0x18, 0x07, 0x20, 0x80, 0x80, 0x80,
+            0x80, 0x10, 0x28, 0x01,
+        ];
+        let target = Chat {
+            is_participant: true,
+            ..direct("0:1:11:22")
+        };
+        api.replies.get_mut().unwrap().extend([
+            (INIT, Ok(page)),
+            (INIT, Ok(batch(0, vec![target.clone()], vec![]))),
+        ]);
+        run(api.load()).unwrap();
+        assert_eq!(run(api.resolve("friend", "22", false)).unwrap().0, target);
+        assert!(api.complete);
+        assert!(api.attempted.is_empty());
+    }
+
     #[test]
     fn first_page_keeps_zero_cursor() {
         assert_eq!(

@@ -210,6 +210,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                         !f.group && mode in listOf(SEND, RETRY, LOW_BATTERY) -> 2
                         else -> 0
                     },
+                    f.str("SavedDm").toByteArray(),
                 )
                 ?.decodeToString()
                 ?.split('|')
@@ -228,6 +229,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
     private fun process(f: JSONObject): Boolean {
         fun failed(reason: String, submitted: Boolean = false): Boolean {
             if (reason == "login") p.edit().putBoolean("auth_required", true).apply()
+            val invalidated = !submitted && f.discardInvalidDm(reason)
             if (read) {
                 f.put(
                     "readIssue",
@@ -248,6 +250,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                 )
                 db.saveCheck(rows)
             } else {
+                if (invalidated) db.saveCheck(rows)
                 val delivery = DeliveryOutcome.failure(reason, submitted)
                 val checking = mode == RESTORE || (evening && !f.group)
                 if (!checking) outcomes.add(delivery)
@@ -298,7 +301,8 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
         for (pass in 0..1) {
             val parts = prepare(f) ?: return failed("incomplete")
             if (!valid()) return false
-            if (parts.size != 11 || parts[0] != "ok") return failed(parts[0])
+            if (parts[0] != "ok") return failed(parts[0])
+            if (parts.size !in 11..12) return failed("incomplete")
             if (!f.group) {
                 val peer = parts[1]
                 val user = parts[2]
@@ -319,7 +323,8 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                 if (!user.equals(f.handle, true)) f.put("PreviousUsername", f.handle)
                 f.put("TikTokId", peer).put("Username", user)
             }
-            val activity = parts.drop(3).map { it.toLongOrNull() ?: return failed("incomplete") }
+            val activity = parts.subList(3, 11).map { it.toLongOrNull() ?: return failed("incomplete") }
+            if (!f.group && parts.size == 12) f.put("SavedDm", parts[11])
             for ((i, key) in
                 listOf("mine", "theirs", "last", "days", "active", "end", "until", "remaining")
                     .withIndex()) {

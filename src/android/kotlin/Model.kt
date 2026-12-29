@@ -85,6 +85,11 @@ val JSONObject.id
     get() = str("Id")
 val JSONObject.peer
     get() = str("TikTokId")
+
+fun JSONObject.discardInvalidDm(status: String): Boolean =
+    status in setOf("rejected", "membership", "account", "ambiguous", "missing") &&
+        remove("SavedDm") != null
+
 val JSONObject.handle
     get() = str("Username")
 // Public profile data is cosmetic. Only a verified conversation or streak links a peer.
@@ -494,6 +499,7 @@ object Native {
         group: Int,
         midnight: Long,
         mode: Int,
+        savedDm: ByteArray,
     ): ByteArray?
 
     external fun send(ptr: Long, text: ByteArray): ByteArray?

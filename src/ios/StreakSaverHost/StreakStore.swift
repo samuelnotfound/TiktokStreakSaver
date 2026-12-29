@@ -160,6 +160,11 @@ final class StreakStore: ObservableObject {
                     guard !stop, !Task.isCancelled, LoginSession.cookies == cookies else { break }
                     status = match.status
                 }
+                if f.discardInvalidDM(after: status),
+                   let i = friends.firstIndex(where: { $0.id == f.id && $0.tikTokID == f.tikTokID }) {
+                    friends[i].activity?.savedDM = nil
+                    saveFriends()
+                }
                 if status == "ok", let snapshot = match.activity {
                     // The row ID changes after deleting and re-importing a friend.
                     holds.append(f.isGroup ? "pending_group_" + f.displayName.lowercased() : "pending_peer_" + match.id)
@@ -168,6 +173,7 @@ final class StreakStore: ObservableObject {
                         return Calendar.current.isDateInToday(Date(timeIntervalSince1970: time))
                     }
                     f.activity = snapshot
+                    readIssues.removeValue(forKey: f.id)
                     if snapshot.wroteToday {
                         f.lastMessageSent = snapshot.mine
                         holds.forEach { settings.setString($0, "") }

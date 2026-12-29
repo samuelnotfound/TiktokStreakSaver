@@ -85,11 +85,13 @@ Friends shows the restore count under each name when TikTok supplies it. A missi
 
 ## Inbox and message history
 
-[The inbox client](../src/streak-dm/src/inbox.rs) first finds the conversation, then reads recent messages inside it. These steps have separate failure modes.
+Once the inbox confirms membership in a private chat, the app saves its conversation ID, short ID and inbox type with that friend. A local verification tag ties those IDs to the current login and the friend's TikTok ID. A new login requires a fresh lookup.
+
+On later checks and sends, [the Rust client](../src/streak-dm/src/direct.rs) requests that chat’s recent messages directly. It checks the conversation IDs, chat type and participants against the response. Empty history, a changed short ID or an interrupted read triggers inbox discovery. A rejected request, expired login or conflicting sender stops the attempt. Groups and restores still require a current inbox membership check.
 
 ### Resolving the conversation
 
-The client starts at the first inbox page and follows the cursor TikTok returns. It allows up to 100 pages within a 20-second loading window. A network failure, incomplete response or repeated cursor can trigger one retry after 350 milliseconds. The client keeps usable rows from earlier pages and removes duplicates.
+During discovery, [the inbox client](../src/streak-dm/src/inbox.rs) follows the 64-bit `next_cursor` while `has_more` is true. The separate `per_user_cursor` tracks user synchronization. The client allows up to 100 pages within a 20-second loading window. A network failure, incomplete response or repeated cursor can trigger one retry after 350 milliseconds. The client keeps usable rows from earlier pages and removes duplicates.
 
 If a selected chat is missing from a partial inbox, the client resumes at the interrupted page. A looping cursor restarts pagination from the first page. This extra pass has a ten-second budget and is shared across recipients. Earlier chats remain available. Groups require the complete list because a second group with the same name might be on a later page.
 
