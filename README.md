@@ -51,37 +51,39 @@ The **Evening check** reminds you who hasn’t replied. It can also message grou
 
 ## How it works
 
-You sign in on TikTok’s own page inside the app. Android and iPhone then use the same Rust code on your phone to talk directly to TikTok’s unofficial APIs. Your saved session cookies let the app check chats and send messages without reopening the web inbox.
+You log in on TikTok’s own page. After that, Streak Saver uses your saved login to check chats and send messages directly through TikTok’s unofficial API.
 
-### Where the flames come from
+```text
+┌────────────────────────────────────────────────────────────────┐
+│                          Streak Saver                          │
+├────────────────────────────────────────────────────────────────┤
+│                                                                │
+│  [Start]         → Android alarm, iPhone Shortcut or Send now  │
+│        ↓                                                       │
+│  [Find chat]     → Match each friend by TikTok account ID      │
+│        ↓                                                       │
+│  [Check streak]  → Try auto-restore if enabled and eligible    │
+│        ↓                                                       │
+│  [Read chat]     → Found your message today? Skip this chat    │
+│        ↓                                                       │
+│  [Send]          → Send your message or a random one           │
+│        ↓                                                       │
+│  [Confirm]       → Find the new message in the same chat       │
+│        ↓                                                       │
+│  [Finish]        → Show results in Home → Last run             │
+│                                                                │
+└────────────────────────────────────────────────────────────────┘
+```
 
-Streak Saver imports your existing streaks from TikTok and matches each friend by account ID. If they change their username, the app can update the same entry in **Friends**. TikTok supplies the day count and the times when each streak starts fading and ends.
-
-On **Home**, **Streaks** counts all current private streaks, including gray flames. **Active** counts just the bright flames. If you see **12 streaks** and **11 active**, one flame is gray. A flame can stay bright before you’ve written today, so the app checks messages separately.
-
-### How the app knows who wrote today
-
-The app verifies who’s in the conversation and saves the chat ID. Next time, it can request that chat directly from TikTok’s messaging API. It starts with the latest 20 messages and can load up to four more pages to check who wrote since midnight in your phone’s time zone.
-
-Tap a name in **Friends** to see **Activity**. **Last from you** shows when you last sent a message. **Last from them** shows when your friend last wrote today, even if they wrote first.
-
-Say you send a friend three messages in TikTok before a scheduled run. Once Streak Saver finds the first one, it skips that friend and counts the chat once under **Sent today**. The chat also counts under **Waiting** if the app can confirm your friend hasn’t written today.
-
-If TikTok returns only part of the chat, the app may find your message but still need to check for theirs. Tap the notice on **Home** to retry those checks without sending anything.
-
-### What happens during a send
-
-Before sending, the app records the attempt on your phone. When TikTok returns a message ID, the app reads the chat again to find that ID and the exact text. **Confirmed** means the message appeared in the chat. It doesn’t tell you whether your friend read it.
-
-If the app can’t confirm the send, it keeps the attempt on hold for the rest of the day on that device. Check **Home → Last run** and the TikTok conversation before trying again.
+- **Already sent a message?** Your 9 AM run skips a friend if it finds your 8 AM message in TikTok. A partial chat history can cause a duplicate.
+- **Still a bright flame?** TikTok sets the streak count and flame color. A flame can stay bright overnight, so scheduled runs check for messages since midnight.
+- **Send unconfirmed?** The app won’t retry that chat on this phone today. Check TikTok before sending again.
 
 ### Lost a streak?
 
-Auto-restore is on by default. Before sending, the app checks whether TikTok still allows recovery for that private chat and whether you have a restore left. If eligible, it requests one restore and checks that the streak is active again with at least its previous day count.
+Auto-restore is on by default. It can use one of your limited TikTok restores during a send. To choose for yourself, turn off **Settings → Auto-restore streaks**, then go to **Friends**, tap a name and choose **Restore streak**.
 
-To choose which streaks to recover yourself, turn off **Settings → Auto-restore streaks**, tap a name in **Friends** and choose **Restore streak**.
-
-The [technical guide](docs/how-it-works.md) covers how the app matches accounts, handles incomplete history and verifies sends and restores.
+[Read the technical guide](docs/how-it-works.md)
 
 ## Privacy
 
