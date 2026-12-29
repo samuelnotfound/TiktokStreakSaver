@@ -12,7 +12,7 @@ If signing removes the shared group, the app can still use its own storage but t
 
 ## Build on macOS
 
-Install Xcode with the iOS SDK, XcodeGen, Python 3 and a stable Rust toolchain through rustup. Run these commands at the root of the repository.
+Install Xcode 26 or later with the iOS SDK, XcodeGen 2.45.1 or later, Python 3 and a stable Rust toolchain through rustup. Xcode compiles the layered [app icon](StreakSaverHost/AppIcon.icon) for iOS 26 and generates flat icons for earlier versions. Run these commands at the root of the repository.
 
 ```sh
 DEVICE_ONLY=1 bash src/ios/build.sh

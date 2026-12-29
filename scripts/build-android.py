@@ -33,9 +33,6 @@ def build(out, fast, preview):
     assets = tmp / 'assets'
     assets.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(ROOT / 'PRIVACY.md', assets / 'PRIVACY.md')
-    drawable = tmp / 'res/drawable'
-    drawable.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(ROOT / 'docs/imgs/icon.png', drawable / 'app_icon.png')
     if preview:
         doc = ET.parse(manifest)
         root = doc.getroot()

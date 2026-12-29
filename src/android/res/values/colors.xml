@@ -1,4 +1,5 @@
 <resources>
+    <color name="launcher_pink">#FE2C55</color>
     <color name="page">#F3F3F8</color>
     <color name="panel">#FFFFFF</color>
     <color name="ink">#18181D</color>

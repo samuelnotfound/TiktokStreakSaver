@@ -1,0 +1,4 @@
+<!-- Fit the artwork to the central 72dp of Android's 108dp adaptive canvas. -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/launcher_flame"
+    android:inset="16.6667%" />
