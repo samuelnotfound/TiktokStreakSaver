@@ -145,7 +145,7 @@ unsafe extern "C" fn streak_prepare(
                         return s.api.recover_activity(name, pin, midnight, err).await
                     }
                     Err(err) if allow_partial && !pin.is_empty() => {
-                        let (chat, before) = s.api.recover_friend(name, pin, err).await?;
+                        let (chat, before) = s.api.recover_friend(name, pin, err, midnight).await?;
                         let activity = s.api.activity(&chat, &before);
                         s.prepared = Some((chat, before));
                         return Ok(format!("ok|{pin}|{name}|{activity}"));
@@ -170,7 +170,7 @@ unsafe extern "C" fn streak_prepare(
                         result => result?,
                     };
                 if allow_partial {
-                    s.api.include_recent(&chat, &mut before)?;
+                    s.api.include_recent(&chat, &mut before, midnight)?;
                 }
                 if group != 0 && !activity::can_check_group(&chat, &before) {
                     return Err("incomplete");

@@ -61,24 +61,28 @@ fun main() {
             .put("checked", now()).put("completeDay", true)
             .put("verifiedMine", now()).put("theirs", if (id <= 6) now() else 0L)
     }
-    check(dailyProgress(streaks) == DailyProgress(12, 11, 12, 6, 0))
-    // The fading friend wrote today. The friend we're waiting on has a bright flame.
-    val oneWaiting = streaks.map { JSONObject(it.toString()) }
-    oneWaiting.take(11).forEach { it.put("theirs", now()) }
-    check(dailyProgress(oneWaiting) == DailyProgress(12, 11, 12, 1, 0))
+    check(dailyProgress(streaks) == DailyProgress(12, 11, 12, 1, 0))
+    // After midnight only the restored chat is bright. The other eleven have no messages.
+    val afterMidnight = streaks.mapIndexed { i, row ->
+        JSONObject(row.toString()).put("active", if (i == 0) now() + 1800 else now() - 1)
+            .put("verifiedMine", if (i == 0) now() else today - 1).put("theirs", 0)
+    }
+    check(dailyProgress(afterMidnight) == DailyProgress(12, 1, 1, 11, 0))
+    afterMidnight[1].put("active", now() + 1800)
+    check(dailyProgress(afterMidnight) == DailyProgress(12, 2, 1, 10, 0))
     streaks[6].put("completeDay", false)
     streaks[7].put("readIssue", "network")
     streaks[8].put("mine", now()).remove("verifiedMine")
     streaks[9].put("verifiedMine", midnight() - 1)
     streaks[10].put("IsGroup", true)
     streaks[11].put("end", now() - 1)
-    check(dailyProgress(streaks) == DailyProgress(10, 9, 8, 0, 2))
+    check(dailyProgress(streaks) == DailyProgress(10, 9, 8, 1, 2))
     val grayChats = (1..5).map { n ->
         friend("test$n", "", false).put("days", 9).put("end", now() + 3600).put("active", now() - 1)
             .put("TikTokId", n.toString()).put("checked", now()).put("verifiedMine", now()).put("completeDay", n <= 3)
     }
     check(grayChats.all { it.live && !it.activeStreak })
-    check(dailyProgress(grayChats) == DailyProgress(5, 0, 5, 3, 2))
+    check(dailyProgress(grayChats) == DailyProgress(5, 0, 5, 5, 2))
     check(grayChats.filter { it.pendingActivity() }.map { it.peer } == listOf("4", "5"))
     val partialRead = "ok|4|test4|${now()}|0|${now()}|9|1|4000000000|0|1||0".split('|')
     val fresh = "ok|4|test4|0|${now()}|${now()}|9|1|4000000000|0|1||1".split('|')
@@ -92,9 +96,8 @@ fun main() {
     check(combineActivity(partialRead, listOf("membership")) == listOf("membership"))
     grayChats[3].put("theirs", now())
     grayChats[4].put("completeDay", true)
-    check(dailyProgress(grayChats) == DailyProgress(5, 0, 5, 4, 0))
-    println("Five fading streaks distinguish waiting and pending until history is confirmed.")
-    println("Progress counts verified TikTok sends once and excludes uncertain replies.")
+    check(dailyProgress(grayChats) == DailyProgress(5, 0, 5, 5, 0))
+    println("Home counts every gray flame independently of messages and pending checks.")
     checkPublicProfiles()
     checkAddDuringRefresh()
     check(readOnlyCheck(CHECK, false) && !readOnlyCheck(CHECK, true))

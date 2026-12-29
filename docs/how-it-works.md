@@ -141,9 +141,9 @@ The [Android engine](../src/android/kotlin/Engine.kt) and [iPhone store](../src/
 | **Unconfirmed** | The app submitted a request but could not verify the receipt or find the message. | Keeps the pending markers. Check the conversation in TikTok. |
 | **On hold** | A previous attempt is still unresolved today. | Skips resubmission. A later read can establish that an outgoing message exists. |
 
-**Home** counts each live private streak once, including fading streaks. **Active** counts the subset whose fading deadline is still in the future, using the same bright flame as **Friends**. Both counts come from TikTok’s streak data and are independent of message history.
+**Home** counts each live private streak once. **Active** counts bright flames. **Waiting** counts gray flames, including friends you haven’t messaged today. With 12 streaks and 1 bright flame, 11 are waiting. When TikTok confirms a flame is bright again, it moves from **Waiting** to **Active**.
 
-**Sent today** counts streaks where TikTok confirmed an outgoing message since local midnight, including DMs sent outside Streak Saver. **Waiting** counts those with no incoming message today after a complete check. A failed or partial check can leave a chat unverified without erasing a confirmed send. **Last run** shows the results of a single run. Both apps retain up to 50 run records. Pending markers are local to each installation, so two phones cannot coordinate simultaneous runs.
+**Sent today** counts streaks where TikTok confirmed an outgoing message since local midnight, including DMs sent outside Streak Saver. Reply reminders use chat history. A failed or partial check can leave a chat unverified without erasing a confirmed send. **Last run** shows the results of a single run. Both apps retain up to 50 run records. Pending markers are local to each installation, so two phones cannot coordinate simultaneous runs.
 
 ## Restoring a streak
 

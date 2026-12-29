@@ -123,7 +123,7 @@ impl Inbox {
         .await;
         let (mut rows, complete) = match history {
             Ok(Ok(history)) => history,
-            Ok(Err(e @ ("login" | "rejected"))) => return Err(e),
+            Ok(Err(e @ ("login" | "rejected" | "account"))) => return Err(e),
             _ => return Ok(None),
         };
         if !rows.iter().any(|m| {
@@ -153,7 +153,7 @@ impl Inbox {
             return Ok(None);
         }
         self.owner = Some(me);
-        if let Err(error) = self.merge_recent(&chat, &mut rows, read_only.then_some(midnight)) {
+        if let Err(error) = self.include_recent(&chat, &mut rows, midnight) {
             if read_only {
                 return Ok(None);
             }

@@ -102,18 +102,19 @@ var progressFriends = (1...12).map { n -> FriendConfig in
     return f
 }
 let daily = DailyProgress(progressFriends)
-precondition(daily.streaks == 12 && daily.sent == 12 && daily.waiting == 6 && daily.unverified == 0)
+precondition(daily.streaks == 12 && daily.sent == 12 && daily.waiting == 0 && daily.unverified == 0)
 precondition(daily.active == 12)
-// The fading friend wrote today. The friend we're waiting on has a bright flame.
-var oneWaiting = progressFriends
-var fadingAnswered = answered
-fadingAnswered[6] = "18"
-fadingAnswered[7] = "1"
-fadingAnswered[8] = "4000000000"
-oneWaiting[0].activity = ChatSnapshot(fadingAnswered + ["verified", "1"])
-for index in 6...10 { oneWaiting[index].activity = progressFriends[1].activity }
-let summary = DailyProgress(oneWaiting)
-precondition(summary.streaks == 12 && summary.active == 11 && summary.sent == 12 && summary.waiting == 1)
+// The restored friend still owes a reply. Home only counts the eleven gray flames.
+var afterMidnight = progressFriends
+afterMidnight[0].activity = progressFriends[6].activity
+precondition(afterMidnight[0].activity?.waiting == true)
+for i in 1..<afterMidnight.count {
+    afterMidnight[i].activity = ChatSnapshot(["ok", String(i), "test", "0", "0", "0", "18", "1", "4000000000", "0", "1", "", "1"])
+}
+let summary = DailyProgress(afterMidnight)
+precondition(summary.streaks == 12 && summary.active == 1 && summary.sent == 1 && summary.waiting == 11)
+afterMidnight[1].activity = imported
+precondition(DailyProgress(afterMidnight).waiting == 10)
 progressFriends[6].activity?.completeDay = false
 progressFriends[8].activity?.verifiedMine = nil
 progressFriends[8].lastMessageSent = Date()
@@ -148,12 +149,12 @@ var fadingChats = (1...5).map { index -> FriendConfig in
 precondition(fadingChats.allSatisfy(\.fading))
 let beforeRetry = DailyProgress(fadingChats)
 precondition(beforeRetry.active == 0)
-precondition(beforeRetry.sent == 5 && beforeRetry.waiting == 3 && beforeRetry.unverified == 2)
+precondition(beforeRetry.sent == 5 && beforeRetry.waiting == 5 && beforeRetry.unverified == 2)
 fadingChats[3].activity = freshRead
 fadingChats[4].activity?.completeDay = true
 let afterRetry = DailyProgress(fadingChats)
 precondition(afterRetry.sent == 5 && afterRetry.waiting == 4 && afterRetry.pending.isEmpty)
-print("Five fading streaks distinguish waiting and pending until history is confirmed.")
+print("Home counts gray flames independently of messages and pending checks.")
 for code in ["login", "membership", "mismatch", "rejected", "duplicate", "ambiguous"] {
     precondition(!activityFriend.retryActivity(after: code))
 }

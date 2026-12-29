@@ -218,18 +218,14 @@ fun dailyProgress(rows: List<JSONObject>): DailyProgress {
     val start = midnight()
     val tomorrow = nextMidnight(start)
     val live = rows.filter { it.live }
-    var sent = 0
-    var waiting = 0
-    var unverified = 0
-    for (row in live) {
-        val wrote = row.optLong("verifiedMine") in start until tomorrow
-        val replied = row.optLong("theirs") in start until tomorrow
-        val pending = row.pendingActivity(start, tomorrow)
-        if (wrote) sent++
-        if (wrote && !replied && !pending) waiting++
-        if (pending) unverified++
-    }
-    return DailyProgress(live.size, live.count { it.activeStreak }, sent, waiting, unverified)
+    val active = live.count { it.activeStreak }
+    return DailyProgress(
+        streaks = live.size,
+        active = active,
+        sent = live.count { it.optLong("verifiedMine") in start until tomorrow },
+        waiting = live.size - active,
+        unverified = live.count { it.pendingActivity(start, tomorrow) },
+    )
 }
 
 // Hide yellow streaks from manual sends. Scheduled runs still check daily activity.

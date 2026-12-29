@@ -78,7 +78,7 @@ struct DailyProgress {
     let streaks: Int
     let active: Int
     let sent: Int
-    let waiting: Int
+    var waiting: Int { streaks - active }
     let pending: [FriendConfig]
     var unverified: Int { pending.count }
 
@@ -92,7 +92,6 @@ struct DailyProgress {
         streaks = live.count
         active = live.filter { !$0.fading }.count
         sent = live.filter { $0.activity?.verifiedToday == true }.count
-        waiting = live.filter { issues[$0.id] == nil && $0.activity?.waiting == true }.count
         pending = live.filter { friend in
             guard let a = friend.activity else { return true }
             return !a.bothWroteToday &&
