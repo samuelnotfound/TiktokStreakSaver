@@ -19,7 +19,7 @@ Streak Saver checks who you’ve already messaged today and sends your daily mes
 
 - **Automatic import.** Find your streaks without typing usernames. The app can follow a friend’s account if they change their username.
 - **Streak tracking.** TikTok’s internal APIs provide the day count and tell the app when each streak starts fading or ends. You can also see when you and your friend last wrote.
-- **Daily checkmarks.** A green ✓ under a friend’s flame means you sent a message or the streak was restored today. Tap their name to see which happened and when.
+- **Daily checkmarks.** A green ✓ beside a friend’s name means you sent a message or the streak was restored today. Tap their name to see which happened and when.
 - **Direct messaging.** [Jon2G’s original app](https://github.com/Jon2G/TiktokStreakSaver) and [Feener](https://github.com/eulfn/tiktok-streak-saver#how-it-works) load TikTok’s web inbox to send messages. This fork calls TikTok’s messaging API directly to find the chat, send your message and check that it appeared. See **Home → Last run** for the results.
 - **Streak recovery.** See your remaining restores when TikTok provides them. Restore a streak yourself or let the app try automatically.
 

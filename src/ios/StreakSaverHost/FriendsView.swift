@@ -24,7 +24,13 @@ struct FriendLabel: View {
                     await loadPhoto()
                 }
             VStack(alignment: .leading, spacing: 3) {
-                Text(name).font(.headline).lineLimit(1)
+                HStack(spacing: 5) {
+                    Text(name).font(.headline).lineLimit(1)
+                    if friend.live, let action = friend.todayAction {
+                        Image(systemName: "checkmark.circle.fill").font(.subheadline)
+                            .foregroundStyle(.green).fixedSize().accessibilityLabel(Text(action))
+                    }
+                }
                 if showUsername {
                     if !friend.isGroup && !friend.displayName.isEmpty {
                         Text(friend.target).font(.subheadline).foregroundStyle(.secondary)
@@ -35,15 +41,9 @@ struct FriendLabel: View {
             }
             if friend.live, let a = friend.activity {
                 if !showUsername { Spacer(minLength: 4) }
-                VStack(spacing: 3) {
-                    HStack(spacing: 3) {
-                        Image(systemName: "flame.fill").foregroundStyle(friend.fading ? Color.gray : Color.orange)
-                        Text(String(a.days)).font(.subheadline.bold()).monospacedDigit()
-                    }
-                    if let action = friend.todayAction {
-                        Image(systemName: "checkmark.circle.fill").font(.subheadline)
-                            .foregroundStyle(.green).accessibilityLabel(Text(action))
-                    }
+                HStack(spacing: 3) {
+                    Image(systemName: "flame.fill").foregroundStyle(friend.fading ? Color.gray : Color.orange)
+                    Text(String(a.days)).font(.subheadline.bold()).monospacedDigit()
                 }.fixedSize()
             }
         }

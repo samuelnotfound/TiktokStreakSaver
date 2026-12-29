@@ -141,8 +141,14 @@ fun MainActivity.friends() {
             if (i > 0) rule()
             val icon = flame(orange, 17)
             val days = label("", 15, fg, true)
-            val check = symbol(R.drawable.ic_check, 0xff24b76b.toInt(), 16).apply {
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            val name = label(f.listName, 17, if (f.enabled) fg else muted, true).apply {
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                compoundDrawablePadding = dp(5)
+            }
+            val check = getDrawable(R.drawable.ic_check)?.mutate()?.apply {
+                setTint(0xff24b76b.toInt())
+                setBounds(0, 0, dp(16), dp(16))
             }
             val remaining = label("", 13, muted)
             fun update(current: JSONObject) {
@@ -151,9 +157,11 @@ fun MainActivity.friends() {
                 if (live) icon.setColorFilter(if (current.activeStreak) orange else muted)
                 days.showValue(if (live) current.optInt("days").toString() else "")
                 remaining.showValue(current.restoreLabel)
-                val done = current.todayAction
-                check.visibility = if (live && done != null) View.VISIBLE else View.GONE
-                check.contentDescription = done
+                val done = current.todayAction.takeIf { live }
+                val badge = check.takeIf { done != null }
+                if (name.compoundDrawablesRelative[2] !== badge)
+                    name.setCompoundDrawablesRelative(null, null, badge, null)
+                name.contentDescription = done?.let { "${name.text}, $it" }
             }
             updates[f.id] = ::update
             update(f)
@@ -163,24 +171,14 @@ fun MainActivity.friends() {
                     put(portrait(f.listName, f.avatar, 44, f.peer, f.group))
                     put(
                         box().apply {
-                            put(label(f.listName, 17, if (f.enabled) fg else muted, true).apply {
-                                maxLines = 1
-                                ellipsize = TextUtils.TruncateAt.END
-                            })
+                            addView(name, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                             put(remaining, gap = 3)
                         },
                         1f,
                         12,
                     )
-                    put(box().apply {
-                        gravity = Gravity.CENTER_HORIZONTAL
-                        put(box(true).apply {
-                            gravity = Gravity.CENTER
-                            put(icon)
-                            put(days, gap = 3)
-                        })
-                        put(check, gap = 3)
-                    }, gap = 8)
+                    put(icon, gap = 8)
+                    put(days, gap = 3)
                     press {
                         // Checks update the stored row without rebuilding the list.
                         store
