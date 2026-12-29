@@ -25,6 +25,9 @@ final class StreakStore: ObservableObject {
     @Published var accountName = AccountProfile.name
     @Published var displayName = AccountProfile.displayName
     @Published var checking = false
+    var activityTask: Task<Void, Never>?
+    var activityDay = Calendar.current.startOfDay(for: Date())
+    @Published var restoreProgress: String?
     @Published var readIssues: [String: String] = [:]
     @Published var unresolved: [String] = []
     @Published var autoRestore = SharedSettings.shared.getBool("auto_restore", default: true)
@@ -112,7 +115,7 @@ final class StreakStore: ObservableObject {
         }
         running = true
         stop = false
-        defer { running = false; WidgetCenter.shared.reloadAllTimelines() }
+        defer { running = false; checkDayChange(); WidgetCenter.shared.reloadAllTimelines() }
         let start = Date()
         let client = NativeSender(cookies: cookies)
         var retryReader: NativeSender?
@@ -162,8 +165,10 @@ final class StreakStore: ObservableObject {
                 checked += 1
                 if status == "ok", !inspect, !evening, autoRestore, !f.isGroup, f.tikTokID == match.id,
                    let snapshot = match.activity, snapshot.restoreDeadline != nil, (snapshot.remaining ?? 0) > 0 {
+                    progress = "Restoring streak with \(f.target)…"
                     let outcome = await attemptRestore(f, snapshot: snapshot, client: client)
                     reminders.append("\(f.target) · \(outcome)")
+                    progress = "\(f.target) · \(outcome)"
                     match = await client.prepare(f, allowPartial: allowPartial)
                     guard !stop, !Task.isCancelled, LoginSession.cookies == cookies else { break }
                     status = match.status

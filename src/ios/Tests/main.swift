@@ -1,5 +1,19 @@
 import Foundation
 
+var localDay = Calendar(identifier: .gregorian)
+localDay.timeZone = TimeZone(identifier: "America/New_York")!
+for (month, day, hours) in [(3, 8, 23), (11, 1, 25)] {
+    let start = localDay.date(from: DateComponents(year: 2026, month: month, day: day))!
+    let end = nextActivityDay(after: start, calendar: localDay)
+    precondition(end.timeIntervalSince(start) == Double(hours * 3600))
+    precondition(nextActivityDay(after: end.addingTimeInterval(-0.5), calendar: localDay) == end)
+}
+precondition(restoreOutcome("ok") == "Streak restored")
+precondition(restoreOutcome("ineligible").contains("eligible"))
+precondition(restoreOutcome("network").contains("No restore was requested"))
+precondition(restoreOutcome("unconfirmed").contains("not confirmed"))
+print("Refresh follows local midnight on 23- and 25-hour days. Restore results distinguish uncertain attempts.")
+
 func entry(_ id: String, _ handle: String, end: Int64 = 4_000_000_000) -> StreakDirectory.Entry {
     .init(id: id, username: handle, name: "A friend", remaining: 2, avatar: nil, reason: nil,
           days: 18, active: 3_999_000_000, end: end, until: end + 3600)

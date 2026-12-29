@@ -34,6 +34,19 @@ private fun memory(): SharedPreferences {
 }
 
 fun main() {
+    val today = midnight()
+    val tomorrow = nextMidnight(today)
+    check(nextCheckDelayMs(tomorrow * 1000 - 125, today) == 125L)
+    check(nextCheckDelayMs(today * 1000, today) == 30_000L)
+    check(refreshDue(today - 1, today, today, false))
+    check(!refreshDue(today, today + 1, today, false))
+    check(refreshDue(today, today + 1, today, true))
+    check(restoreOutcome("ok") == "Streak restored")
+    check(restoreOutcome("ineligible").contains("eligible"))
+    check(restoreOutcome("network").contains("No restore was requested"))
+    check(restoreOutcome("unconfirmed").contains("not confirmed"))
+    check(restoreOutcome(null).contains("not confirmed"))
+    println("Midnight and pull bypass throttling. Restore results distinguish unconfirmed attempts.")
     for (size in listOf(0, 320, 607, 1080, 2400)) {
         for (zoom in LoginZoom.MIN..LoginZoom.MAX step LoginZoom.STEP) {
             val measured = LoginZoom.viewport(size, zoom)

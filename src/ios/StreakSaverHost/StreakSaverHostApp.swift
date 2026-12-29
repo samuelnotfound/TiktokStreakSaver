@@ -72,6 +72,18 @@ struct StreakSaverApp: App {
             .onChange(of: phase, initial: true) { _, phase in
                 if phase == .active { store.refresh() }
             }
+            .task(id: phase) {
+                guard phase == .active else { return }
+                while !Task.isCancelled {
+                    let now = Date()
+                    let delay = nextActivityDay(after: now).timeIntervalSince(now)
+                    do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                    store.checkDayChange()
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+                if phase == .active { store.checkDayChange() }
+            }
             .onChange(of: store.signedIn) { _, _ in tab = 0 }
         }
     }
@@ -195,7 +207,8 @@ struct TodayView: View {
         .navigationDestination(isPresented: $showRuns) { HistoryView() }
         .sheet(isPresented: $selection) { RecipientPicker() }
         .onChange(of: due.map(\.id)) { _, ids in if ids.isEmpty { confirm = false } }
-        .confirmationDialog("Check chats and send?", isPresented: $confirm, titleVisibility: .visible) {
+        .alert("Check chats and send?", isPresented: $confirm) {
+            Button("Cancel", role: .cancel) {}
             Button("Send now") { Task { await store.run() } }
         } message: {
             let preview = store.randomize ? "A random message will be chosen for each chat." : store.message
@@ -237,7 +250,8 @@ struct RecipientPicker: View {
                     Button("Send (\(ids.count))") { confirm = true }.disabled(ids.isEmpty || store.running)
                 }
             }
-            .confirmationDialog("Send to selected chats (\(ids.count))?", isPresented: $confirm, titleVisibility: .visible) {
+            .alert("Send to selected chats (\(ids.count))?", isPresented: $confirm) {
+                Button("Cancel", role: .cancel) {}
                 Button("Send now") { let chosen = ids; dismiss(); Task { await store.run(only: chosen) } }
             } message: { Text("Known sends are skipped. If TikTok only loads part of a chat, you may send a duplicate.") }
         }

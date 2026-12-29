@@ -181,6 +181,21 @@ fun nextMidnight(start: Long): Long = Calendar.getInstance().apply {
     add(Calendar.DATE, 1)
 }.timeInMillis / 1000
 
+fun nextCheckDelayMs(nowMs: Long, today: Long): Long =
+    (nextMidnight(today) * 1000 - nowMs).coerceIn(1L, 30_000L)
+
+fun refreshDue(lastCheck: Long, now: Long, dayStart: Long, requested: Boolean) =
+    requested || lastCheck < dayStart || lastCheck > now || now - lastCheck >= 30
+
+fun restoreOutcome(status: String?) =
+    when (status) {
+        "ok" -> "Streak restored"
+        "ineligible" -> "TikTok says this streak isn’t eligible for a restore."
+        "login" -> "Log in to TikTok again."
+        "network", "account", "incomplete" -> "Couldn’t verify this streak. No restore was requested."
+        else -> "Restore not confirmed. Check the chat in TikTok before trying again."
+    }
+
 fun retryPartialRead(mode: String, f: JSONObject, parts: List<String>, day: Long): Boolean {
     if (f.group || !readOnlyCheck(mode, false) || parts.firstOrNull() != "ok" ||
         parts.size !in 11..13 || parts.getOrNull(12) == "1" || f.peer.isBlank() || f.peer != parts[1]) return false

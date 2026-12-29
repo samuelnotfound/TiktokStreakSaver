@@ -26,6 +26,17 @@ object Engine {
     @Volatile var progress = ""
     @Volatile var stop = false
     var updated: (() -> Unit)? = null
+    var restoreProgress: String? = null
+        private set
+    var restoreResult: String? = null
+
+    fun restoring(manual: Boolean, message: String) {
+        main.post {
+            if (manual) restoreProgress = message
+            progress = message
+            updated?.invoke()
+        }
+    }
 
     private val pendingUpdate = AtomicBoolean()
     private val publish = Runnable {
@@ -61,6 +72,7 @@ object Engine {
         val app = ctx.applicationContext
         jobs.incrementAndGet()
         if (mode == READ || mode == IMPORT) refreshing = true
+        if (mode == RESTORE) restoreProgress = "Checking eligibility with TikTok…"
         worker.execute {
             stop = false
             val run =
@@ -74,6 +86,10 @@ object Engine {
             main.post {
                 main.removeCallbacks(publish)
                 pendingUpdate.set(false)
+                if (mode == RESTORE) {
+                    restoreProgress = null
+                    restoreResult = run.summary
+                }
                 progress = run.summary
                 complete(run)
                 updated?.invoke()
@@ -89,6 +105,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
     val read = mode == READ || mode == IMPORT
     val evening = mode == CHECK
     val results = mutableListOf<String>()
+    private var restoreResult: String? = null
     var retry = false
     val outcomes = mutableListOf<DeliveryOutcome>()
     var ptr = 0L
@@ -180,7 +197,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
             val label =
                 when {
                     Engine.stop -> "Stopped"
-                    mode == RESTORE -> results.lastOrNull() ?: "No eligible streak"
+                    mode == RESTORE -> restoreResult ?: results.lastOrNull() ?: "No eligible streak"
                     evening ->
                         if (outcomes.isEmpty()) "Evening check" else "Evening check \u00b7 $summary"
                     else -> summary
@@ -368,16 +385,20 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                 val end = f.optLong("end")
                 if (mode == RESTORE && end != priorEnd) return failed("account")
                 if (p.number(key) < end && valid() && p.edit().putLong(key, end).commit()) {
+                    Engine.restoring(mode == RESTORE, "Restoring the streak with ${f.title}…\nWaiting for TikTok to confirm.")
                     val reply = Native.restore(ptr, f.peer.toLong(), end)?.decodeToString()
                     if (reply in listOf("ineligible", "account", "network", "login"))
                         p.edit().remove(key).commit()
-                    results.add(
-                        f.title +
-                            if (reply == "ok") " · Streak restored"
-                            else " · Check restore in TikTok"
-                    )
+                    val result = f.title + " · " + restoreOutcome(reply)
+                    results.add(result)
+                    if (mode == RESTORE) {
+                        restoreResult = result
+                        Engine.restoring(true, "Updating the streak and remaining restores for ${f.title}…")
+                    }
                     continue
                 }
+                if (mode == RESTORE && p.number(key) >= end)
+                    results.add(f.title + " · Already attempted. Check TikTok.")
             }
             if (mode == RESTORE) return true
             if (f.covered) {

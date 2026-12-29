@@ -10,6 +10,7 @@ import android.view.ViewGroup.LayoutParams.*
 import android.webkit.*
 import android.widget.*
 import androidx.activity.OnBackPressedCallback
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.google.android.material.button.MaterialButton
 import org.json.JSONObject
 
@@ -19,6 +20,8 @@ class MainActivity : Surface() {
         get() = store.prefs
 
     lateinit var scroll: ScrollView
+    private lateinit var pull: SwipeRefreshLayout
+    private var refreshPending = false
     private lateinit var root: FrameLayout
     private var tabBar: LinearLayout? = null
     lateinit var body: LinearLayout
@@ -26,6 +29,8 @@ class MainActivity : Surface() {
     var updateChatSheet: (() -> Unit)? = null
     var updateImportItem: (() -> Unit)? = null
     private var checking: ProgressBar? = null
+    private var restoreDialog: androidx.appcompat.app.AlertDialog? = null
+    private var restoreStage: TextView? = null
     private var visibleProfile: String? = null
     var tab = 0
     private val tabs = listOf("Home", "Friends", "Settings")
@@ -56,12 +61,14 @@ class MainActivity : Surface() {
         object : Runnable {
             override fun run() {
                 if (!active) return
-                if (lastDay != midnight()) {
-                    lastDay = midnight()
-                    draw()
-                }
-                if (tab in 0..1 && now() - lastCheck >= 90) refresh()
-                root.postDelayed(this, 30000)
+                val today = midnight()
+                if (lastDay != today) {
+                    lastDay = today
+                    updateChatSheet?.invoke()
+                    if (tab in 0..1 && currentFocus !is EditText) draw()
+                    refresh(immediate = true)
+                } else if (tab in 0..1 && now() - lastCheck >= 90) refresh()
+                root.postDelayed(this, nextCheckDelayMs(System.currentTimeMillis(), today))
             }
         }
 
@@ -101,6 +108,11 @@ class MainActivity : Surface() {
         active = true
         Schedule.arm(this)
         Engine.updated = {
+            showRestoreStatus()
+            if (!Engine.busy) {
+                if (refreshPending) refresh(immediate = true)
+                else pull.isRefreshing = false
+            }
             updateImportItem?.invoke()
             updateChatSheet?.invoke()
             val profileChanged = visibleProfile?.let { it != p.getString("profile", "{}") } == true
@@ -109,25 +121,73 @@ class MainActivity : Surface() {
             else draw()
         }
         draw()
+        showRestoreStatus()
         if (tabBar != null) preloadPhotos(store)
-        refresh()
-        root.postDelayed(ticker, 30000)
+        val today = midnight()
+        refresh(immediate = refreshPending || today != lastDay)
+        lastDay = today
+        root.postDelayed(ticker, nextCheckDelayMs(System.currentTimeMillis(), today))
     }
 
     override fun onPause() {
         active = false
         Engine.updated = null
         root.removeCallbacks(ticker)
+        dismissRestoreProgress()
         super.onPause()
     }
 
-    fun refresh(force: Boolean = false) {
-        if (!loggedIn() || Engine.busy || Preview.enabled) return
-        if (!force && now() - lastCheck < 30) return
+    private fun dismissRestoreProgress() {
+        restoreDialog?.dismiss()
+        restoreDialog = null
+        restoreStage = null
+    }
+
+    private fun showRestoreStatus() {
+        val stage = Engine.restoreProgress
+        if (stage != null) {
+            if (restoreDialog == null) {
+                val content = box(true).apply {
+                    pad(24, 24)
+                    addView(ProgressBar(context).apply {
+                        indeterminateTintList = ColorStateList.valueOf(accent)
+                    }, dp(32), dp(32))
+                    val detail = label(stage, 16).apply {
+                        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+                    }
+                    restoreStage = detail
+                    put(detail, 1f, 16)
+                }
+                restoreDialog = alert().setTitle("Restoring streak")
+                    .setView(content).setCancelable(false).show()
+            }
+            restoreStage?.text = stage
+            return
+        }
+        dismissRestoreProgress()
+        Engine.restoreResult?.let { result ->
+            Engine.restoreResult = null
+            alert().setTitle("Streak restore").setMessage(result)
+                .setPositiveButton("Done", null).show()
+        }
+    }
+
+    fun refresh(includeRemoved: Boolean = false, immediate: Boolean = false) {
+        if (!loggedIn() || Preview.enabled) {
+            refreshPending = false
+            pull.isRefreshing = false
+            return
+        }
+        if (Engine.busy) {
+            if (immediate) refreshPending = true
+            return
+        }
+        if (!refreshDue(lastCheck, now(), midnight(), immediate || includeRemoved)) return
+        refreshPending = false
         lastCheck = now()
-        Engine.progress = if (force) "Finding streaks…" else ""
-        Engine.submit(this, if (force) IMPORT else READ) { run ->
-            if (force && active && run.summary.isNotBlank()) tip(run.summary)
+        Engine.progress = if (includeRemoved) "Finding streaks…" else ""
+        Engine.submit(this, if (includeRemoved) IMPORT else READ) { run ->
+            if (includeRemoved && active && run.summary.isNotBlank()) tip(run.summary)
         }
         checking?.visibility = View.VISIBLE
         updateImportItem?.invoke()
@@ -226,7 +286,13 @@ class MainActivity : Surface() {
                 isFocusableInTouchMode = true
             }
         scroll.addView(body, MATCH_PARENT, WRAP_CONTENT)
-        root.addView(scroll, MATCH_PARENT, MATCH_PARENT)
+        pull = SwipeRefreshLayout(this).apply {
+            setColorSchemeColors(accent)
+            setProgressBackgroundColorSchemeColor(panel)
+            addView(scroll, MATCH_PARENT, MATCH_PARENT)
+            setOnRefreshListener { refresh(immediate = true) }
+        }
+        root.addView(pull, MATCH_PARENT, MATCH_PARENT)
     }
 
     fun draw(keep: Boolean = true) {
@@ -239,6 +305,8 @@ class MainActivity : Surface() {
             body.removeAllViews()
             if (!keep) scroll.scrollTo(0, 0)
         } else resetPage()
+        pull.isEnabled = signedIn && tab in 0..1 && !closeHistory.isEnabled
+        if (!Engine.busy) pull.isRefreshing = false
         if (!signedIn) {
             clearPhotos()
             tab = 0
@@ -413,13 +481,14 @@ class MainActivity : Surface() {
         }
         Engine.progress = "Checking conversations…"
         Engine.submit(this, mode, ids) { run ->
-            if (active)
+            if (active && mode != RESTORE)
                 alert()
                     .setTitle(if (mode == CHECK) "Evening check" else "Streak Saver")
                     .setMessage(run.summary)
                     .setPositiveButton("Done", null)
                     .show()
         }
+        if (mode == RESTORE) showRestoreStatus()
         draw()
     }
 

@@ -111,6 +111,7 @@ struct FriendsView: View {
             }
         }
         .navigationTitle("Friends")
+        .refreshable { await store.checkActivity(refreshMessages: true) }
         .onDisappear { removing = nil }
         .task {
             while !Task.isCancelled {
@@ -158,6 +159,7 @@ private struct EditFriend: View {
     @Environment(\.dismiss) private var dismiss
     @State var friend: FriendConfig
     @State private var restoring = false
+    @State private var restoreResult: String?
     private var saved: FriendConfig? { store.friends.first { $0.id == friend.id } }
     private var addingFriend: Bool { !friend.isGroup && saved == nil }
     private var name: String {
@@ -210,11 +212,13 @@ private struct EditFriend: View {
                            (saved.activity?.remaining ?? 0) > 0, saved.tikTokID != nil {
                             Button("Restore streak") { restoring = true }
                                 .disabled(store.running || store.checking || store.importing)
-                                .confirmationDialog("Use one restore for \(saved.target)?", isPresented: $restoring, titleVisibility: .visible) {
+                                .alert("Use one restore for \(saved.target)?", isPresented: $restoring) {
+                                    Button("Cancel", role: .cancel) {}
                                     Button("Use restore") {
-                                        dismiss()
-                                        Task { await store.restore(saved) }
+                                        Task { restoreResult = await store.restore(saved) }
                                     }
+                                } message: {
+                                    Text("This uses one of your limited TikTok restores.")
                                 }
                         }
                     }
@@ -240,6 +244,27 @@ private struct EditFriend: View {
                 }
             }
         }
+        .disabled(store.restoreProgress != nil)
+        .interactiveDismissDisabled(store.restoreProgress != nil)
+        .overlay {
+            if let stage = store.restoreProgress {
+                ZStack {
+                    Color.black.opacity(0.2).ignoresSafeArea()
+                    VStack(spacing: 12) {
+                        ProgressView().controlSize(.large).tint(.streak)
+                        Text("Restoring streak with \(friend.target)").font(.headline)
+                        Text(stage).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    .multilineTextAlignment(.center)
+                    .padding(24).frame(maxWidth: 340)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24))
+                    .padding().accessibilityElement(children: .combine)
+                }
+            }
+        }
+        .alert("Streak with \(friend.target)", isPresented: Binding(
+            get: { restoreResult != nil }, set: { if !$0 { restoreResult = nil } }
+        )) { Button("Done", role: .cancel) {} } message: { Text(restoreResult ?? "") }
         .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
     }
 }

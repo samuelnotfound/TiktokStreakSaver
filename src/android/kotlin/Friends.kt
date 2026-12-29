@@ -70,7 +70,7 @@ private fun MainActivity.showAddMenu(anchor: View) {
     }
     item("Add friend", R.drawable.ic_add_friend) { editChat(null, false) }
     item("Add group", R.drawable.ic_friends) { editChat(null, true) }
-    val importRow = item("Import from TikTok", R.drawable.ic_import_chats) { refresh(true) }
+    val importRow = item("Import from TikTok", R.drawable.ic_import_chats) { refresh(includeRemoved = true) }
     val issues = p.getString("import_issues", "").orEmpty()
     if (issues.isNotEmpty()) {
         item("Review missing streaks", R.drawable.ic_info) {

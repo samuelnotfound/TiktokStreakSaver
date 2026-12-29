@@ -1,5 +1,19 @@
 import Foundation
 
+func nextActivityDay(after date: Date, calendar: Calendar = .current) -> Date {
+    calendar.dateInterval(of: .day, for: date)?.end ?? date.addingTimeInterval(60)
+}
+
+func restoreOutcome(_ status: String) -> String {
+    switch status {
+    case "ok": return "Streak restored"
+    case "ineligible": return "TikTok says this streak isn’t eligible for a restore."
+    case "login": return "Log in to TikTok again."
+    case "network", "account", "incomplete": return "Couldn’t verify this streak. No restore was requested."
+    default: return "Restore not confirmed. Check the chat in TikTok before trying again."
+    }
+}
+
 extension Date {
     var activityTime: String {
         let time = formatted(date: .omitted, time: .shortened)
