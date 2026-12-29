@@ -108,7 +108,8 @@ The activity summary checks the conversation ID, short ID, chat type, sender, se
 | Friends label | Evidence |
 | --- | --- |
 | **Waiting for a reply** | The app has an outgoing message today and has yet to see an incoming one today. |
-| **Replied** with a time | The app saw the friend write today. This shows the latest observed time, even if they wrote first. |
+| **Last from you** | The latest outgoing message the app found or confirmed. Earlier days include the date. |
+| **Last from them** | The latest incoming message the app saw today in a private chat, even if the friend wrote first. |
 | **No messages today** | The last successful check found no qualifying private messages today. |
 | **Last checked** | A previous check is available from an earlier day. |
 | **Active today** or **Quiet at last check** | Group activity considers any participant. |
@@ -140,7 +141,9 @@ The [Android engine](../src/android/kotlin/Engine.kt) and [iPhone store](../src/
 | **Unconfirmed** | The app submitted a request but could not verify the receipt or find the message. | Keeps the pending markers. Check the conversation in TikTok. |
 | **On hold** | A previous attempt is still unresolved today. | Skips resubmission. A later read can establish that an outgoing message exists. |
 
-**Home** counts each live private streak once, including fading streaks. **Sent today** counts streaks where TikTok confirmed an outgoing message since local midnight, including DMs sent outside Streak Saver. **Waiting** counts those with no incoming message today after a complete check. A failed or partial check can leave a chat unverified without erasing a confirmed send. **Last run** shows the results of a single run. Both apps retain up to 50 run records. Pending markers are local to each installation, so two phones cannot coordinate simultaneous runs.
+**Home** counts each live private streak once, including fading streaks. **Active** counts the subset whose fading deadline is still in the future, using the same bright flame as **Friends**. Both counts come from TikTok’s streak data and are independent of message history.
+
+**Sent today** counts streaks where TikTok confirmed an outgoing message since local midnight, including DMs sent outside Streak Saver. **Waiting** counts those with no incoming message today after a complete check. A failed or partial check can leave a chat unverified without erasing a confirmed send. **Last run** shows the results of a single run. Both apps retain up to 50 run records. Pending markers are local to each installation, so two phones cannot coordinate simultaneous runs.
 
 ## Restoring a streak
 

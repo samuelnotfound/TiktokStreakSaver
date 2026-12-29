@@ -62,6 +62,7 @@ extension FriendConfig {
 
 struct DailyProgress {
     let streaks: Int
+    let active: Int
     let sent: Int
     let waiting: Int
     let pending: [FriendConfig]
@@ -75,6 +76,7 @@ struct DailyProgress {
     init(_ friends: [FriendConfig], issues: [String: String] = [:]) {
         let live = friends.filter(\.live)
         streaks = live.count
+        active = live.filter { !$0.fading }.count
         sent = live.filter { $0.activity?.verifiedToday == true }.count
         waiting = live.filter { issues[$0.id] == nil && $0.activity?.waiting == true }.count
         pending = live.filter { friend in
@@ -143,7 +145,7 @@ struct ChatSnapshot: Codable {
             if activeToday || sentToday { return "Active today" }
         } else {
             if Calendar.current.isDateInToday(theirs) {
-                return "Replied " + theirs.activityTime
+                return "Last from them · " + theirs.activityTime
             }
             if sentToday || wroteToday { return "Waiting for a reply" }
         }

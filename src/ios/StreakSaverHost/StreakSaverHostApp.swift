@@ -113,7 +113,10 @@ struct TodayView: View {
         return VStack(alignment: .leading, spacing: 18) {
             Text("Daily Automation Progress").font(.headline)
             HStack {
-                Metric(label: "Streaks", count: "\(progress.streaks)", icon: "flame.fill", color: .orange)
+                Metric(label: "Streaks", count: "\(progress.streaks)", icon: "person.2.fill", color: .secondary)
+                Metric(label: "Active", count: "\(progress.active)", icon: "flame.fill", color: .orange)
+            }
+            HStack {
                 Metric(label: "Sent today", count: "\(progress.sent)", icon: "paperplane.fill", color: .streak)
                 Metric(label: "Waiting", count: "\(progress.waiting)", icon: "clock", color: .secondary)
             }

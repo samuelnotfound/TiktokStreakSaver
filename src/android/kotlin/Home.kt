@@ -11,6 +11,7 @@ fun MainActivity.home() {
     val enabledFriends = contacts.filter { it.enabled && !it.group }
     val due = enabledFriends.filter { it.inRecipientPicker }
     val streaks = label("", 21, fg, true)
+    val active = label("", 21, fg, true)
     val sent = label("", 21, fg, true)
     val waiting = label("", 21, fg, true)
     val unknown = label("", 14, muted).apply {
@@ -42,6 +43,7 @@ fun MainActivity.home() {
     fun updateProgress(rows: List<JSONObject>) {
         val progress = dailyProgress(rows)
         streaks.showValue(progress.streaks.toString())
+        active.showValue(progress.active.toString())
         sent.showValue(progress.sent.toString())
         waiting.showValue(progress.waiting.toString())
         unknown.showValue(
@@ -56,27 +58,33 @@ fun MainActivity.home() {
     body.put(profileRow(true))
     body.card(vertical = 20, gap = 18) {
         line("Daily Automation Progress", 17, fg, true)
+        fun LinearLayout.metric(name: String, value: TextView, icon: Int, tint: Int) {
+            put(
+                box().apply {
+                    put(
+                        box(true).apply {
+                            put(symbol(icon, tint, 22))
+                            put(value, gap = 4)
+                        }
+                    )
+                    line(name, 12, muted, gap = 6)
+                },
+                1f,
+            )
+        }
         put(
             box(true).apply {
-                fun metric(name: String, value: TextView, icon: Int, tint: Int) {
-                    put(
-                        box().apply {
-                            put(
-                                box(true).apply {
-                                    put(symbol(icon, tint, 22))
-                                    put(value, gap = 4)
-                                }
-                            )
-                            line(name, 12, muted, gap = 6)
-                        },
-                        1f,
-                    )
-                }
-                metric("Streaks", streaks, R.drawable.ic_flame, orange)
+                metric("Streaks", streaks, R.drawable.ic_friends, muted)
+                metric("Active", active, R.drawable.ic_flame, orange)
+            },
+            gap = 18,
+        )
+        put(
+            box(true).apply {
                 metric("Sent today", sent, R.drawable.ic_send, accent)
                 metric("Waiting", waiting, R.drawable.ic_clock, muted)
             },
-            gap = 18,
+            gap = 14,
         )
         put(unknown, gap = 8)
         fun info(title: String, value: String, tap: (() -> Unit)? = null) {

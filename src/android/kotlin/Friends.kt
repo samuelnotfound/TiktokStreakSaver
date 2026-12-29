@@ -396,14 +396,14 @@ fun MainActivity.editChat(original: JSONObject?, group: Boolean) {
             }
             val reply = f.optLong("theirs")
             if (!group && reply >= midnight() && !f.restorable) {
-                row("Replied", reply)
+                row("Last from them", reply)
             } else if (status.isNotBlank() && status != issue &&
                 (issue.isBlank() || f.sent || f.covered || f.restorable)) {
                 put(label(status).apply { pad(0, 12) })
             }
             if (last > 0) {
                 if (childCount > 0) rule()
-                row("Last message", last)
+                row("Last from you", last)
             }
             if (issue.isNotBlank()) put(label(issue, 14, muted).apply { pad(0, 8) })
             if (f.restorable) {

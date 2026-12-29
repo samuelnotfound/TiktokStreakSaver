@@ -167,7 +167,7 @@ val JSONObject.activeStreak
 val JSONObject.sent
     get() = optLong("mine") >= midnight()
 
-data class DailyProgress(val streaks: Int, val sent: Int, val waiting: Int, val unverified: Int)
+data class DailyProgress(val streaks: Int, val active: Int, val sent: Int, val waiting: Int, val unverified: Int)
 
 fun JSONObject.pendingActivity(start: Long = midnight(), tomorrow: Long = nextMidnight(start)): Boolean {
     if (!live) return false
@@ -214,7 +214,7 @@ fun dailyProgress(rows: List<JSONObject>): DailyProgress {
         if (wrote && !replied && !pending) waiting++
         if (pending) unverified++
     }
-    return DailyProgress(live.size, sent, waiting, unverified)
+    return DailyProgress(live.size, live.count { it.activeStreak }, sent, waiting, unverified)
 }
 
 // Hide yellow streaks from manual sends. Scheduled runs still check daily activity.
@@ -238,7 +238,7 @@ fun JSONObject.subtitle(clock: (Long) -> String, stamp: (Long) -> String): Strin
     if (group) {
         if (covered) return "Active today"
     } else {
-        if (optLong("theirs") >= today) return "Replied " + clock(optLong("theirs"))
+        if (optLong("theirs") >= today) return "Last from them · " + clock(optLong("theirs"))
         if (sent) return "Waiting for a reply"
     }
     val checked = optLong("checked")

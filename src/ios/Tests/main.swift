@@ -89,6 +89,17 @@ var progressFriends = (1...12).map { n -> FriendConfig in
 }
 let daily = DailyProgress(progressFriends)
 precondition(daily.streaks == 12 && daily.sent == 12 && daily.waiting == 6 && daily.unverified == 0)
+precondition(daily.active == 12)
+// The fading friend wrote today. The friend we're waiting on has a bright flame.
+var oneWaiting = progressFriends
+var fadingAnswered = answered
+fadingAnswered[6] = "18"
+fadingAnswered[7] = "1"
+fadingAnswered[8] = "4000000000"
+oneWaiting[0].activity = ChatSnapshot(fadingAnswered + ["verified", "1"])
+for index in 6...10 { oneWaiting[index].activity = progressFriends[1].activity }
+let summary = DailyProgress(oneWaiting)
+precondition(summary.streaks == 12 && summary.active == 11 && summary.sent == 12 && summary.waiting == 1)
 progressFriends[6].activity?.completeDay = false
 progressFriends[8].activity?.verifiedMine = nil
 progressFriends[8].lastMessageSent = Date()
@@ -96,7 +107,7 @@ progressFriends[9].activity?.verifiedMine = .distantPast
 progressFriends[10].isGroup = true
 progressFriends[11].activity = nil
 let partialDay = DailyProgress(progressFriends, issues: [progressFriends[7].id: "network"])
-precondition(partialDay.streaks == 10 && partialDay.sent == 8 && partialDay.waiting == 0 && partialDay.unverified == 2)
+precondition(partialDay.streaks == 10 && partialDay.active == 10 && partialDay.sent == 8 && partialDay.waiting == 0 && partialDay.unverified == 2)
 precondition(partialDay.pendingActivity == "2 chats haven’t updated yet" && daily.pendingActivity == nil)
 precondition(partialDay.pending.map(\.id) == [progressFriends[6].id, progressFriends[7].id])
 var activityFriend = FriendConfig(group: false)
@@ -122,6 +133,7 @@ var fadingChats = (1...5).map { index -> FriendConfig in
 }
 precondition(fadingChats.allSatisfy(\.fading))
 let beforeRetry = DailyProgress(fadingChats)
+precondition(beforeRetry.active == 0)
 precondition(beforeRetry.sent == 5 && beforeRetry.waiting == 3 && beforeRetry.unverified == 2)
 fadingChats[3].activity = freshRead
 fadingChats[4].activity?.completeDay = true
@@ -135,8 +147,11 @@ activityFriend.isGroup = true
 precondition(!activityFriend.retryActivity(after: "account") && activityFriend.replyToday == nil)
 print("Activity times match and read retries respect identity and membership.")
 print("Progress counts verified TikTok sends once and excludes uncertain replies.")
-precondition(ChatSnapshot(answered)!.subtitle(group: false).hasPrefix("Replied "))
-print("Waiting, replied, group and missing streak data checks passed.")
+precondition(ChatSnapshot(answered)!.subtitle(group: false) == "Last from them · " + shownTime)
+var friendWroteFirst = answered
+friendWroteFirst[3] = "0"
+precondition(ChatSnapshot(friendWroteFirst)!.subtitle(group: false) == "Last from them · " + shownTime)
+print("Waiting, incoming messages, group and missing streak data checks passed.")
 
 var incomplete = fields
 incomplete[6] = "0"

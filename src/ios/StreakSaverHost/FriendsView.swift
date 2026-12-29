@@ -198,12 +198,12 @@ private struct EditFriend: View {
                         let issue = store.readIssues[saved.id]
                         let status = saved.detailStatus
                         if let reply = saved.replyToday {
-                            LabeledContent("Replied", value: reply.activityTime)
+                            LabeledContent("Last from them", value: reply.activityTime)
                         } else if !status.isEmpty && (issue == nil || saved.sentToday || saved.activity?.activeToday == true || saved.activity?.restoreDeadline != nil) {
                             Text(status)
                         }
                         if let last = saved.lastOutgoing {
-                            LabeledContent("Last message", value: last.activityTime)
+                            LabeledContent("Last from you", value: last.activityTime)
                         }
                         if let issue { Text(issue).font(.footnote).foregroundStyle(.secondary) }
                         if !saved.isGroup, saved.activity?.restoreDeadline != nil,
