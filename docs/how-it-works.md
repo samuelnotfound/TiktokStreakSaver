@@ -117,6 +117,8 @@ The activity summary checks the conversation ID, short ID, chat type, sender, se
 
 A read-only check can show a reply from a recent inbox message. For a linked friend, the app can also read the conversation identified by the authenticated streak list. A verified direct history page reaching before local midnight can establish that there are no more messages to check today. A sparse preview cannot establish that.
 
+Some private histories include older records whose sender is neither chat participant. When both conversation IDs match, the reply check ignores those records from before local midnight. They cannot count as a reply or prove that the check reached yesterday. A conflicting sender today still prevents a complete read. Tap the pending activity notice on Home to review affected friends and retry their checks without sending.
+
 Manual and scheduled runs check for outgoing messages in both the available chat history and the inbox preview. A missing inbox row can be recovered only for a saved numeric friend ID with one matching private streak, a known account owner and a server message that identifies the conversation and its short ID. Conflicting IDs, rejected requests and membership failures block the send. This recovery cannot authorize a restore. Read-only checks never submit messages.
 
 ## Sending and confirmation

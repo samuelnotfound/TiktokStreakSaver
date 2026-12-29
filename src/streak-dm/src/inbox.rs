@@ -71,6 +71,23 @@ fn pair(c: &Chat) -> Option<[i64; 2]> {
     }
     private_ids(&c.conversation_id)
 }
+
+// History can contain older records attributed to neither participant.
+// Ignore them only in a read of this exact chat, never as evidence of a
+// reply, a day boundary, or permission to send.
+fn old_unrelated_row(c: &Chat, ids: [i64; 2], row: &MessageBody, midnight: i64) -> bool {
+    let time = if row.create_time > 100_000_000_000 {
+        row.create_time / 1000
+    } else {
+        row.create_time
+    };
+    time > 0
+        && time < midnight
+        && !ids.contains(&row.sender)
+        && row.conversation_type == 1
+        && row.conversation_id == c.conversation_id
+        && row.conversation_short_id == c.conversation_short_id
+}
 pub(crate) fn private_ids(chat: &str) -> Option<[i64; 2]> {
     let (a, b) = chat.strip_prefix("0:1:")?.split_once(':')?;
     if [a, b]
@@ -659,10 +676,10 @@ impl Inbox {
                 Err("network" | "incomplete") if !rows.is_empty() => break,
                 Err(e) => return Err(e),
             };
-            let empty = page.messages.is_empty();
-            // Never mark another conversation's page as a completed read.
-            if read_only && c.conversation_type == 1 && !empty {
+            // Check the conversation before filtering any historical rows.
+            if read_only && c.conversation_type == 1 && !page.messages.is_empty() {
                 let me = owner.ok_or("account")?;
+                let ids = pair(c).filter(|ids| ids.contains(&me)).ok_or("account")?;
                 // TikTok can list the same two participants in either order.
                 // The short ID and both participants must still match.
                 for row in &mut page.messages {
@@ -673,12 +690,16 @@ impl Inbox {
                         row.conversation_id.clone_from(&c.conversation_id);
                     }
                 }
-                if Self::verified_short(&c.conversation_id, me, &page.messages)
-                    != Some(c.conversation_short_id)
+                page.messages
+                    .retain(|row| !old_unrelated_row(c, ids, row, midnight));
+                if !page.messages.is_empty()
+                    && Self::verified_short(&c.conversation_id, me, &page.messages)
+                        != Some(c.conversation_short_id)
                 {
                     return Err("incomplete");
                 }
             }
+            let empty = page.messages.is_empty();
             rows.extend(page.messages);
             if !page.has_more {
                 return Ok((rows, !empty));
@@ -852,31 +873,41 @@ impl Inbox {
     // Only use server messages for the exact conversation and its two participants.
     // An inbox preview can prove a send, but missing messages cannot prove silence.
     pub fn include_recent(&self, chat: &Chat, rows: &mut Vec<MessageBody>) -> Result<()> {
+        self.merge_recent(chat, rows, None)
+    }
+
+    fn merge_recent(
+        &self,
+        chat: &Chat,
+        rows: &mut Vec<MessageBody>,
+        read_since: Option<i64>,
+    ) -> Result<()> {
         let ids = pair(chat).ok_or("account")?;
         let me = self.owner.ok_or("account")?;
         if !ids.contains(&me) || chat.conversation_short_id <= 0 {
             return Err("account");
         }
-        for row in rows
-            .iter()
-            .chain(self.recent.get(&chat.conversation_id).into_iter().flatten())
-        {
-            if row.conversation_id != chat.conversation_id
+        let recent = self
+            .recent
+            .get(&chat.conversation_id)
+            .into_iter()
+            .flatten()
+            .filter(|row| !read_since.is_some_and(|day| old_unrelated_row(chat, ids, row, day)));
+        let invalid = |row: &MessageBody| {
+            row.conversation_id != chat.conversation_id
                 || row.conversation_short_id != chat.conversation_short_id
                 || row.conversation_type != 1
                 || ((1..1000).contains(&row.message_type) && !ids.contains(&row.sender))
-            {
-                return Err("account");
-            }
+        };
+        if rows.iter().any(invalid) || recent.clone().any(invalid) {
+            return Err("account");
         }
-        if let Some(recent) = self.recent.get(&chat.conversation_id) {
-            for row in recent {
-                if !rows
-                    .iter()
-                    .any(|m| m.server_message_id == row.server_message_id)
-                {
-                    rows.push(row.clone());
-                }
+        for row in recent {
+            if !rows
+                .iter()
+                .any(|m| m.server_message_id == row.server_message_id)
+            {
+                rows.push(row.clone());
             }
         }
         Ok(())
@@ -1323,6 +1354,97 @@ mod tests {
         assert!(result.starts_with("ok|22|friend|120|0|120|"));
         assert!(result.ends_with("|0"));
         assert!(!s.ready && s.prepared.is_none());
+    }
+
+    #[test]
+    fn old_non_member_rows_cannot_hide_todays_send_or_reply() {
+        for (kind, count, answered) in [(1, 2, false), (7, 3, false), (7, 2, true)] {
+            let mut s = dm_session();
+            let mine = MessageBody {
+                sender: 11,
+                server_message_id: 43,
+                ..reply()
+            };
+            let old = MessageBody {
+                create_time: 90,
+                server_message_id: 41,
+                ..reply()
+            };
+            let mut page = vec![mine, old];
+            if answered {
+                page.push(reply());
+            }
+            for index in 0..count {
+                page.push(MessageBody {
+                    sender: 55,
+                    message_type: kind,
+                    create_time: 80 - index,
+                    server_message_id: 40 - index,
+                    ..reply()
+                });
+            }
+            s.api.replies.get_mut().unwrap().extend([
+                (INIT, Ok(batch(0, vec![target_dm()], page.clone()))),
+                (HISTORY, Ok(history_batch(page, 45, true))),
+            ]);
+            let result = prepare_dm(&mut s, 1, "");
+            assert!(result.ends_with("|1"), "history must cover local midnight");
+            let fields: Vec<_> = result.split('|').collect();
+            assert_eq!(fields[3], "120");
+            assert_eq!(fields[4], if answered { "120" } else { "90" });
+            assert!(fields[11].starts_with("dm1,"));
+            assert!(s.prepared.is_none() && s.api.attempted.is_empty());
+        }
+    }
+
+    #[test]
+    fn historical_outsider_is_never_proof_of_a_complete_day() {
+        let mut api = sample_inbox();
+        let chat = target_dm();
+        let old = MessageBody {
+            sender: 55,
+            create_time: 90,
+            ..reply()
+        };
+        for row in [
+            MessageBody {
+                create_time: 100,
+                ..old.clone()
+            },
+            MessageBody {
+                create_time: 0,
+                ..old.clone()
+            },
+            MessageBody {
+                conversation_short_id: 88,
+                ..old.clone()
+            },
+            MessageBody {
+                conversation_id: "0:1:11:55".into(),
+                ..old.clone()
+            },
+        ] {
+            api.replies
+                .get_mut()
+                .unwrap()
+                .push_back((HISTORY, Ok(dm_page(vec![reply(), row]))));
+            assert_eq!(
+                run(api.history(&chat, 100, true, Some(11))),
+                Err("incomplete")
+            );
+        }
+        api.replies.get_mut().unwrap().extend([
+            (
+                HISTORY,
+                Ok(history_batch(vec![reply(), old.clone()], 23, true)),
+            ),
+            (HISTORY, Err("network")),
+            (HISTORY, Ok(dm_page(vec![old]))),
+        ]);
+        let (rows, complete) = run(api.history(&chat, 100, true, Some(11))).unwrap();
+        assert!(!complete && rows.len() == 1);
+        let (rows, complete) = run(api.history(&chat, 100, true, Some(11))).unwrap();
+        assert!(rows.is_empty() && !complete);
     }
 
     #[test]

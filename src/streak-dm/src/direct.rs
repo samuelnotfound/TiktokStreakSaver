@@ -153,7 +153,7 @@ impl Inbox {
             return Ok(None);
         }
         self.owner = Some(me);
-        if let Err(error) = self.include_recent(&chat, &mut rows) {
+        if let Err(error) = self.merge_recent(&chat, &mut rows, read_only.then_some(midnight)) {
             if read_only {
                 return Ok(None);
             }
