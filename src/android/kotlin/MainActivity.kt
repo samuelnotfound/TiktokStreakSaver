@@ -142,9 +142,15 @@ class MainActivity : Surface() {
     }
 
     private fun dismissLoading() {
-        loadingDialog?.dismiss()
+        val dialog = loadingDialog ?: return
+        dialog.dismiss()
         loadingDialog = null
         loadingStage = null
+        if (active) updatePullAvailability()
+    }
+
+    private fun updatePullAvailability() {
+        pull.isEnabled = loadingDialog == null && tab in 0..1 && !closeHistory.isEnabled && loggedIn()
     }
 
     fun showLoading() {
@@ -159,6 +165,8 @@ class MainActivity : Surface() {
             }
             val stage = Engine.restoreProgress ?: Engine.progress.ifBlank { "Checking conversations…" }
             if (loadingDialog == null) {
+                // Disabling SwipeRefreshLayout hides its spinner immediately, before the modal.
+                pull.isEnabled = false
                 val content = box(true).apply {
                     pad(24, 24)
                     addView(ProgressBar(context).apply {
@@ -284,19 +292,6 @@ class MainActivity : Surface() {
                         gap = 20,
                     )
                     put(
-                        label(
-                                "Your current streaks are added automatically. Scheduled messages skip friends you’ve already messaged today.",
-                                17,
-                                muted,
-                            )
-                            .apply {
-                                gravity = Gravity.CENTER
-                                includeFontPadding = false
-                                setLineSpacing(dp(2).toFloat(), 1f)
-                            },
-                        gap = 20,
-                    )
-                    put(
                         pill("Log in to TikTok", true) {
                                 val open = {
                                     startActivity(
@@ -354,7 +349,7 @@ class MainActivity : Surface() {
             body.removeAllViews()
             if (!keep) scroll.scrollTo(0, 0)
         } else resetPage()
-        pull.isEnabled = signedIn && tab in 0..1 && !closeHistory.isEnabled
+        updatePullAvailability()
         if (!Engine.busy) pull.isRefreshing = false
         if (!signedIn) {
             clearPhotos()

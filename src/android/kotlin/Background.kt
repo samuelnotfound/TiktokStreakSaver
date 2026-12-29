@@ -16,6 +16,7 @@ class StreakApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         if (Preview.enabled) return
+        initializePhotoFiles(noBackupFilesDir)
         val filter = IntentFilter(Intent.ACTION_BATTERY_LOW)
         if (Build.VERSION.SDK_INT >= 33)
             registerReceiver(LowBatteryReceiver(), filter, RECEIVER_NOT_EXPORTED)

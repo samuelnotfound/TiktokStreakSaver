@@ -1,5 +1,36 @@
 import Foundation
 
+for (days, rgb) in [(3, 0xff9500), (29, 0xff9500), (30, 0xff4b2b), (99, 0xff4b2b),
+                    (100, 0xff3d8b), (199, 0xff3d8b), (200, 0xa45cff), (299, 0xa45cff),
+                    (300, 0x2f9bff), (1000, 0x2f9bff)] {
+    precondition(flameRGB(days: days, fading: false) == rgb)
+    precondition(flameRGB(days: days, fading: true) == 0x8b8f96)
+}
+print("Flame color tiers and fading overrides passed.")
+
+do {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let first = PhotoFiles(root: root)
+    let picture = Data([42, 63])
+    first.write("12", data: picture)
+    let restarted = PhotoFiles(root: root)
+    precondition(restarted.read("12") == picture && restarted.read("13") == nil)
+    restarted.write("12", data: Data())
+    restarted.write("12", data: Data(count: 262145))
+    precondition(restarted.read("12") == picture)
+    restarted.write("../outside", data: picture)
+    precondition(!FileManager.default.fileExists(atPath: root.appendingPathComponent("outside.jpg").path))
+    restarted.write("12", data: Data([5]))
+    precondition(restarted.read("12") == Data([5]))
+    restarted.write("13", data: picture)
+    restarted.remove("12")
+    precondition(restarted.read("12") == nil && restarted.read("13") == picture)
+    restarted.clear()
+    precondition(PhotoFiles(root: root).read("13") == nil)
+    print("Photo persistence, replacements, ID isolation, removal and sign-out passed.")
+}
+
 var localDay = Calendar(identifier: .gregorian)
 localDay.timeZone = TimeZone(identifier: "America/New_York")!
 for (month, day, hours) in [(3, 8, 23), (11, 1, 25)] {

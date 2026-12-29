@@ -28,9 +28,24 @@ private class Fetch(val url: String) {
 private val photos = LruCache<String, Photo>(80)
 private val loading = mutableMapOf<String, Fetch>()
 
+private val photoQueue = Executors.newSingleThreadExecutor()
+private var photoFiles: PhotoFiles? = null
+
+fun initializePhotoFiles(root: java.io.File) {
+    photoFiles = PhotoFiles(root)
+}
+
+fun forgetPhoto(id: String) {
+    if (id.isEmpty()) return
+    photos.remove("id:$id")
+    loading.remove("id:$id")
+    photoQueue.execute { photoFiles?.remove(id) }
+}
+
 fun clearPhotos() {
     photos.evictAll()
     loading.clear()
+    photoQueue.execute { photoFiles?.clear() }
 }
 
 private val downloads = Executors.newFixedThreadPool(4)
@@ -55,7 +70,7 @@ private fun loadPhoto(address: String, peerId: String, view: ImageView? = null) 
     val key = if (peerId.isNotEmpty()) "id:$peerId" else "url:$address"
     val cached = photos.get(key)
     if (cached != null) view?.setImageBitmap(cached.bitmap)
-    if (address.isBlank() || cached?.url == address) return
+    if (cached != null && (address.isBlank() || cached.url == address)) return
     val pending = loading[key]
     if (pending?.url == address) {
         if (view != null) pending.targets[view] = true
@@ -65,17 +80,43 @@ private fun loadPhoto(address: String, peerId: String, view: ImageView? = null) 
     if (view != null) fetch.targets[view] = true
     loading[key] = fetch
     val main = Handler(Looper.getMainLooper())
-    downloads.execute {
-        val bitmap = runCatching { photo(address) }.getOrNull()
-        main.post {
-            if (loading[key] !== fetch) return@post
+
+    fun display(bitmap: Bitmap, source: String) {
+        photos.put(key, Photo(source, bitmap))
+        fetch.targets.keys.forEach { it.setImageBitmap(bitmap) }
+    }
+
+    fun refresh() {
+        if (address.isBlank()) {
             loading.remove(key)
-            if (bitmap != null) {
-                photos.put(key, Photo(address, bitmap))
-                fetch.targets.keys.forEach { it.setImageBitmap(bitmap) }
+            return
+        }
+        downloads.execute {
+            val bitmap = runCatching { photo(address) }.getOrNull()
+            main.post {
+                if (loading[key] !== fetch) return@post
+                loading.remove(key)
+                if (bitmap == null) return@post
+                display(bitmap, address)
+                if (peerId.isNotEmpty()) photoQueue.execute {
+                    val bytes = java.io.ByteArrayOutputStream()
+                    if (bitmap.compress(Bitmap.CompressFormat.JPEG, 88, bytes))
+                        photoFiles?.write(peerId, bytes.toByteArray())
+                }
             }
         }
     }
+
+    if (cached == null && peerId.isNotEmpty()) {
+        photoQueue.execute {
+            val saved = photoFiles?.read(peerId)?.let { decodePhoto(it) }
+            main.post {
+                if (loading[key] !== fetch) return@post
+                if (saved != null) display(saved, "")
+                refresh()
+            }
+        }
+    } else refresh()
 }
 
 private fun photo(address: String): Bitmap? {
@@ -95,7 +136,10 @@ private fun photo(address: String): Bitmap? {
                 .none { url.host == it || url.host.endsWith("." + it) }
     )
         return null
-    val bytes = publicBytes(url) ?: return null
+    return publicBytes(url)?.let { decodePhoto(it) }
+}
+
+private fun decodePhoto(bytes: ByteArray): Bitmap? {
     val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
     if (opts.outWidth !in 1..8192 || opts.outHeight !in 1..8192) return null

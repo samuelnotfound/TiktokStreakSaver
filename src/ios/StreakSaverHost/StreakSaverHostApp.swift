@@ -46,8 +46,6 @@ struct StreakSaverApp: App {
                     VStack(spacing: 20) {
                         Image(systemName: "flame.fill").font(.system(size: 64)).foregroundStyle(Color.streak.gradient)
                         Text("Streak Saver").font(.largeTitle.bold())
-                        Text("Your current streaks are added automatically. Scheduled messages skip friends you’ve already messaged today.")
-                            .multilineTextAlignment(.center).foregroundStyle(.secondary)
                         Button { login = true } label: {
                             Text("Log in to TikTok").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 8)
                         }.streakButton()
@@ -64,7 +62,8 @@ struct StreakSaverApp: App {
                 }
             }
             .disabled(store.loadingLabel != nil)
-            .accessibilityHidden(store.loadingLabel != nil)
+            .allowsHitTesting(!store.pulling)
+            .accessibilityHidden(store.loadingLabel != nil || store.pulling)
             .overlay {
                 if let label = store.loadingLabel {
                     ZStack {
@@ -82,6 +81,16 @@ struct StreakSaverApp: App {
                         .padding()
                     }
                     .accessibilityAddTraits(.isModal)
+                } else if store.pulling {
+                    // The scroll view already owns a spinner. Disabling it mid-pull
+                    // can leave the native refresh control stuck on screen.
+                    Color.black.opacity(0.3).ignoresSafeArea()
+                        .overlay(alignment: .bottom) {
+                            Button("Continue in background") { store.finishPull() }
+                                .buttonStyle(.borderedProminent)
+                                .padding(.bottom, 24)
+                        }
+                        .accessibilityAddTraits(.isModal)
                 }
             }
             .sheet(isPresented: $store.showEveningResults) {
@@ -100,6 +109,7 @@ struct StreakSaverApp: App {
             } message: { Text(store.notice ?? "") }
             .onChange(of: phase, initial: true) { _, phase in
                 if phase == .active { store.refresh() }
+                else if phase == .background { store.finishPull() }
             }
             .task(id: phase) {
                 guard phase == .active else { return }
@@ -221,7 +231,7 @@ struct TodayView: View {
             }.padding(20)
         }
         .background(Color(uiColor: .systemGroupedBackground))
-        .refreshable { Task { await store.checkActivity(refreshMessages: true) } }
+        .refreshable { await store.refreshFromPull() }
         .task {
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(90)) } catch { return }

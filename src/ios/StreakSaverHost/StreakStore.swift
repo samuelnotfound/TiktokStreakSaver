@@ -8,9 +8,9 @@ extension FriendConfig: Identifiable {
 final class FriendPhoto {
     let image: UIImage
     let id: String
-    let url: URL
+    let url: URL?
     let revision: Int
-    init(image: UIImage, id: String, url: URL, revision: Int) {
+    init(image: UIImage, id: String, url: URL?, revision: Int) {
         self.image = image
         self.id = id
         self.url = url
@@ -30,6 +30,33 @@ final class StreakStore: ObservableObject {
     @Published var eveningResult: StreakRunResult?
     var nextProfileCheck: [String: Date] = [:]
     @Published var foregroundCheck: String?
+    @Published private(set) var pulling = false
+    private var pullWaiter: CheckedContinuation<Void, Never>?
+    private var pullTask: Task<Void, Never>?
+
+    // Keep the native refresh control attached to the real operation. Pulling again
+    // after choosing Background rejoins the same work instead of queueing another scan.
+    func refreshFromPull() async {
+        guard signedIn, !pulling, loadingLabel == nil else { return }
+        await withCheckedContinuation { waiter in
+            pullWaiter = waiter
+            pulling = true
+            if pullTask == nil {
+                pullTask = Task {
+                    defer { pullTask = nil; finishPull() }
+                    await checkActivity(refreshMessages: true, silent: true)
+                }
+            }
+        }
+    }
+
+    func finishPull() {
+        guard let waiter = pullWaiter else { return }
+        pullWaiter = nil
+        pulling = false
+        waiter.resume()
+    }
+
     var firstLoad = true
     @Published private var startingRun = false
     var loadingLabel: String? {
@@ -62,11 +89,38 @@ final class StreakStore: ObservableObject {
         cache.totalCostLimit = 8 * 1024 * 1024
         return cache
     }()
+    let photoFiles = PhotoFiles(root: .applicationSupportDirectory)
+    let photoQueue = DispatchQueue(label: "StreakSaver.photos", qos: .userInitiated)
+
+    func savedPhoto(_ id: String) async -> UIImage? {
+        await withCheckedContinuation { result in
+            photoQueue.async { [photoFiles] in
+                let image = photoFiles.read(id).flatMap { UIImage(data: $0) }
+                result.resume(returning: image)
+            }
+        }
+    }
+
+    func forgetPhoto(_ id: String) {
+        friendPhotos.removeObject(forKey: id as NSString)
+        photoQueue.async { [photoFiles] in photoFiles.remove(id) }
+    }
+
     @Published var photoRevision = 0
     @Published var friends = SharedSettings.shared.getFriends()
     @Published var history = SharedSettings.shared.getRunHistory()
     @Published var signedIn = LoginSession.cookies != nil && !SharedSettings.shared.getBool(SharedConstants.authRequiredKey) {
-        didSet { if !signedIn { firstLoad = true; photoTask?.cancel(); nextProfileCheck.removeAll(); friendPhotos.removeAllObjects() } }
+        didSet {
+            if !signedIn {
+                firstLoad = true
+                finishPull()
+                photoTask?.cancel()
+                nextProfileCheck.removeAll()
+                photoRevision += 1
+                friendPhotos.removeAllObjects()
+                photoQueue.async { [photoFiles] in photoFiles.clear() }
+            }
+        }
     }
     @Published var message = SharedSettings.shared.getMessageText()
     @Published var randomize = SharedSettings.shared.getRandomizeMessages()

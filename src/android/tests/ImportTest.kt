@@ -34,6 +34,39 @@ private fun memory(): SharedPreferences {
 }
 
 fun main() {
+    val root = kotlin.io.path.createTempDirectory("streak-photos").toFile()
+    try {
+        val first = PhotoFiles(root)
+        val picture = byteArrayOf(42, 63)
+        first.write("12", picture)
+        val restarted = PhotoFiles(root)
+        check(restarted.read("12").contentEquals(picture))
+        check(restarted.read("13") == null)
+        restarted.write("12", byteArrayOf())
+        restarted.write("12", ByteArray(262145))
+        check(restarted.read("12").contentEquals(picture))
+        restarted.write("../outside", picture)
+        check(!java.io.File(root, "outside.jpg").exists())
+        restarted.write("12", byteArrayOf(5))
+        check(restarted.read("12").contentEquals(byteArrayOf(5)))
+        restarted.write("13", picture)
+        restarted.remove("12")
+        check(restarted.read("12") == null && restarted.read("13").contentEquals(picture))
+        restarted.clear()
+        check(PhotoFiles(root).read("13") == null)
+        println("Photo persistence, replacements, ID isolation, removal and sign-out passed.")
+    } finally {
+        root.deleteRecursively()
+    }
+    for ((days, rgb) in listOf(
+        3 to 0xff9500, 29 to 0xff9500, 30 to 0xff4b2b, 99 to 0xff4b2b,
+        100 to 0xff3d8b, 199 to 0xff3d8b, 200 to 0xa45cff, 299 to 0xa45cff,
+        300 to 0x2f9bff, 1000 to 0x2f9bff,
+    )) {
+        check(flameColor(days, false) == (0xff000000.toInt() or rgb))
+        check(flameColor(days, true) == 0xff8b8f96.toInt())
+    }
+    println("Flame color tiers and fading overrides passed.")
     val manualStore = Store(memory())
     val found = JSONObject().put("id", "1234").put("name", "Sam").put("username", "sam")
         .put("avatar", "https://example.test/face.jpg")

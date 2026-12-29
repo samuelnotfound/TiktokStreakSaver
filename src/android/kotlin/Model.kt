@@ -173,6 +173,17 @@ val JSONObject.live
     get() = !group && optInt("days") >= 3 && optLong("end") > now()
 val JSONObject.activeStreak
     get() = live && optLong("active") > now()
+
+// Only live streaks show a flame. Fading takes precedence over the day tier.
+fun flameColor(days: Int, fading: Boolean): Int = when {
+    fading -> 0xff8b8f96.toInt()
+    days >= 300 -> 0xff2f9bff.toInt()
+    days >= 200 -> 0xffa45cff.toInt()
+    days >= 100 -> 0xffff3d8b.toInt()
+    days >= 30 -> 0xffff4b2b.toInt()
+    else -> 0xffff9500.toInt()
+}
+
 fun isToday(value: Long, start: Long = midnight()) = value >= start && value < nextMidnight(start)
 
 val JSONObject.sent

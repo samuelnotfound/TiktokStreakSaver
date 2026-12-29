@@ -38,7 +38,7 @@ jobs:
         working-directory: src/ios
         run: |
           swiftc StreakEngine/StreakEngine/{SharedConstants,SharedSettings,AppGroupSupport,ChatSnapshot}.swift \
-            StreakSaverHost/StreakMerge.swift Tests/main.swift -o "$RUNNER_TEMP/check-import"
+            StreakSaverHost/StreakMerge.swift StreakSaverHost/PhotoFiles.swift Tests/main.swift -o "$RUNNER_TEMP/check-import"
           "$RUNNER_TEMP/check-import"
       - name: Prepare XcodeGen
         timeout-minutes: 3

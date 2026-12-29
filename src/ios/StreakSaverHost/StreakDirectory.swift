@@ -5,6 +5,7 @@ extension StreakStore {
     func remove(_ selected: FriendConfig) {
         guard !running, let friend = friends.first(where: { $0.id == selected.id }) else { return }
         if !friend.isGroup {
+            if let id = friend.tikTokID { forgetPhoto(id) }
             let key = friend.tikTokID ?? "handle_" + friend.username.lowercased()
             SharedSettings.shared.setBool("excluded_streak_" + key, true)
         }

@@ -1,5 +1,17 @@
 import Foundation
 
+// Only live streaks show a flame. Fading takes precedence over the day tier.
+func flameRGB(days: Int, fading: Bool) -> Int {
+    if fading { return 0x8b8f96 }
+    switch days {
+    case 300...: return 0x2f9bff
+    case 200...: return 0xa45cff
+    case 100...: return 0xff3d8b
+    case 30...: return 0xff4b2b
+    default: return 0xff9500
+    }
+}
+
 func nextActivityDay(after date: Date, calendar: Calendar = .current) -> Date {
     calendar.dateInterval(of: .day, for: date)?.end ?? date.addingTimeInterval(60)
 }

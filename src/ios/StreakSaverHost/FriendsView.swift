@@ -21,8 +21,10 @@ struct FriendLabel: View {
                 else { Text(name.prefix(1).uppercased()).font(.headline).foregroundStyle(Color.streak) }
             }.frame(width: 44, height: 44).clipShape(Circle())
                 .task(id: [friend.id, friend.tikTokID ?? "", friend.avatar ?? "", friend.username, String(store.photoRevision)]) {
+                    await loadPhoto()
+                }
+                .task(id: [friend.id, friend.username, String(store.photoRevision)]) {
                     await store.completeProfile(friend)
-                    if !Task.isCancelled { await loadPhoto() }
                 }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
@@ -43,7 +45,12 @@ struct FriendLabel: View {
             if friend.live, let a = friend.activity {
                 if !showUsername { Spacer(minLength: 4) }
                 HStack(spacing: 3) {
-                    Image(systemName: "flame.fill").foregroundStyle(friend.fading ? Color.gray : Color.orange)
+                    let rgb = flameRGB(days: a.days, fading: friend.fading)
+                    Image(systemName: "flame.fill")
+                        .foregroundStyle(Color(red: Double(rgb >> 16) / 255,
+                                               green: Double((rgb >> 8) & 255) / 255,
+                                               blue: Double(rgb & 255) / 255))
+                        .accessibilityLabel(friend.fading ? "Fading streak" : "Active streak")
                     Text(String(a.days)).font(.subheadline.bold()).monospacedDigit()
                 }.fixedSize()
             }
@@ -52,8 +59,20 @@ struct FriendLabel: View {
     @MainActor private func loadPhoto() async {
         guard !friend.isGroup, let id = friend.tikTokID, !id.isEmpty else { return }
         let key = id as NSString
-        guard let url = AccountProfile.photoURL(friend.avatar ?? "") else { return }
         let revision = store.photoRevision
+        @MainActor func stillCurrent() -> Bool {
+            !Task.isCancelled && store.signedIn && revision == store.photoRevision &&
+            store.friends.contains { $0.id == friend.id && $0.tikTokID == id && $0.avatar == friend.avatar }
+        }
+        if store.friendPhotos.object(forKey: key) == nil, let image = await store.savedPhoto(id) {
+            guard stillCurrent() else { return }
+            if store.friendPhotos.object(forKey: key) == nil {
+                let saved = FriendPhoto(image: image, id: id, url: nil, revision: revision)
+                store.friendPhotos.setObject(saved, forKey: key, cost: Int(image.size.width * image.size.height) * 4)
+                loaded = saved
+            }
+        }
+        guard stillCurrent(), let url = AccountProfile.photoURL(friend.avatar ?? "") else { return }
         if let cached = store.friendPhotos.object(forKey: key), cached.url == url, cached.revision == revision {
             loaded = cached
             return
@@ -67,7 +86,11 @@ struct FriendLabel: View {
                   bytes.count < 4_194_304, let photo = UIImage(data: bytes) else { continue }
             guard !Task.isCancelled, store.signedIn else { return }
             let thumbnail = photo.preparingThumbnail(of: CGSize(width: 144, height: 144)) ?? photo
-            guard revision == store.photoRevision else { return }
+            guard stillCurrent() else { return }
+            let files = store.photoFiles
+            store.photoQueue.async {
+                if let bytes = thumbnail.jpegData(compressionQuality: 0.88) { files.write(id, data: bytes) }
+            }
             let fresh = FriendPhoto(image: thumbnail, id: id, url: url, revision: revision)
             store.friendPhotos.setObject(fresh, forKey: key, cost: Int(thumbnail.size.width * thumbnail.size.height) * 4)
             loaded = fresh
@@ -116,7 +139,7 @@ struct FriendsView: View {
             }
         }
         .navigationTitle("Friends")
-        .refreshable { Task { await store.checkActivity(refreshMessages: true) } }
+        .refreshable { await store.refreshFromPull() }
         .onDisappear { removing = nil }
         .task {
             while !Task.isCancelled {

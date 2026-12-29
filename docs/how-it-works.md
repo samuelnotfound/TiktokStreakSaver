@@ -66,7 +66,9 @@ Automatic import normally waits six hours after a complete result. Partial profi
 
 ### Photos
 
-The [Android image cache](../src/android/kotlin/Surface.kt) keeps a previously decoded photo visible while a replacement downloads and shares work between views requesting the same image. The [iPhone store](../src/ios/StreakSaverHost/StreakStore.swift) keeps friend photos in memory by verified ID for the current login. Manual import updates the photo revision on iPhone. Both platforms can fall back to an initial when a usable image is unavailable.
+[Android](../src/android/kotlin/Surface.kt) and [iPhone](../src/ios/StreakSaverHost/FriendsView.swift) save a small picture on the device for each friend with a TikTok account ID. When the app reopens, it can show the saved picture while fetching a newer one. If a link expires, the last good picture stays visible. Removing a friend deletes their saved thumbnail. Signing out clears all saved thumbnails.
+
+Active flames use the day count from TikTok. They start orange and turn red at 30 days, pink at 100, purple at 200 and blue at 300. Fading flames stay gray at every tier.
 
 ## Reading flames and restore counts
 

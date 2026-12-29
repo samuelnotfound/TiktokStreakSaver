@@ -154,7 +154,11 @@ fun MainActivity.friends() {
             fun update(current: JSONObject) {
                 val live = current.live
                 icon.visibility = if (live) View.VISIBLE else View.GONE
-                if (live) icon.setColorFilter(if (current.activeStreak) orange else muted)
+                if (live) {
+                    val fading = !current.activeStreak
+                    icon.setColorFilter(flameColor(current.optInt("days"), fading))
+                    icon.contentDescription = if (fading) "Fading streak" else "Active streak"
+                }
                 days.showValue(if (live) current.optInt("days").toString() else "")
                 remaining.showValue(current.restoreLabel)
                 val done = current.todayAction
@@ -296,6 +300,7 @@ fun MainActivity.deleteChat(f: JSONObject) {
         else e.putBoolean("excluded_streak_handle_" + current.handle.lowercase(), true)
         e.apply()
     }
+    if (!current.group) forgetPhoto(current.peer)
     store.save(list.filterNot { it.id == f.id })
     draw()
 }
