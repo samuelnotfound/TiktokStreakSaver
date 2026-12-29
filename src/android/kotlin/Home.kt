@@ -23,8 +23,8 @@ fun MainActivity.home() {
         unknown.showValue(
             when {
                 Engine.busy || progress.unverified == 0 -> ""
-                progress.unverified == 1 -> "1 chat unverified"
-                else -> "${progress.unverified} chats unverified"
+                progress.unverified == 1 -> "1 chat hasn’t updated yet"
+                else -> "${progress.unverified} chats haven’t updated yet"
             }
         )
         status.showValue(Engine.progress.lineSequence().first())

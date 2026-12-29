@@ -18,23 +18,34 @@ extension StreakStore {
             saveFriends()
         }
         await importStreaks(force: force, includeRemoved: force, using: client)
+        var retryReader: NativeSender?
         for f in friends {
             guard !running, !Task.isCancelled, signedIn, LoginSession.cookies == session else { return }
-            if !force, !refreshMessages, readIssues[f.id] == nil, let date = f.activity?.checked,
-               Calendar.current.isDateInToday(date), Date().timeIntervalSince(date) < 90 { continue }
-            let match = await client.prepare(f, readOnly: true)
+            if !force, !refreshMessages, readIssues[f.id] == nil, let a = f.activity,
+               f.isGroup || a.dayChecked || a.bothWroteToday,
+               Calendar.current.isDateInToday(a.checked), Date().timeIntervalSince(a.checked) < 90 { continue }
+            var match = await client.prepare(f, readOnly: true)
+            // Try a fresh inbox once before publishing a transient lookup failure.
+            // Keep the pinned friend ID and drop only the saved chat address.
+            if f.retryActivity(after: match.status) {
+                guard !running, !Task.isCancelled, signedIn, LoginSession.cookies == session else { return }
+                if retryReader == nil { retryReader = NativeSender(cookies: session) }
+                var lookup = f
+                lookup.activity?.savedDM = nil
+                if let retryReader { match = await retryReader.prepare(lookup, readOnly: true) }
+            }
             guard !running, !Task.isCancelled, signedIn, LoginSession.cookies == session else { return }
             if match.status == "login" { signedIn = false; SharedSettings.shared.setBool(SharedConstants.authRequiredKey, true); return }
             guard let i = friends.firstIndex(where: { $0.id == f.id && $0.username == f.username && $0.displayName == f.displayName && $0.tikTokID == f.tikTokID }) else { continue }
             guard match.status == "ok", let snapshot = match.activity else {
-                readIssues[f.id] = failureMessage(match.status)
+                readIssues[f.id] = activityFailure(match.status)
                 if friends[i].discardInvalidDM(after: match.status) { saveFriends() }
                 continue
             }
             if !f.isGroup {
                 let matches = f.tikTokID.map { $0 == match.id } ?? (f.username.lowercased() == match.name.lowercased())
                 guard matches, let peer = Int64(match.id), peer > 0 else {
-                    readIssues[f.id] = failureMessage("account")
+                    readIssues[f.id] = failureMessage("mismatch")
                     continue
                 }
                 guard !friends.contains(where: { $0.id != f.id && !$0.isGroup &&

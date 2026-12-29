@@ -96,10 +96,19 @@ actor NativeSender {
     }
 }
 
+func activityFailure(_ code: String) -> String {
+    switch code {
+    case "account", "incomplete", "inbox", "unavailable", "partial":
+        return "Activity hasn’t updated yet."
+    default: return failureMessage(code)
+    }
+}
+
 func failureMessage(_ code: String) -> String {
     switch code {
     case "login": return "Sign in to TikTok again."
-    case "account": return "Could not verify the original account."
+    case "account": return "Couldn’t match this chat to the saved friend."
+    case "mismatch": return "This chat doesn’t match the saved friend."
     case "username": return "TikTok didn’t return a username."
     case "unavailable": return "Could not load the inbox. Try again."
     case "inbox": return "Only part of the inbox loaded."

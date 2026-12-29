@@ -623,6 +623,18 @@ impl Inbox {
         read_only: bool,
         owner: Option<i64>,
     ) -> Result<(Vec<MessageBody>, bool)> {
+        self.history_pages(c, midnight, read_only, owner, None)
+            .await
+    }
+
+    async fn history_pages(
+        &self,
+        c: &Chat,
+        midnight: i64,
+        read_only: bool,
+        owner: Option<i64>,
+        mut first: Option<MessagesInConversationResponseBody>,
+    ) -> Result<(Vec<MessageBody>, bool)> {
         let owner = owner.or(self.owner);
         // Never infer that the friend is silent from one side of a busy chat.
         // Keep positive evidence even when a subsequent page is unavailable.
@@ -630,19 +642,42 @@ impl Inbox {
         let mut anchor = 0;
         let mut seen = HashSet::from([0]);
         for index in 0..5 {
-            let mut result = self
-                .message_page(c, if index == 0 { 20 } else { 100 }, anchor)
-                .await;
+            let mut result = match first.take() {
+                Some(page) => Ok(page),
+                None => {
+                    self.message_page(c, if index == 0 { 20 } else { 100 }, anchor)
+                        .await
+                }
+            };
             if index == 0 && matches!(result, Err("network" | "incomplete")) {
                 tokio::time::sleep(Duration::from_millis(350)).await;
                 result = self.message_page(c, 20, anchor).await;
             }
-            let page = match result {
+            let mut page = match result {
                 Ok(page) => page,
                 Err("network" | "incomplete") if !rows.is_empty() => break,
                 Err(e) => return Err(e),
             };
             let empty = page.messages.is_empty();
+            // Never mark another conversation's page as a completed read.
+            if read_only && c.conversation_type == 1 && !empty {
+                let me = owner.ok_or("account")?;
+                // TikTok can list the same two participants in either order.
+                // The short ID and both participants must still match.
+                for row in &mut page.messages {
+                    if row.conversation_id != c.conversation_id
+                        && same_chat(&row.conversation_id, &c.conversation_id)
+                        && row.conversation_short_id == c.conversation_short_id
+                    {
+                        row.conversation_id.clone_from(&c.conversation_id);
+                    }
+                }
+                if Self::verified_short(&c.conversation_id, me, &page.messages)
+                    != Some(c.conversation_short_id)
+                {
+                    return Err("incomplete");
+                }
+            }
             rows.extend(page.messages);
             if !page.has_more {
                 return Ok((rows, !empty));
@@ -751,37 +786,59 @@ impl Inbox {
         let (key, recent) = preview
             .map(|(key, rows)| (key.as_str(), rows.as_slice()))
             .unwrap_or((id.as_str(), &[]));
-        if let Some(activity) = self.verified_activity(key, me, recent, midnight, false) {
-            return Ok(activity);
-        }
-        let short = if recent.is_empty() {
-            0
-        } else {
-            Self::verified_short(key, me, recent).ok_or("account")?
-        };
+        let preview = self.verified_activity(key, me, recent, midnight, false);
+        let short = Self::verified_short(key, me, recent).unwrap_or(0);
         let chat = Chat {
-            conversation_id: key.to_owned(),
+            conversation_id: if short > 0 {
+                key.to_owned()
+            } else {
+                id.clone()
+            },
             conversation_short_id: short,
             conversation_type: 1,
             ..Default::default()
         };
-        let page = self.read_messages(&chat, 100).await?;
-        let returned = page.messages.first().ok_or("incomplete")?;
+        // A one-sided preview is useful evidence, not a complete activity
+        // check. Look up the conversation and follow its history cursor.
+        let fallback = || preview.clone().ok_or("incomplete");
+        let page = match self.read_messages(&chat, 100).await {
+            Ok(page) => page,
+            Err("network" | "incomplete") if preview.is_some() => return fallback(),
+            Err(error) => return Err(error),
+        };
+        let Some(returned) = page.messages.first() else {
+            return fallback();
+        };
         if !same_chat(&id, &returned.conversation_id)
+            || returned.conversation_short_id <= 0
             || (short > 0 && short != returned.conversation_short_id)
         {
-            return Err("account");
+            return Err("incomplete");
         }
         let actual = Chat {
             conversation_id: returned.conversation_id.clone(),
             conversation_short_id: returned.conversation_short_id,
             ..chat
         };
-        let activity = self
-            .verified_activity(&actual.conversation_id, me, &page.messages, midnight, true)
-            .ok_or("incomplete")?;
-        let complete = !page.has_more
-            || crate::activity::day_known(&actual, &page.messages, Some(me), midnight);
+        let (mut rows, complete) = match self
+            .history_pages(&actual, midnight, true, Some(me), Some(page))
+            .await
+        {
+            Ok(history) => history,
+            Err("partial" | "network") if preview.is_some() => return fallback(),
+            Err(error) => return Err(error),
+        };
+        if preview.is_some()
+            && short == actual.conversation_short_id
+            && key == actual.conversation_id
+        {
+            rows.extend_from_slice(recent);
+        }
+        let Some(activity) =
+            self.verified_activity(&actual.conversation_id, me, &rows, midnight, true)
+        else {
+            return fallback();
+        };
         Ok(format!("{activity}||{}", u8::from(complete)))
     }
 
@@ -1389,6 +1446,55 @@ mod tests {
     }
 
     #[test]
+    fn reversed_pair_on_a_verified_history_page_does_not_lose_the_reply() {
+        let mut s = dm_session();
+        let reversed = MessageBody {
+            conversation_id: "0:1:22:11".into(),
+            ..reply()
+        };
+        s.api
+            .replies
+            .get_mut()
+            .unwrap()
+            .push_back((HISTORY, Ok(dm_page(vec![reversed]))));
+        let result = prepare_dm(&mut s, 1, &learn_dm());
+        assert!(result.starts_with("ok|22|friend|0|120|") && result.ends_with("|1"));
+        assert!(!s.ready && s.prepared.is_none());
+    }
+
+    #[test]
+    fn cached_read_discards_conflicting_history_and_rechecks_pinned_chat() {
+        for second_sender in [22, 33] {
+            let mut s = dm_session();
+            s.api.replies.get_mut().unwrap().extend([
+                (
+                    HISTORY,
+                    Ok(dm_page(vec![MessageBody {
+                        sender: 33,
+                        ..reply()
+                    }])),
+                ),
+                (INIT, Ok(batch(0, vec![target_dm()], vec![]))),
+                (
+                    HISTORY,
+                    Ok(dm_page(vec![MessageBody {
+                        sender: second_sender,
+                        ..reply()
+                    }])),
+                ),
+            ]);
+            let result = prepare_dm(&mut s, 1, &learn_dm());
+            if second_sender == 22 {
+                assert!(result.starts_with("ok|22|friend|0|120|") && result.ends_with("|1"));
+            } else {
+                assert_eq!(result, "incomplete");
+            }
+            assert!(s.prepared.is_none() && s.api.attempted.is_empty());
+            assert!(s.api.replies.lock().unwrap().is_empty());
+        }
+    }
+
+    #[test]
     fn direct_history_rejection_or_foreign_sender_never_prepares_a_send() {
         let saved = learn_dm();
         for (response, reason) in [
@@ -1433,6 +1539,10 @@ mod tests {
         assert_eq!(api.chats.len(), 1);
         assert_eq!(api.owner, Some(11));
         assert!(api.recent["0:1:11:22"][0].content.is_empty());
+        api.replies
+            .get_mut()
+            .unwrap()
+            .push_back((HISTORY, Err("network")));
         let snapshot = run(api.recover_activity("friend", "22", 100, "inbox")).unwrap();
         assert!(snapshot.starts_with("ok|22|friend|0|120|120|14|"));
         assert!(api.replies.lock().unwrap().is_empty());
@@ -1572,6 +1682,10 @@ mod tests {
         let mut api = sample_inbox();
         api.stats.as_mut().unwrap().records[0].chat = "0:1:22:11".into();
         api.recent.insert("0:1:11:22".into(), vec![reply()]);
+        api.replies
+            .get_mut()
+            .unwrap()
+            .push_back((HISTORY, Err("network")));
         let result = run(api.recover_activity("friend", "22", 100, "inbox")).unwrap();
         assert!(result.starts_with("ok|22|friend|0|120|"));
         assert_eq!(result.split('|').count(), 11);
@@ -1584,6 +1698,26 @@ mod tests {
             run(api.recover_activity("friend", "22", 100, "inbox")),
             Err("rejected")
         );
+    }
+
+    #[test]
+    fn one_sided_preview_follows_history_and_finds_outgoing_dm_on_next_page() {
+        let mut api = sample_inbox();
+        api.recent.insert("0:1:11:22".into(), vec![reply()]);
+        let mine = MessageBody {
+            sender: 11,
+            server_message_id: 41,
+            create_time: 105,
+            ..reply()
+        };
+        api.replies.get_mut().unwrap().extend([
+            (HISTORY, Ok(history_batch(vec![reply()], 47, true))),
+            (HISTORY, Ok(dm_page(vec![mine]))),
+        ]);
+        let result = run(api.recover_activity("friend", "22", 100, "inbox")).unwrap();
+        assert!(result.starts_with("ok|22|friend|105|120|120|") && result.ends_with("||1"));
+        assert_eq!(api.history_anchors.get_mut().unwrap().as_slice(), &[0, 47]);
+        assert!(api.attempted.is_empty());
     }
 
     #[test]
@@ -1643,7 +1777,7 @@ mod tests {
             output: Default::default(),
         };
         for read in [1, 0, 2] {
-            if read == 2 {
+            if read != 0 {
                 session
                     .api
                     .replies

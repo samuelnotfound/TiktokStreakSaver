@@ -1,9 +1,17 @@
 import Foundation
 
+extension Date {
+    var activityTime: String {
+        let time = formatted(date: .omitted, time: .shortened)
+        if Calendar.current.isDateInToday(self) { return time }
+        return formatted(.dateTime.month().day()) + " · " + time
+    }
+}
+
 extension FriendConfig {
     mutating func discardInvalidDM(after status: String) -> Bool {
         guard activity?.savedDM != nil,
-              ["rejected", "membership", "account", "ambiguous", "missing"].contains(status) else { return false }
+              ["rejected", "membership", "account", "mismatch", "ambiguous", "missing"].contains(status) else { return false }
         activity?.savedDM = nil
         return true
     }
@@ -19,6 +27,20 @@ extension FriendConfig {
     var detailStatus: String {
         if let activity { return activity.subtitle(group: isGroup, sentToday: sentToday) }
         return !isGroup && sentToday ? "Waiting for a reply" : ""
+    }
+    var lastOutgoing: Date? {
+        let last = max(lastMessageSent ?? .distantPast, activity?.mine ?? .distantPast)
+        return last.timeIntervalSince1970 > 0 ? last : nil
+    }
+    var replyToday: Date? {
+        guard !isGroup, let a = activity, a.restoreDeadline == nil,
+              Calendar.current.isDateInToday(a.theirs) else { return nil }
+        return a.theirs
+    }
+    func retryActivity(after status: String) -> Bool {
+        guard !isGroup else { return false }
+        if status == "account" { return tikTokID != nil }
+        return ["inbox", "unavailable", "network", "partial", "incomplete"].contains(status)
     }
     var live: Bool {
         guard !isGroup, let a = activity else { return false }
@@ -41,6 +63,11 @@ struct DailyProgress {
     let waiting: Int
     let unverified: Int
 
+    var pendingActivity: String? {
+        guard unverified > 0 else { return nil }
+        return unverified == 1 ? "1 chat hasn’t updated yet" : "\(unverified) chats haven’t updated yet"
+    }
+
     init(_ friends: [FriendConfig], issues: [String: String] = [:]) {
         let live = friends.filter(\.live)
         streaks = live.count
@@ -48,7 +75,7 @@ struct DailyProgress {
         waiting = live.filter { issues[$0.id] == nil && $0.activity?.waiting == true }.count
         unverified = live.filter { friend in
             guard let a = friend.activity else { return true }
-            return !(a.verifiedToday && Calendar.current.isDateInToday(a.theirs)) &&
+            return !a.bothWroteToday &&
                 (issues[friend.id] != nil || !a.dayChecked)
         }.count
     }
@@ -98,6 +125,7 @@ struct ChatSnapshot: Codable {
     var wroteToday: Bool { Calendar.current.isDateInToday(mine) }
     var activeToday: Bool { Calendar.current.isDateInToday(last) }
     var verifiedToday: Bool { verifiedMine.map { Calendar.current.isDateInToday($0) } ?? false }
+    var bothWroteToday: Bool { verifiedToday && Calendar.current.isDateInToday(theirs) }
     var dayChecked: Bool { completeDay == true && Calendar.current.isDateInToday(checked) }
     var waiting: Bool { verifiedToday && dayChecked && !Calendar.current.isDateInToday(theirs) }
     var restoreDeadline: Date? {
@@ -105,20 +133,21 @@ struct ChatSnapshot: Codable {
     }
     func subtitle(group: Bool, sentToday: Bool = false) -> String {
         if !group, let deadline = restoreDeadline {
-            return "Restore by " + deadline.formatted(date: .abbreviated, time: .shortened)
+            return "Restore by " + deadline.activityTime
         }
         if group {
             if activeToday || sentToday { return "Active today" }
         } else {
             if Calendar.current.isDateInToday(theirs) {
-                return "Replied " + theirs.formatted(date: .omitted, time: .shortened)
+                return "Replied " + theirs.activityTime
             }
             if sentToday || wroteToday { return "Waiting for a reply" }
         }
         guard checked.timeIntervalSince1970 > 0 else { return "" }
         if !Calendar.current.isDateInToday(checked) {
-            return "Last checked " + checked.formatted(date: .abbreviated, time: .shortened)
+            return "Last checked " + checked.activityTime
         }
+        if !group && !dayChecked { return "Activity hasn’t updated yet" }
         return group ? "Quiet at last check" : "No messages today"
     }
 }

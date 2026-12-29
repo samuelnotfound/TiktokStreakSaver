@@ -239,13 +239,11 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                         "network" -> "Couldn’t reach TikTok"
                         "missing" -> "Chat missing from inbox"
                         "username" -> "TikTok didn’t return a username"
-                        "unavailable" -> "Could not load the inbox. Try again."
-                        "inbox" -> "Only part of the inbox loaded"
+                        "unavailable", "inbox", "partial", "incomplete" -> "Activity hasn’t updated yet"
                         "membership" -> "TikTok didn’t confirm chat membership"
-                        "partial" -> "Only part of today’s chat loaded"
-                        "account",
+                        "account" -> "Couldn’t match this chat yet"
                         "ambiguous",
-                        "duplicate" -> "Check the linked account"
+                        "duplicate" -> "More than one chat matches this friend"
                         "rejected" -> "TikTok declined the chat request"
                         else -> "Chat didn’t load"
                     },

@@ -133,7 +133,7 @@ final class StreakStore: ObservableObject {
                 let readOnly = inspect || (evening && !f.isGroup)
                 let allowPartial = !inspect && !evening && !f.isGroup
                 var match = await client.prepare(f, readOnly: readOnly, allowPartial: allowPartial)
-                if readOnly && !f.isGroup && ["inbox", "unavailable", "network", "partial"].contains(match.status) {
+                if readOnly && f.retryActivity(after: match.status) {
                     guard !stop, !Task.isCancelled, LoginSession.cookies == cookies else { break }
                     if retryReader == nil {
                         let fresh = NativeSender(cookies: cookies)
@@ -142,7 +142,9 @@ final class StreakStore: ObservableObject {
                     }
                     guard !stop, !Task.isCancelled, LoginSession.cookies == cookies else { break }
                     if let retryReader {
-                        let retry = await retryReader.prepare(f, readOnly: true)
+                        var lookup = f
+                        lookup.activity?.savedDM = nil
+                        let retry = await retryReader.prepare(lookup, readOnly: true)
                         if !["inbox", "unavailable"].contains(retry.status) ||
                             !["network", "partial"].contains(match.status) { match = retry }
                     }
@@ -152,7 +154,7 @@ final class StreakStore: ObservableObject {
                 if status == "ok" && !f.isGroup {
                     let valid = f.tikTokID.map { $0 == match.id } ?? (f.username.lowercased() == match.name.lowercased())
                     let duplicate = friends.contains { $0.id != f.id && !$0.isGroup && ($0.tikTokID == match.id || $0.username.lowercased() == match.name.lowercased()) }
-                    if !valid || match.id.isEmpty { status = "account" }
+                    if !valid || match.id.isEmpty { status = "mismatch" }
                     else if duplicate { status = "duplicate" }
                 }
                 checked += 1
@@ -198,7 +200,7 @@ final class StreakStore: ObservableObject {
                 if inspect || (evening && !f.isGroup) {
                     failedChecks += 1
                     if status == "login" { signedIn = false; settings.setBool(SharedConstants.authRequiredKey, true) }
-                    let reason = failureMessage(status)
+                    let reason = activityFailure(status)
                     readIssues[f.id] = reason
                     reminders.append("\(f.target) · \(reason)")
                     if status == "login" { break }

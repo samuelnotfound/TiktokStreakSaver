@@ -116,8 +116,8 @@ struct TodayView: View {
                 Metric(label: "Sent today", count: "\(progress.sent)", icon: "paperplane.fill", color: .streak)
                 Metric(label: "Waiting", count: "\(progress.waiting)", icon: "clock", color: .secondary)
             }
-            if progress.unverified > 0 && !store.checking && !store.running {
-                Text("\(progress.unverified) \(progress.unverified == 1 ? "chat" : "chats") unverified")
+            if let pending = progress.pendingActivity, !store.checking, !store.running {
+                Text(pending)
                     .font(.caption).foregroundStyle(.secondary)
             }
             Button { showRuns = true } label: {

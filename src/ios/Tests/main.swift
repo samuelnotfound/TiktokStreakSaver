@@ -97,6 +97,23 @@ progressFriends[10].isGroup = true
 progressFriends[11].activity = nil
 let partialDay = DailyProgress(progressFriends, issues: [progressFriends[7].id: "network"])
 precondition(partialDay.streaks == 10 && partialDay.sent == 8 && partialDay.waiting == 0 && partialDay.unverified == 2)
+precondition(partialDay.pendingActivity == "2 chats haven’t updated yet" && daily.pendingActivity == nil)
+var activityFriend = FriendConfig(group: false)
+activityFriend.activity = ChatSnapshot(answered)
+activityFriend.lastMessageSent = .distantPast
+let shownTime = Date(timeIntervalSince1970: TimeInterval(now)!).formatted(date: .omitted, time: .shortened)
+precondition(activityFriend.replyToday?.activityTime == shownTime)
+precondition(activityFriend.lastOutgoing?.activityTime == shownTime)
+precondition(Calendar.current.date(byAdding: .day, value: -1, to: Date())!.activityTime.contains(" · "))
+precondition(!activityFriend.retryActivity(after: "account"))
+activityFriend.tikTokID = "12"
+precondition(activityFriend.retryActivity(after: "account"))
+for code in ["login", "membership", "mismatch", "rejected", "duplicate", "ambiguous"] {
+    precondition(!activityFriend.retryActivity(after: code))
+}
+activityFriend.isGroup = true
+precondition(!activityFriend.retryActivity(after: "account") && activityFriend.replyToday == nil)
+print("Activity times match and read retries respect identity and membership.")
 print("Progress counts verified TikTok sends once and excludes uncertain replies.")
 precondition(ChatSnapshot(answered)!.subtitle(group: false).hasPrefix("Replied "))
 print("Waiting, replied, group and missing streak data checks passed.")

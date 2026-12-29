@@ -54,6 +54,7 @@ fun main() {
     check(readOnlyCheck(READ, true) && readOnlyCheck(IMPORT, false))
     for (mode in listOf(READ, IMPORT, CHECK)) {
         check(retryPrivateRead(mode, false, "inbox"))
+        check(retryPrivateRead(mode, false, "incomplete"))
         check(!retryPrivateRead(mode, true, "inbox"))
         for (reason in
             listOf("ok", "login", "rejected", "membership", "account", "ambiguous")) check(
@@ -170,6 +171,11 @@ fun main() {
     check(group.put("remaining", 2).restoreLabel.isEmpty())
     fun label() = chat.subtitle({ "1:44 AM" }, { "Yesterday" })
     check(label().isEmpty())
+    chat.put("checked", now())
+    check(label() == "Activity hasn’t updated yet")
+    chat.put("completeDay", true)
+    check(label() == "No messages today")
+    chat.remove("checked")
     chat.put("readIssue", "Chat missing from inbox")
     check(label() == "Chat missing from inbox")
     chat.put("mine", now())

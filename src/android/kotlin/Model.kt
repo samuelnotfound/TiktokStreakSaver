@@ -22,7 +22,7 @@ fun readOnlyCheck(mode: String, group: Boolean) =
 fun retryPrivateRead(mode: String, group: Boolean, reason: String) =
     !group &&
         readOnlyCheck(mode, group) &&
-        reason in setOf("inbox", "unavailable", "network", "partial")
+        reason in setOf("inbox", "unavailable", "network", "partial", "incomplete")
 
 fun now() = System.currentTimeMillis() / 1000
 
@@ -209,6 +209,7 @@ fun JSONObject.subtitle(clock: (Long) -> String, stamp: (Long) -> String): Strin
     val checked = optLong("checked")
     if (checked == 0L) return str("readIssue")
     if (checked < today) return "Last checked " + stamp(checked)
+    if (!group && !optBoolean("completeDay")) return "Activity hasn’t updated yet"
     return if (group) "Quiet at last check" else "No messages today"
 }
 

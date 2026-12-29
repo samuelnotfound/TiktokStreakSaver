@@ -139,6 +139,11 @@ impl Inbox {
                 || m.conversation_type != 1
                 || ((1..1000).contains(&m.message_type) && m.sender != me && m.sender != peer)
         }) {
+            // A stale lookup hint is not an account change. For display only,
+            // discard this response and resolve the pinned ID from the inbox.
+            if read_only {
+                return Ok(None);
+            }
             return Err("account");
         }
         if rows
@@ -148,7 +153,12 @@ impl Inbox {
             return Ok(None);
         }
         self.owner = Some(me);
-        self.include_recent(&chat, &mut rows)?;
+        if let Err(error) = self.include_recent(&chat, &mut rows) {
+            if read_only {
+                return Ok(None);
+            }
+            return Err(error);
+        }
         let handle = self
             .handles
             .get(&peer)

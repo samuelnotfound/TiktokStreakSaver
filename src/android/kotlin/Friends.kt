@@ -334,7 +334,16 @@ fun MainActivity.editChat(original: JSONObject?, group: Boolean) {
                 if (prior.isNotBlank()) note("Previously @$prior")
                 val status = original.subtitle({ clock(it) }, { stamp(it) })
                 val issue = original.str("readIssue")
-                if (
+                fun activityRow(title: String, time: Long) {
+                    put(box(true).apply {
+                        put(label(title, 15), 1f)
+                        put(label(stamp(time), 15, muted), gap = 8)
+                    }, gap = 8)
+                }
+                val reply = original.optLong("theirs")
+                if (!group && reply >= midnight() && !original.restorable) {
+                    activityRow("Replied", reply)
+                } else if (
                     status.isNotBlank() &&
                         status != issue &&
                         (issue.isBlank() ||
@@ -344,13 +353,13 @@ fun MainActivity.editChat(original: JSONObject?, group: Boolean) {
                 ) {
                     line(status, 15, muted, gap = 5)
                 }
+                val last = original.optLong("mine")
+                if (last > 0) activityRow("Last message", last)
                 if (issue.isNotBlank()) note(issue)
             }
             if (!pinned) put(input)
             if (!group && original != null) put(name)
             if (original != null || group) option("Include in daily runs", include) { include = it }
-            val last = original?.optLong("mine") ?: 0L
-            if (last > 0) note("Last message " + stamp(last))
         }
     val dlg =
         alert()

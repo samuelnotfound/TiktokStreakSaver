@@ -193,17 +193,19 @@ private struct EditFriend: View {
                          (friend.tikTokID == nil ? "Enter a unique TikTok username from an existing conversation." :
                          "This friend is linked by account ID. A username change will follow the same account."))
                 }
-                if let saved, !saved.detailStatus.isEmpty || store.readIssues[saved.id] != nil || saved.lastMessageSent != nil {
+                if let saved, !saved.detailStatus.isEmpty || store.readIssues[saved.id] != nil || saved.lastOutgoing != nil {
                     Section("Activity") {
                         let issue = store.readIssues[saved.id]
                         let status = saved.detailStatus
-                        if !status.isEmpty && (issue == nil || saved.sentToday || saved.activity?.activeToday == true || saved.activity?.restoreDeadline != nil) {
+                        if let reply = saved.replyToday {
+                            LabeledContent("Replied", value: reply.activityTime)
+                        } else if !status.isEmpty && (issue == nil || saved.sentToday || saved.activity?.activeToday == true || saved.activity?.restoreDeadline != nil) {
                             Text(status)
                         }
-                        if let issue { Text(issue).foregroundStyle(.secondary) }
-                        if let last = saved.lastMessageSent {
-                            LabeledContent("Last message") { Text(last, format: .dateTime.month().day().hour().minute()) }
+                        if let last = saved.lastOutgoing {
+                            LabeledContent("Last message", value: last.activityTime)
                         }
+                        if let issue { Text(issue).font(.footnote).foregroundStyle(.secondary) }
                         if !saved.isGroup, saved.activity?.restoreDeadline != nil,
                            (saved.activity?.remaining ?? 0) > 0, saved.tikTokID != nil {
                             Button("Restore streak") { restoring = true }
