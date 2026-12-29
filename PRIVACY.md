@@ -6,7 +6,7 @@ Streak Saver is an unofficial, open-source app for Android and iOS. It has no de
 
 ## On your device
 
-Streak Saver stores your TikTok session cookies, account details, chat names, usernames, account IDs, profile pictures or their URLs, streak status, reply timestamps, schedules, messages and run results in private app storage. It remembers removed friends to keep them out of automatic imports. It also records pending sends and restore attempts to prevent repeats. On iOS the app and widget share data through an App Group when available.
+Streak Saver stores your TikTok session cookies, account details, chat names, usernames, account and conversation IDs, profile pictures or their URLs, streak status, reply timestamps, schedules, messages and run results in private app storage. It remembers removed friends to keep them out of automatic imports. It also records pending sends and restore attempts to prevent repeats. On iOS the app and widget share data through an App Group when available.
 
 ## Network connections
 

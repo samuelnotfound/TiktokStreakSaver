@@ -59,7 +59,7 @@ class MainActivity : Surface() {
                     lastDay = midnight()
                     draw()
                 }
-                if (tab == 1 && now() - lastCheck >= 90) refresh()
+                if (tab in 0..1 && now() - lastCheck >= 90) refresh()
                 root.postDelayed(this, 30000)
             }
         }
@@ -136,7 +136,7 @@ class MainActivity : Surface() {
         closeHistory.isEnabled = false
         tab = index
         draw(false)
-        if (index == 1) refresh()
+        if (index in 0..1) refresh()
     }
 
     private fun welcome() {

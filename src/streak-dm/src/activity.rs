@@ -73,6 +73,46 @@ pub fn usable_page(
         || (read_only && observed_today(chat, rows, owner, midnight))
 }
 
+pub fn day_known(chat: &Chat, rows: &[MessageBody], owner: Option<i64>, midnight: i64) -> bool {
+    let Some(ids) = crate::inbox::private_ids(&chat.conversation_id) else {
+        return false;
+    };
+    let Some(me) = owner.filter(|id| ids.contains(id)) else {
+        return false;
+    };
+    let (mut mine, mut theirs) = (false, false);
+    for row in rows {
+        if row.conversation_id != chat.conversation_id
+            || row.conversation_type != 1
+            || row.conversation_short_id != chat.conversation_short_id
+            || row.server_message_id <= 0
+            || row.status != 0
+            || !ids.contains(&row.sender)
+            || !(1..1000).contains(&row.message_type)
+            || row.create_time <= 0
+        {
+            continue;
+        }
+        let t = if row.create_time > 100_000_000_000 {
+            row.create_time / 1000
+        } else {
+            row.create_time
+        };
+        if t < midnight {
+            return true;
+        }
+        if t >= midnight + 26 * 3600 {
+            continue;
+        }
+        if row.sender == me {
+            mine = true;
+        } else {
+            theirs = true;
+        }
+    }
+    mine && theirs
+}
+
 pub fn observed_today(
     chat: &Chat,
     rows: &[MessageBody],
@@ -112,11 +152,16 @@ pub fn summary(
     let mut mine = 0;
     let mut theirs = 0;
     let mut last = 0;
+    let members = crate::inbox::private_ids(&chat.conversation_id);
     for row in rows {
         if row.conversation_id != chat.conversation_id
             || row.conversation_short_id != chat.conversation_short_id
             || row.conversation_type != chat.conversation_type
             || row.sender <= 0
+            || (chat.conversation_type == 1
+                && !members.is_some_and(|ids| {
+                    ids.contains(&row.sender) && owner.is_some_and(|me| ids.contains(&me))
+                }))
             || row.server_message_id <= 0
             || row.status != 0
             || !(1..1000).contains(&row.message_type)
@@ -301,6 +346,11 @@ mod tests {
         rows.push(MessageBody {
             conversation_short_id: 4,
             create_time: 1_800_000_004,
+            ..m.clone()
+        });
+        rows.push(MessageBody {
+            sender: 33,
+            create_time: 1_800_000_006,
             ..m.clone()
         });
         rows.push(MessageBody {

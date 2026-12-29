@@ -85,11 +85,13 @@ Friends shows the restore count under each name when TikTok supplies it. A missi
 
 ## Inbox and message history
 
-[The inbox client](../src/streak-dm/src/inbox.rs) first finds the conversation, then reads recent messages inside it. These steps have separate failure modes.
+Once the inbox confirms membership in a private chat, the app saves its conversation ID, short ID and inbox type with that friend. A local verification tag ties those IDs to the current login and the friend's TikTok ID. A new login requires a fresh lookup.
+
+On later checks and sends, [the Rust client](../src/streak-dm/src/direct.rs) requests that chat’s recent messages directly. It checks the conversation IDs, chat type and participants against the response. Empty history, a changed short ID or an interrupted read triggers inbox discovery. A rejected request, expired login or conflicting sender stops the attempt. Groups and restores still require a current inbox membership check.
 
 ### Resolving the conversation
 
-The client starts at the first inbox page and follows the cursor TikTok returns. It allows up to 100 pages within a 20-second loading window. A network failure, incomplete response or repeated cursor can trigger one retry after 350 milliseconds. The client keeps usable rows from earlier pages and removes duplicates.
+During discovery, [the inbox client](../src/streak-dm/src/inbox.rs) follows the 64-bit `next_cursor` while `has_more` is true. The separate `per_user_cursor` tracks user synchronization. The client allows up to 100 pages within a 20-second loading window. A network failure, incomplete response or repeated cursor can trigger one retry after 350 milliseconds. The client keeps usable rows from earlier pages and removes duplicates.
 
 If a selected chat is missing from a partial inbox, the client resumes at the interrupted page. A looping cursor restarts pagination from the first page. This extra pass has a ten-second budget and is shared across recipients. Earlier chats remain available. Groups require the complete list because a second group with the same name might be on a later page.
 
@@ -99,7 +101,7 @@ For a linked friend, the client searches for the saved ID paired with the signed
 
 The phone passes the start of the local day to Rust. The client requests 20 recent messages. When TikTok indicates older messages exist, the client needs evidence that the page reaches before midnight or that there is enough activity to skip sending. In a private chat, a message from the friend alone cannot rule out an earlier outgoing message.
 
-A partial history read gets one retry with up to 100 messages. A network or incomplete-response error gets one retry at the original size. If the history is still incomplete, a manual or scheduled private send can continue for a verified friend. A message sent outside the app can be missed and duplicated. Groups also require a nonempty, consistent chat history before they can be classified as quiet.
+For busy private chats, Rust follows the message history cursor for up to four more pages of 100 messages each. It can stop once it sees both people wrote today, reaches yesterday or runs out of messages. A repeated cursor ends the search. When a later page fails, verified messages from earlier pages still count. If history is incomplete, a manual or scheduled private send can continue for a verified friend. A message sent outside the app can be missed and duplicated. Groups require a nonempty, consistent chat history before they can be classified as quiet.
 
 The activity summary checks the conversation ID, short ID, chat type, sender, server message ID, status and message type. It normalizes timestamps to seconds and keeps the latest outgoing, incoming and overall times. A later partial read cannot move those stored times backwards.
 
@@ -136,7 +138,7 @@ The [Android engine](../src/android/kotlin/Engine.kt) and [iPhone store](../src/
 | **Unconfirmed** | The app submitted a request but could not verify the receipt or find the message. | Keeps the pending markers. Check the conversation in TikTok. |
 | **On hold** | A previous attempt is still unresolved today. | Skips resubmission. A later read can establish that an outgoing message exists. |
 
-**Home** shows the total number of live streaks and how many are fading. A fading streak counts toward both numbers. Messages sent directly in TikTok may take time to appear in the inbox, so Home does not estimate how many friends still need a message. **Last run** shows the results of a single run. Both apps retain up to 50 run records. Pending markers are local to each installation, so two phones cannot coordinate simultaneous runs.
+**Home** counts each live private streak once, including fading streaks. **Sent today** counts streaks where TikTok confirmed an outgoing message since local midnight, including DMs sent outside Streak Saver. **Waiting** counts those with no incoming message today after a complete check. A failed or partial check can leave a chat unverified without erasing a confirmed send. **Last run** shows the results of a single run. Both apps retain up to 50 run records. Pending markers are local to each installation, so two phones cannot coordinate simultaneous runs.
 
 ## Restoring a streak
 
@@ -174,7 +176,7 @@ TikTok decides whether to grant the restore. Group chats are excluded. A success
 
 [Shortcuts](../src/ios/SharedAppIntents/MaintainStreakShortcutIntent.swift) opens the app for **Maintain TikTok Streaks** or **Check Streak Replies**. The first invokes the scheduled daily run. The second invokes the evening check. A locked device or an interrupted foreground session can prevent completion. See [iPhone scheduling](ios-limitations.md).
 
-The [widget](../src/ios/StreakSaverExtension/StreakSaverExtension/StreakWidget.swift) shows the same streak and fading counts as Home. It offers **Send now** only when Home has an eligible recipient. It requests another timeline at the earlier of local midnight and 30 minutes from now. The system chooses the actual refresh time. A [widget send request](../src/ios/SharedAppIntents/MaintainStreakIntent.swift) opens the host app to do the work. Incompatible signing or App Group settings can leave the widget without the app’s data.
+The [widget](../src/ios/StreakSaverExtension/StreakSaverExtension/StreakWidget.swift) shows the streak and fading counts. It offers **Send now** only when Home has an eligible recipient. It requests another timeline at the earlier of local midnight and 30 minutes from now. The system chooses the actual refresh time. A [widget send request](../src/ios/SharedAppIntents/MaintainStreakIntent.swift) opens the host app to do the work. Incompatible signing or App Group settings can leave the widget without the app’s data.
 
 ## Troubleshooting
 

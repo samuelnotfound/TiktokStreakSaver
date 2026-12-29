@@ -1,6 +1,13 @@
 import Foundation
 
 extension FriendConfig {
+    mutating func discardInvalidDM(after status: String) -> Bool {
+        guard activity?.savedDM != nil,
+              ["rejected", "membership", "account", "ambiguous", "missing"].contains(status) else { return false }
+        activity?.savedDM = nil
+        return true
+    }
+
     var listName: String {
         if !displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return displayName }
         return isGroup ? username : "TikTok friend"
@@ -28,7 +35,29 @@ extension FriendConfig {
     }
 }
 
+struct DailyProgress {
+    let streaks: Int
+    let sent: Int
+    let waiting: Int
+    let unverified: Int
+
+    init(_ friends: [FriendConfig], issues: [String: String] = [:]) {
+        let live = friends.filter(\.live)
+        streaks = live.count
+        sent = live.filter { $0.activity?.verifiedToday == true }.count
+        waiting = live.filter { issues[$0.id] == nil && $0.activity?.waiting == true }.count
+        unverified = live.filter { friend in
+            guard let a = friend.activity else { return true }
+            return !(a.verifiedToday && Calendar.current.isDateInToday(a.theirs)) &&
+                (issues[friend.id] != nil || !a.dayChecked)
+        }.count
+    }
+}
+
 struct ChatSnapshot: Codable {
+    var savedDM: String?
+    var verifiedMine: Date?
+    var completeDay: Bool?
     var mine: Date
     let theirs: Date
     var last: Date
@@ -40,9 +69,13 @@ struct ChatSnapshot: Codable {
     let checked: Date
 
     init?(_ fields: [String], previous: ChatSnapshot? = nil) {
-        let values = fields.dropFirst(3).compactMap { Int64($0) }
+        guard (11...13).contains(fields.count) else { return nil }
+        savedDM = fields.count >= 12 && !fields[11].isEmpty ? fields[11] : previous?.savedDM
+        completeDay = fields.count == 13 && fields[12] == "1"
+        let values = fields[3..<11].compactMap { Int64($0) }
         guard values.count == 8 else { return nil }
         func date(_ index: Int) -> Date { Date(timeIntervalSince1970: TimeInterval(values[index])) }
+        verifiedMine = max(date(0), previous?.verifiedMine ?? .distantPast)
         mine = max(date(0), previous?.mine ?? .distantPast)
         theirs = max(date(1), previous?.theirs ?? .distantPast)
         last = max(date(2), previous?.last ?? .distantPast)
@@ -64,7 +97,9 @@ struct ChatSnapshot: Codable {
     }
     var wroteToday: Bool { Calendar.current.isDateInToday(mine) }
     var activeToday: Bool { Calendar.current.isDateInToday(last) }
-    var waiting: Bool { wroteToday && !Calendar.current.isDateInToday(theirs) }
+    var verifiedToday: Bool { verifiedMine.map { Calendar.current.isDateInToday($0) } ?? false }
+    var dayChecked: Bool { completeDay == true && Calendar.current.isDateInToday(checked) }
+    var waiting: Bool { verifiedToday && dayChecked && !Calendar.current.isDateInToday(theirs) }
     var restoreDeadline: Date? {
         days >= 3 && ended.timeIntervalSince1970 > 0 && ended <= Date() && restoreUntil > Date() ? restoreUntil : nil
     }

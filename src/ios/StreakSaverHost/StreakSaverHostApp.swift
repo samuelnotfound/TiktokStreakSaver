@@ -108,11 +108,17 @@ struct TodayView: View {
         return due.isEmpty ? "See who got it" : "Send now"
     }
     private var card: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        let progress = DailyProgress(store.friends, issues: store.readIssues)
+        return VStack(alignment: .leading, spacing: 18) {
             Text("Daily Automation Progress").font(.headline)
             HStack {
-                Metric(label: "Streaks", count: "\(store.friends.filter(\.live).count)", icon: "flame.fill", color: .orange)
-                Metric(label: "Fading", count: "\(store.friends.filter(\.fading).count)", icon: "flame.fill", color: .gray)
+                Metric(label: "Streaks", count: "\(progress.streaks)", icon: "flame.fill", color: .orange)
+                Metric(label: "Sent today", count: "\(progress.sent)", icon: "paperplane.fill", color: .streak)
+                Metric(label: "Waiting", count: "\(progress.waiting)", icon: "clock", color: .secondary)
+            }
+            if progress.unverified > 0 && !store.checking && !store.running {
+                Text("\(progress.unverified) \(progress.unverified == 1 ? "chat" : "chats") unverified")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Button { showRuns = true } label: {
                 HStack(spacing: 6) {
@@ -156,6 +162,13 @@ struct TodayView: View {
             }.padding(20)
         }
         .background(Color(uiColor: .systemGroupedBackground))
+        .refreshable { await store.checkActivity(refreshMessages: true) }
+        .task {
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(90)) } catch { return }
+                await store.checkActivity()
+            }
+        }
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(isPresented: $showRuns) { HistoryView() }
         .sheet(isPresented: $selection) { RecipientPicker() }

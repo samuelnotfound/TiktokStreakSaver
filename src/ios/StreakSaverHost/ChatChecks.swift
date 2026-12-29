@@ -2,7 +2,7 @@ import Foundation
 import WidgetKit
 
 extension StreakStore {
-    func checkActivity(force: Bool = false) async {
+    func checkActivity(force: Bool = false, refreshMessages: Bool = false) async {
         guard signedIn, !running, !checking else { return }
         checking = true
         defer { checking = false }
@@ -20,16 +20,30 @@ extension StreakStore {
         await importStreaks(force: force, includeRemoved: force, using: client)
         for f in friends {
             guard !running, !Task.isCancelled, signedIn, LoginSession.cookies == session else { return }
-            if !force, let date = f.activity?.checked, Date().timeIntervalSince(date) < 90 { continue }
+            if !force, !refreshMessages, readIssues[f.id] == nil, let date = f.activity?.checked,
+               Calendar.current.isDateInToday(date), Date().timeIntervalSince(date) < 90 { continue }
             let match = await client.prepare(f, readOnly: true)
             guard !running, !Task.isCancelled, signedIn, LoginSession.cookies == session else { return }
             if match.status == "login" { signedIn = false; SharedSettings.shared.setBool(SharedConstants.authRequiredKey, true); return }
             guard let i = friends.firstIndex(where: { $0.id == f.id && $0.username == f.username && $0.displayName == f.displayName && $0.tikTokID == f.tikTokID }) else { continue }
             guard match.status == "ok", let snapshot = match.activity else {
                 readIssues[f.id] = failureMessage(match.status)
+                if friends[i].discardInvalidDM(after: match.status) { saveFriends() }
                 continue
             }
-            if !f.isGroup && f.tikTokID != nil && f.tikTokID != match.id { continue }
+            if !f.isGroup {
+                let matches = f.tikTokID.map { $0 == match.id } ?? (f.username.lowercased() == match.name.lowercased())
+                guard matches, let peer = Int64(match.id), peer > 0 else {
+                    readIssues[f.id] = failureMessage("account")
+                    continue
+                }
+                guard !friends.contains(where: { $0.id != f.id && !$0.isGroup &&
+                    ($0.tikTokID == match.id || $0.username.lowercased() == match.name.lowercased()) }) else {
+                    readIssues[f.id] = failureMessage("duplicate")
+                    continue
+                }
+                if snapshot.savedDM != nil { friends[i].tikTokID = match.id }
+            }
             readIssues.removeValue(forKey: f.id)
             friends[i].activity = snapshot
             if snapshot.wroteToday { friends[i].lastMessageSent = snapshot.mine }
@@ -61,6 +75,7 @@ extension StreakStore {
         notice = await attemptRestore(friend, snapshot: snapshot, client: client)
         if let fresh = await client.prepare(friend).activity, let i = friends.firstIndex(where: { $0.id == friend.id }) {
             friends[i].activity = fresh
+            readIssues.removeValue(forKey: friend.id)
             saveFriends()
         }
     }

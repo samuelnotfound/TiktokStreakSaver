@@ -120,7 +120,7 @@ final class StreakStore: ObservableObject {
         var results: [FriendMessageResult] = []
         var reminders: [String] = []
         var checked = 0
-        var checkFailed = false
+        var failedChecks = 0
         for var f in queue {
             guard !stop, !Task.isCancelled, LoginSession.cookies == cookies else { break }
             progress = "\(checked + 1) of \(queue.count) · \(f.target)"
@@ -141,7 +141,11 @@ final class StreakStore: ObservableObject {
                         retryReader = fresh
                     }
                     guard !stop, !Task.isCancelled, LoginSession.cookies == cookies else { break }
-                    if let retryReader { match = await retryReader.prepare(f, readOnly: true) }
+                    if let retryReader {
+                        let retry = await retryReader.prepare(f, readOnly: true)
+                        if !["inbox", "unavailable"].contains(retry.status) ||
+                            !["network", "partial"].contains(match.status) { match = retry }
+                    }
                 }
                 guard !stop, !Task.isCancelled, LoginSession.cookies == cookies else { break }
                 status = match.status
@@ -160,6 +164,11 @@ final class StreakStore: ObservableObject {
                     guard !stop, !Task.isCancelled, LoginSession.cookies == cookies else { break }
                     status = match.status
                 }
+                if f.discardInvalidDM(after: status),
+                   let i = friends.firstIndex(where: { $0.id == f.id && $0.tikTokID == f.tikTokID }) {
+                    friends[i].activity?.savedDM = nil
+                    saveFriends()
+                }
                 if status == "ok", let snapshot = match.activity {
                     // The row ID changes after deleting and re-importing a friend.
                     holds.append(f.isGroup ? "pending_group_" + f.displayName.lowercased() : "pending_peer_" + match.id)
@@ -168,6 +177,8 @@ final class StreakStore: ObservableObject {
                         return Calendar.current.isDateInToday(Date(timeIntervalSince1970: time))
                     }
                     f.activity = snapshot
+                    if !f.isGroup && snapshot.savedDM != nil { f.tikTokID = match.id }
+                    readIssues.removeValue(forKey: f.id)
                     if snapshot.wroteToday {
                         f.lastMessageSent = snapshot.mine
                         holds.forEach { settings.setString($0, "") }
@@ -185,9 +196,12 @@ final class StreakStore: ObservableObject {
                     if pending { status = "unconfirmed" }
                 }
                 if inspect || (evening && !f.isGroup) {
-                    checkFailed = true
+                    failedChecks += 1
                     if status == "login" { signedIn = false; settings.setBool(SharedConstants.authRequiredKey, true) }
-                    reminders.append("Could not check \(f.target)")
+                    let reason = failureMessage(status)
+                    readIssues[f.id] = reason
+                    reminders.append("\(f.target) · \(reason)")
+                    if status == "login" { break }
                     continue
                 }
                 if status == "ok" {
@@ -210,9 +224,11 @@ final class StreakStore: ObservableObject {
             let outcome = DeliveryOutcome(status: status, submitted: submitted)
             let ok = outcome == .confirmed
             if ok {
-                f.lastMessageSent = Date()
-                f.activity?.mine = Date()
-                f.activity?.last = Date()
+                let confirmed = Date()
+                f.lastMessageSent = confirmed
+                f.activity?.mine = confirmed
+                f.activity?.verifiedMine = confirmed
+                f.activity?.last = confirmed
                 f.successCount += 1
                 f.consecutiveFailures = 0
             } else {
@@ -238,8 +254,9 @@ final class StreakStore: ObservableObject {
             return
         }
         let count = results.filter(\.success).count
-        let success = count == results.count && checked == queue.count && !stop && !checkFailed
-        progress = results.isEmpty ? "Checked \(checked) chats" : DeliveryOutcome.summary(results.compactMap(\.outcome))
+        let success = count == results.count && checked == queue.count && !stop && failedChecks == 0
+        let checkSummary = failedChecks == 0 ? "Checked \(checked) chats" : "Checked \(checked - failedChecks) of \(checked) chats"
+        progress = results.isEmpty ? checkSummary : DeliveryOutcome.summary(results.compactMap(\.outcome))
         if !results.isEmpty && results.allSatisfy({ $0.errorMessage == failureMessage("inbox") }) {
             progress += ". " + failureMessage("inbox")
         }

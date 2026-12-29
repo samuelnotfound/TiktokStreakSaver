@@ -85,6 +85,11 @@ val JSONObject.id
     get() = str("Id")
 val JSONObject.peer
     get() = str("TikTokId")
+
+fun JSONObject.discardInvalidDm(status: String): Boolean =
+    status in setOf("rejected", "membership", "account", "ambiguous", "missing") &&
+        remove("SavedDm") != null
+
 val JSONObject.handle
     get() = str("Username")
 // Public profile data is cosmetic. Only a verified conversation or streak links a peer.
@@ -152,6 +157,31 @@ val JSONObject.activeStreak
     get() = live && optLong("active") > now()
 val JSONObject.sent
     get() = optLong("mine") >= midnight()
+
+data class DailyProgress(val streaks: Int, val sent: Int, val waiting: Int, val unverified: Int)
+
+fun dailyProgress(rows: List<JSONObject>): DailyProgress {
+    val start = midnight()
+    val tomorrow = Calendar.getInstance().apply {
+        timeInMillis = start * 1000
+        add(Calendar.DATE, 1)
+    }.timeInMillis / 1000
+    val live = rows.filter { it.live }
+    var sent = 0
+    var waiting = 0
+    var unverified = 0
+    for (row in live) {
+        val wrote = row.optLong("verifiedMine") in start until tomorrow
+        val replied = row.optLong("theirs") in start until tomorrow
+        val checked = row.optBoolean("completeDay") && row.optLong("checked") in start until tomorrow &&
+            row.str("readIssue").isEmpty()
+        if (wrote) sent++
+        if (wrote && !replied && checked) waiting++
+        if (!checked && !(wrote && replied)) unverified++
+    }
+    return DailyProgress(live.size, sent, waiting, unverified)
+}
+
 // Hide yellow streaks from manual sends. Scheduled runs still check daily activity.
 val JSONObject.inRecipientPicker
     get() = enabled && !group && !sent && !activeStreak
@@ -494,6 +524,7 @@ object Native {
         group: Int,
         midnight: Long,
         mode: Int,
+        savedDm: ByteArray,
     ): ByteArray?
 
     external fun send(ptr: Long, text: ByteArray): ByteArray?

@@ -58,10 +58,12 @@ pub struct GetMessagesByUserInitBody {
     pub messages: Vec<MessageBody>,
     #[prost(message, repeated, tag = "2")]
     pub conversations: Vec<ConversationInfoV2>,
-    #[prost(int64, tag = "3")]
-    pub cursor: i64,
-    #[prost(int32, tag = "4")]
-    pub has_more: i32,
+    // Init v2 field 3 is per_user_cursor for incremental sync. Only
+    // next_cursor advances this conversation list.
+    #[prost(int64, tag = "4")]
+    pub next_cursor: i64,
+    #[prost(bool, tag = "5")]
+    pub has_more: bool,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -156,6 +158,8 @@ pub struct MessagesInConversationRequestBody {
     pub conversation_short_id: i64,
     #[prost(int32, tag = "4")]
     pub direction: i32,
+    #[prost(int64, tag = "5")]
+    pub anchor_index: i64,
     #[prost(int32, tag = "6")]
     pub limit: i32,
 }
@@ -164,6 +168,8 @@ pub struct MessagesInConversationRequestBody {
 pub struct MessagesInConversationResponseBody {
     #[prost(message, repeated, tag = "1")]
     pub messages: Vec<MessageBody>,
+    #[prost(int64, tag = "2")]
+    pub next_cursor: i64,
     #[prost(bool, tag = "3")]
     pub has_more: bool,
 }

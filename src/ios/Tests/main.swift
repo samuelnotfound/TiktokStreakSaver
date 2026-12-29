@@ -20,7 +20,17 @@ precondition(importChats(true) == 2 && saved.count == 2)
 precondition(excluded == Set(["excluded_streak_14"]))
 saved[0].isEnabled = false
 saved[0].displayName = "Favorite"
+let legacyFields = ["ok", "12", "river", "0", "0", "0", "18", "0", "0", "0", "-1"]
+precondition(ChatSnapshot(legacyFields)?.savedDM == nil)
+saved[0].activity = ChatSnapshot(legacyFields + ["verified-chat"])
+let encodedFriend = try JSONEncoder().encode(saved[0])
+let restoredFriend = try JSONDecoder().decode(FriendConfig.self, from: encodedFriend)
+precondition(restoredFriend.activity?.savedDM == "verified-chat")
 precondition(importChats(true) == 0 && saved.count == 2)
+precondition(saved[0].activity?.savedDM == "verified-chat")
+precondition(!saved[0].discardInvalidDM(after: "network"))
+precondition(saved[0].discardInvalidDM(after: "rejected"))
+precondition(saved[0].activity?.savedDM == nil)
 precondition(!saved[0].isEnabled && saved[0].displayName == "Favorite")
 saved.removeAll()
 excluded.insert("excluded_streak_12")
@@ -71,6 +81,23 @@ precondition(waiting.days == imported.days && waiting.remaining == nil)
 precondition(waiting.subtitle(group: true) == "Active today")
 var answered = fields
 answered[4] = now
+var progressFriends = (1...12).map { n -> FriendConfig in
+    var f = FriendConfig(group: false)
+    let dm = n <= 6 ? answered : fields
+    f.activity = ChatSnapshot(dm + ["verified", "1"], previous: imported)
+    return f
+}
+let daily = DailyProgress(progressFriends)
+precondition(daily.streaks == 12 && daily.sent == 12 && daily.waiting == 6 && daily.unverified == 0)
+progressFriends[6].activity?.completeDay = false
+progressFriends[8].activity?.verifiedMine = nil
+progressFriends[8].lastMessageSent = Date()
+progressFriends[9].activity?.verifiedMine = .distantPast
+progressFriends[10].isGroup = true
+progressFriends[11].activity = nil
+let partialDay = DailyProgress(progressFriends, issues: [progressFriends[7].id: "network"])
+precondition(partialDay.streaks == 10 && partialDay.sent == 8 && partialDay.waiting == 0 && partialDay.unverified == 2)
+print("Progress counts verified TikTok sends once and excludes uncertain replies.")
 precondition(ChatSnapshot(answered)!.subtitle(group: false).hasPrefix("Replied "))
 print("Waiting, replied, group and missing streak data checks passed.")
 

@@ -210,6 +210,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                         !f.group && mode in listOf(SEND, RETRY, LOW_BATTERY) -> 2
                         else -> 0
                     },
+                    f.str("SavedDm").toByteArray(),
                 )
                 ?.decodeToString()
                 ?.split('|')
@@ -222,13 +223,16 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
             if (f.peer.isNotEmpty()) Native.counts(retryReader, f.peer.toByteArray())
         }
         if (!valid() || midnight() != day) return first
-        return lookup(retryReader) ?: first
+        val retry = lookup(retryReader) ?: return first
+        return if (retry.first() in listOf("inbox", "unavailable") &&
+            first.first() in listOf("network", "partial")) first else retry
     }
 
     private fun process(f: JSONObject): Boolean {
         fun failed(reason: String, submitted: Boolean = false): Boolean {
             if (reason == "login") p.edit().putBoolean("auth_required", true).apply()
-            if (read) {
+            val invalidated = !submitted && f.discardInvalidDm(reason)
+            if (read || (evening && !f.group)) {
                 f.put(
                     "readIssue",
                     when (reason) {
@@ -247,7 +251,9 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                     },
                 )
                 db.saveCheck(rows)
-            } else {
+            }
+            if (!read) {
+                if (invalidated && !(evening && !f.group)) db.saveCheck(rows)
                 val delivery = DeliveryOutcome.failure(reason, submitted)
                 val checking = mode == RESTORE || (evening && !f.group)
                 if (!checking) outcomes.add(delivery)
@@ -271,6 +277,8 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                             "duplicate" -> "Couldn’t verify the account"
                             "login" -> "Log in again"
                             "incomplete" -> "Couldn’t verify today’s activity"
+                            "network" -> "Couldn’t reach TikTok"
+                            "partial" -> "Only part of today’s chat loaded"
                             "rejected" ->
                                 if (submitted) "TikTok declined the message"
                                 else "TikTok declined the chat request"
@@ -298,7 +306,8 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
         for (pass in 0..1) {
             val parts = prepare(f) ?: return failed("incomplete")
             if (!valid()) return false
-            if (parts.size != 11 || parts[0] != "ok") return failed(parts[0])
+            if (parts[0] != "ok") return failed(parts[0])
+            if (parts.size !in 11..13) return failed("incomplete")
             if (!f.group) {
                 val peer = parts[1]
                 val user = parts[2]
@@ -319,7 +328,10 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                 if (!user.equals(f.handle, true)) f.put("PreviousUsername", f.handle)
                 f.put("TikTokId", peer).put("Username", user)
             }
-            val activity = parts.drop(3).map { it.toLongOrNull() ?: return failed("incomplete") }
+            val activity = parts.subList(3, 11).map { it.toLongOrNull() ?: return failed("incomplete") }
+            if (!f.group && parts.size >= 12 && parts[11].isNotEmpty()) f.put("SavedDm", parts[11])
+            f.put("verifiedMine", maxOf(f.optLong("verifiedMine"), activity[0]))
+            f.put("completeDay", parts.getOrNull(12) == "1")
             for ((i, key) in
                 listOf("mine", "theirs", "last", "days", "active", "end", "until", "remaining")
                     .withIndex()) {
@@ -340,7 +352,8 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                 if (f.restorable)
                     results.add(f.title + " · Restore before " + ctx.stamp(f.optLong("until")))
                 else if (
-                    f.sent && f.optLong("theirs") < midnight() && p.flag("evening_remind", true)
+                    f.optBoolean("completeDay") && f.optLong("verifiedMine") >= midnight() &&
+                        f.optLong("theirs") < midnight() && p.flag("evening_remind", true)
                 )
                     results.add(f.title + " · Waiting for a reply")
                 return true
@@ -396,7 +409,8 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                 if (reply == "rejected") p.edit().remove(marker).remove(peerHold).commit()
                 return failed(reply, submitted = true)
             }
-            f.put("mine", now()).put("last", now())
+            val confirmed = now()
+            f.put("mine", confirmed).put("last", confirmed).put("verifiedMine", confirmed)
             db.saveCheck(rows)
             p.edit().remove(marker).remove(peerHold).commit()
             results.add(f.title + " · Confirmed")

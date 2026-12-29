@@ -34,6 +34,20 @@ private fun memory(): SharedPreferences {
 }
 
 fun main() {
+    val streaks = (1..12).map { id ->
+        friend("friend$id", "", false).put("days", 8).put("end", now() + 3600)
+            .put("checked", now()).put("completeDay", true)
+            .put("verifiedMine", now()).put("theirs", if (id <= 6) now() else 0L)
+    }
+    check(dailyProgress(streaks) == DailyProgress(12, 12, 6, 0))
+    streaks[6].put("completeDay", false)
+    streaks[7].put("readIssue", "network")
+    streaks[8].put("mine", now()).remove("verifiedMine")
+    streaks[9].put("verifiedMine", midnight() - 1)
+    streaks[10].put("IsGroup", true)
+    streaks[11].put("end", now() - 1)
+    check(dailyProgress(streaks) == DailyProgress(10, 8, 0, 2))
+    println("Progress counts verified TikTok sends once and excludes uncertain replies.")
     checkPublicProfiles()
     checkAddDuringRefresh()
     check(readOnlyCheck(CHECK, false) && !readOnlyCheck(CHECK, true))
@@ -118,9 +132,13 @@ fun main() {
             !p.flag("excluded_streak_handle_avery")
     )
     saved[0].put("IsEnabled", false).put("DisplayName", "Favorite").put("mine", now())
+    saved[0].put("SavedDm", "verified-chat")
     db.save(saved)
     merge(true)
     val result = db.friends()
+    check(result[0].str("SavedDm") == "verified-chat")
+    check(!result[0].discardInvalidDm("network"))
+    check(result[0].discardInvalidDm("rejected") && result[0].str("SavedDm").isEmpty())
     check(
         result.size == 2 && !result[0].enabled && result[0].title == "Favorite" && result[0].covered
     )
@@ -131,6 +149,7 @@ fun main() {
     check(db.friends().isEmpty())
     merge(true)
     val readded = db.friends()
+    check(readded.all { it.str("SavedDm").isEmpty() })
     check(readded.size == 2)
     readded[1].put("TikTokId", "77")
     db.save(readded)
