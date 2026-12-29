@@ -67,7 +67,7 @@ out="$(mktemp -d)"
 cp="$JSON_JAR:$ANDROID_HOME/platforms/android-35/android.jar"
 kotlinc src/android/kotlin/Model.kt src/android/tests/ImportTest.kt \
   -cp "$cp" -include-runtime -d "$out/tests.jar"
-java -cp "$out/tests.jar:$cp" com.jon2g.tiktokstreaksaver.ImportTestKt
+java -cp "$out/tests.jar:$cp" com.samuelnotfound.tiktokstreaksaver.ImportTestKt
 ```
 
 This checks imports, retained settings, account conflicts, reply labels, low-battery eligibility, scheduling and run outcomes. It does not render the Android interface.

@@ -5,7 +5,7 @@
 #include "Messaging.h"
 
 // The app uses standard UTF-8 (including emoji), not JNI modified UTF-8.
-#define JNI(name) Java_com_jon2g_tiktokstreaksaver_Native_##name
+#define JNI(name) Java_com_samuelnotfound_tiktokstreaksaver_Native_##name
 #define SESSION ((StreakSession *)(intptr_t)ptr)
 
 static char *text(JNIEnv *env, jbyteArray bytes) {

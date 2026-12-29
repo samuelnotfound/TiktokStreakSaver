@@ -1,4 +1,4 @@
-package com.jon2g.tiktokstreaksaver
+package com.samuelnotfound.tiktokstreaksaver
 
 import android.content.Context
 import android.os.Handler

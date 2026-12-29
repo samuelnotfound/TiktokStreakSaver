@@ -1,4 +1,4 @@
-package com.jon2g.tiktokstreaksaver
+package com.samuelnotfound.tiktokstreaksaver
 
 import androidx.core.widget.NestedScrollView
 import com.google.android.material.bottomsheet.BottomSheetBehavior

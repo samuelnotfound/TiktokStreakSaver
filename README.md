@@ -49,6 +49,8 @@ This is a heavily reworked fork. Instead of scraping TikTok’s website, it talk
 
 ## 📥 Installation
 
+This fork uses `com.samuelnotfound.tiktokstreaksaver` on Android and iOS to avoid conflicts with the parent app. It installs separately, so sign in again and keep scheduled sends enabled in only one app.
+
 ### Android
 1. Download the latest APK from the [Releases](../../releases) page  
    *(or grab a test build from a successful [CI run](https://github.com/samuelnotfound/TiktokStreakSaver/actions).)*

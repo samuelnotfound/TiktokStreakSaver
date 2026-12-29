@@ -22,9 +22,9 @@ Only [the release workflow](../.github/workflows/ios-release.yml) uses the follo
 | `IOS_DEVELOPMENT_TEAM` | Apple signing team ID |
 | `IOS_DISTRIBUTION_CERTIFICATE_BASE64` | Base64 `.p12` distribution certificate |
 | `IOS_DISTRIBUTION_CERTIFICATE_PASSWORD` | P12 password |
-| `IOS_PROVISIONING_PROFILE_BASE64` | Base64 `.mobileprovision` for `com.jon2g.tiktokstreaksaver` |
-| `IOS_EXTENSION_PROVISIONING_PROFILE_BASE64` | Profile for `com.jon2g.tiktokstreaksaver.StreakSaverExtension` |
+| `IOS_PROVISIONING_PROFILE_BASE64` | Base64 `.mobileprovision` for `com.samuelnotfound.tiktokstreaksaver` |
+| `IOS_EXTENSION_PROVISIONING_PROFILE_BASE64` | Profile for `com.samuelnotfound.tiktokstreaksaver.StreakSaverExtension` |
 
-Entitlements must include App Group `group.com.jon2g.tiktokstreaksaver` on **both** the main app and the widget extension.
+Entitlements must include App Group `group.com.samuelnotfound.tiktokstreaksaver` on **both** the main app and the widget extension.
 
 [Release checklist](ios-altstore-release.md)

@@ -34,16 +34,17 @@ if not version or not build:
     raise SystemExit("Could not read CFBundleShortVersionString/CFBundleVersion from IPA")
 print(version)
 print(build)
+print(plist["CFBundleIdentifier"])
 PY
 }
 
-{ read -r VERSION; read -r BUILD_VERSION; } < <(read_version_from_ipa)
+{ read -r VERSION; read -r BUILD_VERSION; read -r BUNDLE_ID; } < <(read_version_from_ipa)
 
 SIZE=$(stat -f%z "$IPA" 2>/dev/null || stat -c%s "$IPA")
-REPO="${GITHUB_REPOSITORY:-Jon2G/TiktokStreakSaver}"
+REPO="${GITHUB_REPOSITORY:-samuelnotfound/TiktokStreakSaver}"
 DOWNLOAD_URL="https://github.com/${REPO}/releases/download/${TAG}/StreakSaver.ipa"
 VERSION_DATE=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-SOURCE_URL="https://raw.githubusercontent.com/Jon2G/TiktokStreakSaver/main/dist/altstore/source.json"
+SOURCE_URL="https://raw.githubusercontent.com/${REPO}/main/dist/altstore/source.json"
 
 read_app_permissions_from_ipa() {
   python3 - "$IPA" <<'PY'
@@ -107,7 +108,13 @@ from pathlib import Path
 path = Path("$JSON")
 data = json.loads(path.read_text())
 data["sourceURL"] = "$SOURCE_URL"
+data["identifier"] = "${BUNDLE_ID}.altstore"
+data["website"] = "https://github.com/${REPO}"
+data["iconURL"] = "https://raw.githubusercontent.com/${REPO}/main/docs/imgs/icon.png"
 app = data["apps"][0]
+app["bundleIdentifier"] = "$BUNDLE_ID"
+app["developerName"] = "${REPO%%/*}"
+app["iconURL"] = data["iconURL"]
 app.pop("marketplaceID", None)  # AltStore Classic rejects notarized/PAL apps
 app["version"] = "$VERSION"
 app["buildVersion"] = "$BUILD_VERSION"

@@ -1,4 +1,4 @@
-package com.jon2g.tiktokstreaksaver
+package com.samuelnotfound.tiktokstreaksaver
 
 object Preview {
     const val enabled = BuildConfig.OFFLINE_PREVIEW

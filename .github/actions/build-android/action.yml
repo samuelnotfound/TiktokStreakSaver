@@ -44,7 +44,7 @@ runs:
         set -euo pipefail
         cp="$RUNNER_TEMP/json.jar:$ANDROID_HOME/platforms/android-35/android.jar"
         kotlinc src/android/kotlin/Model.kt src/android/tests/ImportTest.kt -cp "$cp" -include-runtime -d "$RUNNER_TEMP/tests.jar"
-        java -cp "$RUNNER_TEMP/tests.jar:$cp" com.jon2g.tiktokstreaksaver.ImportTestKt
+        java -cp "$RUNNER_TEMP/tests.jar:$cp" com.samuelnotfound.tiktokstreaksaver.ImportTestKt
         cargo test --locked --manifest-path src/streak-dm/Cargo.toml
     - name: Build and verify Kotlin APK
       shell: bash

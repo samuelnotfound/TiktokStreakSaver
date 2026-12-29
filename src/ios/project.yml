@@ -29,7 +29,7 @@ targets:
         embed: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.jon2g.tiktokstreaksaver
+        PRODUCT_BUNDLE_IDENTIFIER: com.samuelnotfound.tiktokstreaksaver
         CODE_SIGN_ENTITLEMENTS: StreakSaverHost/Entitlements.plist
         PROVISIONING_PROFILE_SPECIFIER: "$(STREAK_MAIN_PROFILE)"
         INFOPLIST_KEY_CFBundleDisplayName: Streak Saver
@@ -53,7 +53,7 @@ targets:
         excludes: ["StreakNotifications.swift"]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.jon2g.tiktokstreaksaver.StreakSaverExtension
+        PRODUCT_BUNDLE_IDENTIFIER: com.samuelnotfound.tiktokstreaksaver.StreakSaverExtension
         CODE_SIGN_ENTITLEMENTS: StreakSaverExtension/StreakSaverExtension/Entitlements.plist
         PROVISIONING_PROFILE_SPECIFIER: "$(STREAK_WIDGET_PROFILE)"
         INFOPLIST_FILE: StreakSaverExtension/StreakSaverExtension/Info.plist

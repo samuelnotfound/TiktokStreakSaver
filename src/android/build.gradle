@@ -7,10 +7,10 @@ def preview = providers.gradleProperty('preview').getOrElse('false').toBoolean()
 def inputsDir = file("build/streak/${preview ? 'preview' : 'app'}")
 
 android {
-    namespace 'com.jon2g.tiktokstreaksaver'
+    namespace 'com.samuelnotfound.tiktokstreaksaver'
     compileSdk 35
     defaultConfig {
-        applicationId preview ? 'com.jon2g.tiktokstreaksaver.preview' : 'com.jon2g.tiktokstreaksaver'
+        applicationId preview ? 'com.samuelnotfound.tiktokstreaksaver.preview' : 'com.samuelnotfound.tiktokstreaksaver'
         minSdk 24
         targetSdk 35
         buildConfigField 'boolean', 'OFFLINE_PREVIEW', preview.toString()
