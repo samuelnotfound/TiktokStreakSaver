@@ -47,7 +47,10 @@ struct HistoryView: View {
         }
         .confirmationDialog("Clear run history on this device?", isPresented: $confirm, titleVisibility: .visible) {
             Button("Clear history", role: .destructive) {
-                SharedSettings.shared.clearHistory()
+                guard SharedSettings.shared.clearHistory() else {
+                    store.notice = "Couldn’t clear run history on this device."
+                    return
+                }
                 store.history = []
                 store.refresh()
             }
@@ -109,7 +112,7 @@ struct SettingsView: View {
                     Button {
                         Task {
                             await store.importStreaks(force: true)
-                            if store.accountName.isEmpty || store.photo == nil { login = true }
+                            if store.accountName.isEmpty && store.signedIn { login = true }
                         }
                     } label: { Label("Refresh profile", systemImage: "arrow.clockwise") }
                     .disabled(store.importing).listRowSeparator(.hidden)

@@ -103,7 +103,7 @@ The phone passes the start of the local day to Rust. The client requests 20 rece
 
 For busy private chats, Rust follows the message history cursor for up to four more pages of 100 messages each. It can stop once it sees both people wrote today, reaches yesterday or runs out of messages. A repeated cursor ends the search. When a later page fails, verified messages from earlier pages still count. If history is incomplete, a manual or scheduled private send can continue for a verified friend. A message sent outside the app can be missed and duplicated. Groups require a nonempty, consistent chat history before they can be classified as quiet.
 
-The activity summary checks the conversation ID, short ID, chat type, sender, server message ID, status and message type. It normalizes timestamps to seconds and keeps the latest outgoing, incoming and overall times. A later partial read cannot move those stored times backwards.
+The activity summary checks the conversation ID, short ID, chat type, sender, server message ID, status and message type. It normalizes timestamps to seconds and keeps the latest outgoing, incoming and overall times. A partial read keeps previously confirmed messages. A complete read can correct an older build's cached outgoing time when it exactly matches a restore notice and there is no outgoing message today.
 
 | Friends label | Evidence |
 | --- | --- |
@@ -118,7 +118,7 @@ The activity summary checks the conversation ID, short ID, chat type, sender, se
 
 A read-only check can show a reply from a recent inbox message. For a linked friend, the app can also read the conversation identified by the authenticated streak list. A verified direct history page reaching before local midnight can establish that there are no more messages to check today. A sparse preview cannot establish that.
 
-Some private histories include older records whose sender is neither chat participant. When both conversation IDs match, the reply check ignores those records from before local midnight. They cannot count as a reply or prove that the check reached yesterday. A conflicting sender today still prevents a complete read. Tap the pending activity notice on Home to review affected friends and retry their checks without sending.
+Some private histories include older records whose sender is neither chat participant. When both conversation IDs match, both the reply and send checks ignore those records from before local midnight. They cannot count as a reply or prove that the check reached yesterday. A conflicting sender today blocks the send. Tap the pending activity notice on Home to review affected friends and retry their checks without sending.
 
 Manual and scheduled runs check for outgoing messages in both the available chat history and the inbox preview. A missing inbox row can be recovered only for a saved numeric friend ID with one matching private streak, a known account owner and a server message that identifies the conversation and its short ID. Conflicting IDs, rejected requests and membership failures block the send. This recovery cannot authorize a restore. Read-only checks never submit messages.
 
@@ -143,7 +143,7 @@ The [Android engine](../src/android/kotlin/Engine.kt) and [iPhone store](../src/
 
 **Home** counts each live private streak once. **Active** counts bright flames. **Waiting** counts gray flames, including friends you haven’t messaged today. With 12 streaks and 1 bright flame, 11 are waiting. When TikTok confirms a flame is bright again, it moves from **Waiting** to **Active**.
 
-**Sent today** counts streaks where TikTok confirmed an outgoing message since local midnight, including DMs sent outside Streak Saver. Reply reminders use chat history. A failed or partial check can leave a chat unverified without erasing a confirmed send. **Last run** shows the results of a single run. Both apps retain up to 50 run records. Pending markers are local to each installation, so two phones cannot coordinate simultaneous runs.
+In **Friends**, a green check under the flame means the app found an outgoing message or a confirmed restore since local midnight. Tap the friend to see the time of each action. Outgoing messages include those sent in TikTok. A restore earns a check when TikTok confirms it in Streak Saver or when the chat includes a recognized restore notice. Other languages or notice formats may be missed. Restoring alone does not count as sending a message. Reply reminders use chat history. A failed or partial check can leave a chat unverified without erasing a confirmed send. **Last run** shows the results of a single run. Both apps retain up to 50 run records. Pending markers are local to each installation, so two phones cannot coordinate simultaneous runs.
 
 ## Restoring a streak
 
@@ -212,7 +212,7 @@ The library adapts the direct-message Protocol Buffers and request format from [
 | `streak_open` | Takes the session cookies and returns a handle with its own runtime, inbox cache and attempted conversations. |
 | `streak_counts` | Accepts saved account IDs and returns matching streak data as JSON. |
 | `streak_directory` | Returns account information, resolved friends, missing profiles and skipped counts as JSON. The operation has a 55-second limit. |
-| `streak_prepare` | Takes a username or group name, optional linked ID, group flag, local midnight and read-only flag. Resolves and reads one conversation within 50 seconds. |
+| `streak_prepare` | Takes a username or group name, optional linked ID, group flag, local midnight, mode and saved chat reference. Modes select a strict check, a read-only check or a private send with incomplete history. Resolves and reads one conversation within 50 seconds. For verified private chats, the optional 14th field is the time of a recognized restore in Unix seconds. |
 | `streak_send` | Consumes the prepared conversation and verifies one text submission within 36 seconds. |
 | `streak_restore` | Consumes the prepared conversation and checks recovery for the peer and exact loss time within 36 seconds. |
 | `streak_close` | Releases the handle and its session data. |

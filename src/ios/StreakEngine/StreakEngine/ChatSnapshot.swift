@@ -30,6 +30,49 @@ extension FriendConfig {
         return true
     }
 
+    func matchStatus(peer: String, name: String, friends: [FriendConfig]) -> String {
+        if isGroup { return "ok" }
+        guard let number = Int64(peer), number > 0, String(number) == peer, !name.isEmpty,
+              tikTokID.map({ $0 == peer }) ?? (username.lowercased() == name.lowercased()) else { return "mismatch" }
+        let duplicate = friends.contains { $0.id != id && !$0.isGroup &&
+            ($0.tikTokID == peer || $0.username.lowercased() == name.lowercased()) }
+        return duplicate ? "duplicate" : "ok"
+    }
+
+    mutating func changeTarget(_ name: String) -> Bool {
+        guard tikTokID == nil else { return false }
+        let changed = isGroup ? displayName != name : username.lowercased() != name.lowercased()
+        username = name
+        guard changed else { return false }
+        activity = nil
+        lastMessageSent = nil
+        avatar = nil
+        successCount = 0
+        failureCount = 0
+        consecutiveFailures = 0
+        return true
+    }
+
+    var restoredToday: Date? {
+        guard !isGroup, let date = activity?.restored, Calendar.current.isDateInToday(date) else { return nil }
+        return date
+    }
+    var todayAction: String? {
+        guard !isGroup else { return nil }
+        if activity?.verifiedToday == true {
+            return restoredToday == nil ? "Message sent today" : "Sent and restored today"
+        }
+        return restoredToday == nil ? nil : "Streak restored today"
+    }
+    mutating func applyActivity(_ snapshot: ChatSnapshot) {
+        if snapshot.wroteToday { lastMessageSent = snapshot.mine }
+        else if snapshot.dayChecked, let event = snapshot.restored,
+                lastMessageSent == event, activity?.verifiedMine == event {
+            lastMessageSent = nil
+        }
+        activity = snapshot
+    }
+
     var listName: String {
         if !displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return displayName }
         return isGroup ? username : "TikTok friend"
@@ -102,6 +145,7 @@ struct DailyProgress {
 
 struct ChatSnapshot: Codable {
     var savedDM: String?
+    var restored: Date?
     var verifiedMine: Date?
     var completeDay: Bool?
     var mine: Date
@@ -115,14 +159,27 @@ struct ChatSnapshot: Codable {
     let checked: Date
 
     init?(_ fields: [String], previous: ChatSnapshot? = nil) {
-        guard (11...13).contains(fields.count) else { return nil }
+        guard (11...14).contains(fields.count), fields[0] == "ok",
+              fields.count < 13 || ["0", "1"].contains(fields[12]) else { return nil }
+        restored = previous?.restored
+        if fields.count == 14 {
+            guard let seconds = Int64(fields[13]), seconds > 0 else { return nil }
+            let event = Date(timeIntervalSince1970: TimeInterval(seconds))
+            restored = max(restored ?? .distantPast, event)
+        }
         savedDM = fields.count >= 12 && !fields[11].isEmpty ? fields[11] : previous?.savedDM
-        completeDay = fields.count == 13 && fields[12] == "1"
+        completeDay = fields.count >= 13 && fields[12] == "1"
         let values = fields[3..<11].compactMap { Int64($0) }
         guard values.count == 8 else { return nil }
         func date(_ index: Int) -> Date { Date(timeIntervalSince1970: TimeInterval(values[index])) }
         verifiedMine = max(date(0), previous?.verifiedMine ?? .distantPast)
         mine = max(date(0), previous?.mine ?? .distantPast)
+        // Repair an old cached notice only with a complete read and the exact event time.
+        if completeDay == true, fields.count == 14, let restored, previous?.verifiedMine == restored,
+           !Calendar.current.isDateInToday(date(0)) {
+            verifiedMine = date(0)
+            if mine == restored { mine = date(0) }
+        }
         theirs = max(date(1), previous?.theirs ?? .distantPast)
         last = max(date(2), previous?.last ?? .distantPast)
         // A chat read can succeed while the streak service is unavailable.

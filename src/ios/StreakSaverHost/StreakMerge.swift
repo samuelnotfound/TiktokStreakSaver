@@ -81,6 +81,7 @@ extension StreakDirectory {
 extension ChatSnapshot {
     init(importing item: StreakDirectory.Entry, previous: ChatSnapshot?) {
         savedDM = previous?.savedDM
+        restored = previous?.restored
         verifiedMine = previous?.verifiedMine
         completeDay = previous?.completeDay
         let epoch = Date(timeIntervalSince1970: 0)

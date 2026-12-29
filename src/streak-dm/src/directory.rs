@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-fn live_pairs<'a>(me: i64, stats: &'a Streaks, now: i64) -> (Vec<(i64, &'a Streak)>, usize) {
+fn live_pairs(me: i64, stats: &Streaks, now: i64) -> (Vec<(i64, &Streak)>, usize) {
     // The authenticated streak list covers private chats outside the current inbox page.
     let mut rows = HashMap::new();
     let mut skipped = 0;

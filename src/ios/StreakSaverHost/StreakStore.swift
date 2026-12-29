@@ -25,6 +25,19 @@ final class StreakStore: ObservableObject {
     @Published var accountName = AccountProfile.name
     @Published var displayName = AccountProfile.displayName
     @Published var checking = false
+    @Published var foregroundCheck: String?
+    var firstLoad = true
+    @Published private var startingRun = false
+    var loadingLabel: String? {
+        guard signedIn else { return nil }
+        if running {
+            if let restoreProgress { return restoreProgress }
+            if stop { return "Stopping after the current request…" }
+            return progress.isEmpty ? "Checking conversations…" : progress
+        }
+        if startingRun { return "Checking conversations…" }
+        return foregroundCheck
+    }
     var activityTask: Task<Void, Never>?
     var activityDay = Calendar.current.startOfDay(for: Date())
     @Published var restoreProgress: String?
@@ -37,6 +50,7 @@ final class StreakStore: ObservableObject {
     @Published var importStatus = ""
     var importTask: Task<Void, Never>?
     var nextImport = Date.distantPast
+    var photoTask: Task<Void, Never>?
     @Published var photo = AccountProfile.photo
     // Only reuse a photo for the same TikTok ID within this login.
     let friendPhotos: NSCache<NSString, FriendPhoto> = {
@@ -48,7 +62,7 @@ final class StreakStore: ObservableObject {
     @Published var friends = SharedSettings.shared.getFriends()
     @Published var history = SharedSettings.shared.getRunHistory()
     @Published var signedIn = LoginSession.cookies != nil && !SharedSettings.shared.getBool(SharedConstants.authRequiredKey) {
-        didSet { if !signedIn { friendPhotos.removeAllObjects() } }
+        didSet { if !signedIn { firstLoad = true; photoTask?.cancel(); friendPhotos.removeAllObjects() } }
     }
     @Published var message = SharedSettings.shared.getMessageText()
     @Published var randomize = SharedSettings.shared.getRandomizeMessages()
@@ -63,7 +77,7 @@ final class StreakStore: ObservableObject {
     var pickerFriends: [FriendConfig] { friends.filter(\.inRecipientPicker) }
 
     func saveFriends() {
-        settings.saveFriends(friends)
+        if !settings.saveFriends(friends) { notice = "Couldn’t save Friends on this device." }
         WidgetCenter.shared.reloadTimelines(ofKind: "StreakSaverWidget")
     }
 
@@ -93,6 +107,9 @@ final class StreakStore: ObservableObject {
     }
 
     func run(only: Set<String>? = nil, evening: Bool = false, inspect: Bool = false, scheduled: Bool = false) async {
+        guard !running, !startingRun else { return }
+        startingRun = true
+        defer { startingRun = false }
         let manual = !scheduled && !inspect && !evening
         let selected: Set<String>? = manual ? (only ?? Set(pickerFriends.map(\.id))) : nil
         if scheduled || inspect { await importStreaks(force: inspect) }
@@ -113,7 +130,9 @@ final class StreakStore: ObservableObject {
             let groups = priority == SharedConstants.chatPriorityGroupsFirst
             queue.sort { $0.isGroup != $1.isGroup && $0.isGroup == groups }
         }
+        activityTask?.cancel()
         running = true
+        progress = "Checking conversations…"
         stop = false
         defer { running = false; checkDayChange(); WidgetCenter.shared.reloadAllTimelines() }
         let start = Date()
@@ -156,11 +175,8 @@ final class StreakStore: ObservableObject {
                 }
                 guard !stop, !Task.isCancelled, LoginSession.cookies == cookies else { break }
                 status = match.status
-                if status == "ok" && !f.isGroup {
-                    let valid = f.tikTokID.map { $0 == match.id } ?? (f.username.lowercased() == match.name.lowercased())
-                    let duplicate = friends.contains { $0.id != f.id && !$0.isGroup && ($0.tikTokID == match.id || $0.username.lowercased() == match.name.lowercased()) }
-                    if !valid || match.id.isEmpty { status = "mismatch" }
-                    else if duplicate { status = "duplicate" }
+                if status == "ok" {
+                    status = f.matchStatus(peer: match.id, name: match.name, friends: friends)
                 }
                 checked += 1
                 if status == "ok", !inspect, !evening, autoRestore, !f.isGroup, f.tikTokID == match.id,
@@ -169,9 +185,12 @@ final class StreakStore: ObservableObject {
                     let outcome = await attemptRestore(f, snapshot: snapshot, client: client)
                     reminders.append("\(f.target) · \(outcome)")
                     progress = "\(f.target) · \(outcome)"
+                    guard !stop, !Task.isCancelled, LoginSession.cookies == cookies,
+                          let current = friends.first(where: { $0.id == f.id && $0.tikTokID == match.id }) else { break }
+                    f = current
                     match = await client.prepare(f, allowPartial: allowPartial)
                     guard !stop, !Task.isCancelled, LoginSession.cookies == cookies else { break }
-                    status = match.status
+                    status = match.status == "ok" ? f.matchStatus(peer: match.id, name: match.name, friends: friends) : match.status
                 }
                 if f.discardInvalidDM(after: status),
                    let i = friends.firstIndex(where: { $0.id == f.id && $0.tikTokID == f.tikTokID }) {
@@ -185,11 +204,10 @@ final class StreakStore: ObservableObject {
                         guard let time = Double(settings.getString(hold)) else { return false }
                         return Calendar.current.isDateInToday(Date(timeIntervalSince1970: time))
                     }
-                    f.activity = snapshot
+                    f.applyActivity(snapshot)
                     if !f.isGroup && snapshot.savedDM != nil { f.tikTokID = match.id }
                     readIssues.removeValue(forKey: f.id)
                     if snapshot.wroteToday {
-                        f.lastMessageSent = snapshot.mine
                         holds.forEach { settings.setString($0, "") }
                     }
                     if let i = friends.firstIndex(where: { $0.id == f.id }) {
@@ -273,7 +291,7 @@ final class StreakStore: ObservableObject {
         if !reminders.isEmpty { progress += "\n" + reminders.joined(separator: "\n") }
         let result = StreakRunResult(runTime: start, duration: String(format: "%.1fs", Date().timeIntervalSince(start)),
             success: success, errorMessage: success ? nil : (stop ? "Stopped" : progress), friendResults: results)
-        settings.addRunResult(result)
+        if !settings.addRunResult(result) { notice = "Couldn’t save this run on this device." }
         settings.setLastRun(Date())
         history = settings.getRunHistory()
         StreakNotifications.notify(title: "Streak Saver", body: progress, isAlert: !success)

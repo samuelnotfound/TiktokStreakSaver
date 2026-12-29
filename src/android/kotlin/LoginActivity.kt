@@ -158,6 +158,8 @@ class LoginActivity : Surface() {
     override fun onDestroy() {
         if (::web.isInitialized) {
             web.removeCallbacks(check)
+            web.stopLoading()
+            (web.parent as? android.view.ViewGroup)?.removeView(web)
             web.destroy()
         }
         super.onDestroy()

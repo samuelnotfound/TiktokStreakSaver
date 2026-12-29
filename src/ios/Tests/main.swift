@@ -90,6 +90,37 @@ print("Choose chats excludes yellow streaks even with an incomplete inbox.")
 let now = String(Int64(Date().timeIntervalSince1970))
 let fields = ["ok", "12", "river", now, "0", now, "-1", "0", "0", "0", "-1"]
 let waiting = ChatSnapshot(fields, previous: imported)!
+let numericFriend = try JSONDecoder().decode(FriendConfig.self, from: Data(#"{"TikTokId":9007199254740993}"#.utf8))
+precondition(numericFriend.tikTokID == "9007199254740993")
+var badge = FriendConfig(group: false)
+badge.username = "river"
+badge.lastMessageSent = Date()
+precondition(badge.todayAction == nil)
+badge.applyActivity(waiting)
+precondition(badge.todayAction == "Message sent today")
+let eventFields = legacyFields + ["verified-chat", "1", now]
+let event = ChatSnapshot(eventFields, previous: waiting)!
+badge.applyActivity(event)
+precondition(!badge.sentToday && badge.todayAction == "Streak restored today")
+precondition(ChatSnapshot(legacyFields + ["verified-chat", "1", "invalid"]) == nil)
+badge.activity = ChatSnapshot(importing: entry("12", "river"), previous: event)
+precondition(badge.restoredToday != nil)
+badge.applyActivity(ChatSnapshot(fields, previous: badge.activity)!)
+precondition(badge.todayAction == "Sent and restored today")
+var yesterday = badge
+yesterday.activity?.restored = .distantPast
+yesterday.activity?.verifiedMine = .distantPast
+precondition(yesterday.todayAction == nil)
+precondition(badge.matchStatus(peer: "12", name: "RIVER", friends: [badge]) == "ok")
+precondition(badge.matchStatus(peer: "0", name: "river", friends: [badge]) == "mismatch")
+precondition(badge.matchStatus(peer: "12", name: "river", friends: saved) == "duplicate")
+badge.avatar = "old"
+precondition(!badge.changeTarget("RIVER") && badge.restoredToday != nil)
+precondition(badge.changeTarget("second") && badge.activity == nil && badge.lastMessageSent == nil && badge.avatar == nil)
+badge.tikTokID = "12"
+precondition(!badge.changeTarget("other") && badge.username == "second")
+precondition(badge.matchStatus(peer: "13", name: "second", friends: [badge]) == "mismatch")
+print("A send and a restore have independent daily checks. Editing an unlinked target resets its activity.")
 precondition(waiting.subtitle(group: false) == "Waiting for a reply")
 precondition(waiting.days == imported.days && waiting.remaining == nil)
 precondition(waiting.subtitle(group: true) == "Active today")
@@ -161,7 +192,7 @@ for code in ["login", "membership", "mismatch", "rejected", "duplicate", "ambigu
 activityFriend.isGroup = true
 precondition(!activityFriend.retryActivity(after: "account") && activityFriend.replyToday == nil)
 print("Activity times match and read retries respect identity and membership.")
-print("Progress counts verified TikTok sends once and excludes uncertain replies.")
+print("Waiting includes every gray streak, even with an incomplete chat check.")
 precondition(ChatSnapshot(answered)!.subtitle(group: false) == "Last from them · " + shownTime)
 var friendWroteFirst = answered
 friendWroteFirst[3] = "0"

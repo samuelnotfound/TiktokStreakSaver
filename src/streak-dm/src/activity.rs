@@ -284,18 +284,18 @@ mod tests {
         };
         assert!(!covers_today(
             &dm,
-            &[incoming.clone()],
+            std::slice::from_ref(&incoming),
             Some(45),
             1_800_000_000
         ));
         assert!(covers_today(
             &dm,
-            &[incoming.clone()],
+            std::slice::from_ref(&incoming),
             Some(32),
             1_800_000_000
         ));
         assert!(covers_today(&dm, &[incoming], Some(45), 1_800_000_002));
-        assert!(can_check_group(&c, &[m.clone()]));
+        assert!(can_check_group(&c, std::slice::from_ref(&m)));
         assert!(!can_check_group(
             &c,
             &[MessageBody {

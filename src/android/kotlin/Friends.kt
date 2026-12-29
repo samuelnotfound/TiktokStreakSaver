@@ -141,6 +141,9 @@ fun MainActivity.friends() {
             if (i > 0) rule()
             val icon = flame(orange, 17)
             val days = label("", 15, fg, true)
+            val check = symbol(R.drawable.ic_check, 0xff24b76b.toInt(), 16).apply {
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            }
             val remaining = label("", 13, muted)
             fun update(current: JSONObject) {
                 val live = current.live
@@ -148,6 +151,9 @@ fun MainActivity.friends() {
                 if (live) icon.setColorFilter(if (current.activeStreak) orange else muted)
                 days.showValue(if (live) current.optInt("days").toString() else "")
                 remaining.showValue(current.restoreLabel)
+                val done = current.todayAction
+                check.visibility = if (live && done != null) View.VISIBLE else View.GONE
+                check.contentDescription = done
             }
             updates[f.id] = ::update
             update(f)
@@ -157,25 +163,24 @@ fun MainActivity.friends() {
                     put(portrait(f.listName, f.avatar, 44, f.peer, f.group))
                     put(
                         box().apply {
-                            put(
-                                box(true).apply {
-                                    put(
-                                        label(f.listName, 17, if (f.enabled) fg else muted, true)
-                                            .apply {
-                                                maxLines = 1
-                                                ellipsize = TextUtils.TruncateAt.END
-                                            },
-                                        1f,
-                                    )
-                                    put(icon)
-                                    put(days, gap = 3)
-                                }
-                            )
+                            put(label(f.listName, 17, if (f.enabled) fg else muted, true).apply {
+                                maxLines = 1
+                                ellipsize = TextUtils.TruncateAt.END
+                            })
                             put(remaining, gap = 3)
                         },
                         1f,
                         12,
                     )
+                    put(box().apply {
+                        gravity = Gravity.CENTER_HORIZONTAL
+                        put(box(true).apply {
+                            gravity = Gravity.CENTER
+                            put(icon)
+                            put(days, gap = 3)
+                        })
+                        put(check, gap = 3)
+                    }, gap = 8)
                     press {
                         // Checks update the stored row without rebuilding the list.
                         store
@@ -384,7 +389,7 @@ fun MainActivity.editChat(original: JSONObject?, group: Boolean) {
         val issue = f.str("readIssue")
         val last = f.optLong("mine")
         activity.removeAllViews()
-        if (status.isBlank() && issue.isBlank() && last <= 0 && !f.restorable) return
+        if (status.isBlank() && issue.isBlank() && last <= 0 && !f.restorable && !f.restoredToday) return
         activity.section("Activity")
         activity.form {
             fun row(labelText: String, time: Long) {
@@ -395,11 +400,15 @@ fun MainActivity.editChat(original: JSONObject?, group: Boolean) {
                 })
             }
             val reply = f.optLong("theirs")
-            if (!group && reply >= midnight() && !f.restorable) {
+            if (!group && isToday(reply) && !f.restorable) {
                 row("Last from them", reply)
             } else if (status.isNotBlank() && status != issue &&
                 (issue.isBlank() || f.sent || f.covered || f.restorable)) {
                 put(label(status).apply { pad(0, 12) })
+            }
+            if (f.restoredToday) {
+                if (childCount > 0) rule()
+                row("Streak restored", f.optLong("restored"))
             }
             if (last > 0) {
                 if (childCount > 0) rule()
@@ -488,27 +497,12 @@ fun MainActivity.editChat(original: JSONObject?, group: Boolean) {
         val f =
             list.firstOrNull { it.id == original.id && it.peer == original.peer }
                 ?: return@setOnClickListener
-        val changed = !f.handle.equals(handle, true) && f.peer.isEmpty()
-        if (changed) {
-            listOf(
-                    "mine",
-                    "theirs",
-                    "last",
-                    "checked",
-                    "LastMessageSent",
-                    "SavedDm",
-                    "verifiedMine",
-                    "completeDay",
-                    "publicProfile",
-                    "avatar",
-                )
-                .forEach { f.remove(it) }
-        }
+        val changed = f.changeTarget(handle)
         if (!group && (changed || f.avatar.isBlank() || f.displayName.isBlank()))
             f.put("profileNext", 0)
         f.put("IsEnabled", include)
-        if (!pinned) f.put("Username", handle)
-        f.put("DisplayName", if (group) handle else name.text.toString().trim())
+        f.put("DisplayName", if (group) handle else name.text.toString().trim()
+            .takeUnless { changed && it == original.str("DisplayName") }.orEmpty())
         p.edit().remove("excluded_streak_handle_" + handle.lowercase()).apply()
         store.save(list)
         shown.dismiss()

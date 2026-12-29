@@ -116,13 +116,13 @@ unsafe extern "C" fn streak_prepare(
                         .await?
                     {
                         let activity = s.api.activity(&chat, &rows);
+                        let mut output = format!("ok|{pin}|{handle}|{activity}");
+                        s.api
+                            .append_dm(&mut output, &chat, saved, complete, midnight);
                         if !read_only {
                             s.prepared = Some((chat, rows));
                         }
-                        return Ok(format!(
-                            "ok|{pin}|{handle}|{activity}|{saved}|{}",
-                            u8::from(complete)
-                        ));
+                        return Ok(output);
                     }
                 }
                 let resolved = async {
@@ -178,10 +178,7 @@ unsafe extern "C" fn streak_prepare(
                 let activity = s.api.activity(&chat, &before);
                 let mut output = format!("ok|{id}|{h}|{activity}");
                 if let Some(dm) = s.api.saved_dm(&chat, &id) {
-                    output.push('|');
-                    output.push_str(&dm);
-                    output.push('|');
-                    output.push(if complete { '1' } else { '0' });
+                    s.api.append_dm(&mut output, &chat, &dm, complete, midnight);
                 }
                 if !read_only {
                     s.prepared = Some((chat, before));

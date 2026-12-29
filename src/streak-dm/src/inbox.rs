@@ -48,11 +48,16 @@ struct PageRequest {
     page: Page,
 }
 
+#[cfg(test)]
+type MockReplies = std::collections::VecDeque<(&'static str, Result<Vec<u8>>)>;
+
 pub struct Inbox {
     http: Client,
     cookie: header::HeaderValue,
     chats: Vec<Chat>,
     recent: HashMap<String, Vec<MessageBody>>,
+    // Only timestamps of completed restore notices, scoped to this session and chat.
+    restored: std::sync::Mutex<HashMap<(String, i64), i64>>,
     handles: HashMap<i64, String>,
     owner: Option<i64>,
     complete: bool,
@@ -60,7 +65,7 @@ pub struct Inbox {
     attempted: HashSet<String>,
     stats: Option<crate::activity::Streaks>,
     #[cfg(test)]
-    replies: std::sync::Mutex<std::collections::VecDeque<(&'static str, Result<Vec<u8>>)>>,
+    replies: std::sync::Mutex<MockReplies>,
     #[cfg(test)]
     history_anchors: std::sync::Mutex<Vec<i64>>,
 }
@@ -87,15 +92,48 @@ fn system_notice(row: &MessageBody) -> bool {
         && !fields.contains_key("text")
 }
 
+// An invitation to restore, a milestone or ordinary message is not a restore.
+fn completed_restore(row: &MessageBody) -> bool {
+    let Ok(fields) = serde_json::from_slice::<serde_json::Value>(&row.content) else {
+        return false;
+    };
+    ["template", "fallback_tips", "tips"].iter().any(|key| {
+        let Some(value) = fields[*key].as_str() else {
+            return false;
+        };
+        let value = value.to_ascii_lowercase();
+        if value.contains('?')
+            || value.contains("can be restored")
+            || value.contains("get your streak restored")
+        {
+            return false;
+        }
+        matches!(value.as_str(), "streak_restored" | "streak_restore_success")
+            || value.trim_end_matches(['.', '!']) == "streak restored"
+            || [
+                "streak was restored",
+                "streak has been restored",
+                "restored your streak",
+                "restored the streak",
+            ]
+            .iter()
+            .any(|s| value.contains(s))
+    })
+}
+
+fn seconds(time: i64) -> i64 {
+    if time > 100_000_000_000 {
+        time / 1000
+    } else {
+        time
+    }
+}
+
 // History can contain older records attributed to neither participant.
 // Ignore them only in this exact chat, never as evidence of a
 // reply, a day boundary, or permission to send.
 fn old_unrelated_row(c: &Chat, ids: [i64; 2], row: &MessageBody, midnight: i64) -> bool {
-    let time = if row.create_time > 100_000_000_000 {
-        row.create_time / 1000
-    } else {
-        row.create_time
-    };
+    let time = seconds(row.create_time);
     time > 0
         && time < midnight
         && !ids.contains(&row.sender)
@@ -199,6 +237,7 @@ impl Inbox {
             cookie,
             chats: vec![],
             recent: HashMap::new(),
+            restored: Default::default(),
             handles: HashMap::new(),
             owner: None,
             complete: false,
@@ -271,6 +310,31 @@ impl Inbox {
 
     pub fn activity(&self, c: &Chat, rows: &[MessageBody]) -> String {
         crate::activity::summary(c, self.owner, rows, self.stats.as_ref())
+    }
+
+    // Preserve the original 13 fields unless we have a separate restore timestamp.
+    pub(crate) fn append_dm(
+        &self,
+        output: &mut String,
+        chat: &Chat,
+        dm: &str,
+        complete: bool,
+        midnight: i64,
+    ) {
+        output.push('|');
+        output.push_str(dm);
+        output.push('|');
+        output.push(if complete { '1' } else { '0' });
+        let key = (chat.conversation_id.clone(), chat.conversation_short_id);
+        if let Ok(events) = self.restored.lock() {
+            if let Some(time) = events
+                .get(&key)
+                .filter(|&&t| t >= midnight && t <= now() / 1000)
+            {
+                output.push('|');
+                output.push_str(&time.to_string());
+            }
+        }
     }
 
     // The mobile streak endpoint accepts the session cookie only. Never forward
@@ -790,6 +854,36 @@ impl Inbox {
             )
             .await?;
         let mut page = response.messages_in_conversation_body.ok_or("incomplete")?;
+        let mut restored = 0;
+        for row in &page.messages {
+            if !system_notice(row) {
+                continue;
+            }
+            if c.conversation_type == 1 {
+                if row.conversation_type != 1
+                    || row.conversation_short_id != c.conversation_short_id
+                    || !same_chat(&row.conversation_id, &c.conversation_id)
+                {
+                    return Err("account");
+                }
+                if row.status == 0
+                    && row.server_message_id > 0
+                    && pair(c).is_some_and(|ids| ids.contains(&row.sender))
+                    && completed_restore(row)
+                {
+                    restored = restored.max(seconds(row.create_time));
+                }
+            }
+        }
+        if restored > 0 {
+            let key = (c.conversation_id.clone(), c.conversation_short_id);
+            self.restored
+                .lock()
+                .map_err(|_| "incomplete")?
+                .entry(key)
+                .and_modify(|old| *old = (*old).max(restored))
+                .or_insert(restored);
+        }
         page.messages.retain(|row| !system_notice(row));
         Ok(page)
     }
@@ -1692,6 +1786,37 @@ mod tests {
         assert!(result.starts_with("ok|22|friend|0|120|120|"), "{result}");
         assert_eq!(s.prepared.unwrap().1.len(), 1);
         assert!(s.api.attempted.is_empty());
+    }
+
+    #[test]
+    fn restore_is_separate_from_a_send_and_never_inferred_from_an_offer() {
+        let saved = learn_dm();
+        for (template, confirmed) in [
+            ("streak_restored", true),
+            ("restore_available", false),
+            ("Get your streak restored", false),
+        ] {
+            let mut s = dm_session();
+            let event = MessageBody {
+                message_type: 1,
+                sender: 11,
+                server_message_id: 41,
+                content: serde_json::to_vec(&serde_json::json!({
+                    "template":template, "tips":"", "fallback_tips":""
+                }))
+                .unwrap(),
+                ..reply()
+            };
+            s.api
+                .replies
+                .get_mut()
+                .unwrap()
+                .push_back((HISTORY, Ok(dm_page(vec![event, reply()]))));
+            let result = prepare_dm(&mut s, 1, &saved);
+            assert!(result.starts_with("ok|22|friend|0|120|120|"), "{result}");
+            assert_eq!(result.split('|').nth(13), confirmed.then_some("120"));
+            assert!(s.prepared.is_none());
+        }
     }
 
     #[test]

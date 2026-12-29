@@ -22,6 +22,7 @@ class MainActivity : Surface() {
     lateinit var scroll: ScrollView
     private lateinit var pull: SwipeRefreshLayout
     private var refreshPending = false
+    private var manualPending = false
     private lateinit var root: FrameLayout
     private var tabBar: LinearLayout? = null
     lateinit var body: LinearLayout
@@ -29,8 +30,8 @@ class MainActivity : Surface() {
     var updateChatSheet: (() -> Unit)? = null
     var updateImportItem: (() -> Unit)? = null
     private var checking: ProgressBar? = null
-    private var restoreDialog: androidx.appcompat.app.AlertDialog? = null
-    private var restoreStage: TextView? = null
+    private var loadingDialog: androidx.appcompat.app.AlertDialog? = null
+    private var loadingStage: TextView? = null
     private var visibleProfile: String? = null
     var tab = 0
     private val tabs = listOf("Home", "Friends", "Settings")
@@ -108,9 +109,9 @@ class MainActivity : Surface() {
         active = true
         Schedule.arm(this)
         Engine.updated = {
-            showRestoreStatus()
+            showLoading()
             if (!Engine.busy) {
-                if (refreshPending) refresh(immediate = true)
+                if (refreshPending) refresh(immediate = true, manual = manualPending)
                 else pull.isRefreshing = false
             }
             updateImportItem?.invoke()
@@ -121,10 +122,10 @@ class MainActivity : Surface() {
             else draw()
         }
         draw()
-        showRestoreStatus()
+        showLoading()
         if (tabBar != null) preloadPhotos(store)
         val today = midnight()
-        refresh(immediate = refreshPending || today != lastDay)
+        refresh(immediate = refreshPending || today != lastDay, manual = manualPending)
         lastDay = today
         root.postDelayed(ticker, nextCheckDelayMs(System.currentTimeMillis(), today))
     }
@@ -133,20 +134,28 @@ class MainActivity : Surface() {
         active = false
         Engine.updated = null
         root.removeCallbacks(ticker)
-        dismissRestoreProgress()
+        dismissLoading()
         super.onPause()
     }
 
-    private fun dismissRestoreProgress() {
-        restoreDialog?.dismiss()
-        restoreDialog = null
-        restoreStage = null
+    private fun dismissLoading() {
+        loadingDialog?.dismiss()
+        loadingDialog = null
+        loadingStage = null
     }
 
-    private fun showRestoreStatus() {
-        val stage = Engine.restoreProgress
-        if (stage != null) {
-            if (restoreDialog == null) {
+    fun showLoading() {
+        val mode = Engine.foregroundMode ?: if (manualPending && Engine.busy) READ else null
+        if (mode != null && active) {
+            val title = when (mode) {
+                IMPORT -> "Importing streaks"
+                RESTORE -> "Restoring streak"
+                SEND -> "Sending messages"
+                CHECK -> "Evening check"
+                else -> "Updating streaks"
+            }
+            val stage = Engine.restoreProgress ?: Engine.progress.ifBlank { "Checking conversations…" }
+            if (loadingDialog == null) {
                 val content = box(true).apply {
                     pad(24, 24)
                     addView(ProgressBar(context).apply {
@@ -155,16 +164,36 @@ class MainActivity : Surface() {
                     val detail = label(stage, 16).apply {
                         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
                     }
-                    restoreStage = detail
+                    loadingStage = detail
                     put(detail, 1f, 16)
                 }
-                restoreDialog = alert().setTitle("Restoring streak")
-                    .setView(content).setCancelable(false).show()
+                val dialog = alert().setTitle(title).setView(content).setCancelable(false)
+                if (mode != RESTORE) dialog.setNegativeButton("Stop", null)
+                loadingDialog = dialog.show().apply {
+                    window?.setDimAmount(0.5f)
+                    getButton(android.content.DialogInterface.BUTTON_NEGATIVE)?.apply {
+                        isEnabled = !Engine.stop
+                        setOnClickListener {
+                            if (manualPending) {
+                                manualPending = false
+                                refreshPending = false
+                                if (Engine.foregroundMode == null) {
+                                    dismissLoading()
+                                    pull.isRefreshing = false
+                                    return@setOnClickListener
+                                }
+                            }
+                            Engine.stop = true
+                            isEnabled = false
+                            loadingStage?.text = "Stopping after the current request…"
+                        }
+                    }
+                }
             }
-            restoreStage?.text = stage
+            if (!Engine.stop) loadingStage?.text = stage
             return
         }
-        dismissRestoreProgress()
+        dismissLoading()
         Engine.restoreResult?.let { result ->
             Engine.restoreResult = null
             alert().setTitle("Streak restore").setMessage(result)
@@ -172,23 +201,31 @@ class MainActivity : Surface() {
         }
     }
 
-    fun refresh(includeRemoved: Boolean = false, immediate: Boolean = false) {
+    fun refresh(includeRemoved: Boolean = false, immediate: Boolean = false, manual: Boolean = false) {
         if (!loggedIn() || Preview.enabled) {
+            manualPending = false
             refreshPending = false
             pull.isRefreshing = false
             return
         }
         if (Engine.busy) {
             if (immediate) refreshPending = true
+            if (manual) {
+                manualPending = true
+                showLoading()
+            }
             return
         }
         if (!refreshDue(lastCheck, now(), midnight(), immediate || includeRemoved)) return
+        val block = lastCheck == 0L || manual || includeRemoved
+        manualPending = false
         refreshPending = false
         lastCheck = now()
         Engine.progress = if (includeRemoved) "Finding streaks…" else ""
-        Engine.submit(this, if (includeRemoved) IMPORT else READ) { run ->
+        Engine.submit(this, if (includeRemoved) IMPORT else READ, foreground = block) { run ->
             if (includeRemoved && active && run.summary.isNotBlank()) tip(run.summary)
         }
+        if (block) showLoading()
         checking?.visibility = View.VISIBLE
         updateImportItem?.invoke()
         updateCheck?.invoke()
@@ -290,7 +327,7 @@ class MainActivity : Surface() {
             setColorSchemeColors(accent)
             setProgressBackgroundColorSchemeColor(panel)
             addView(scroll, MATCH_PARENT, MATCH_PARENT)
-            setOnRefreshListener { refresh(immediate = true) }
+            setOnRefreshListener { refresh(immediate = true, manual = true) }
         }
         root.addView(pull, MATCH_PARENT, MATCH_PARENT)
     }
@@ -480,7 +517,7 @@ class MainActivity : Surface() {
             return
         }
         Engine.progress = "Checking conversations…"
-        Engine.submit(this, mode, ids) { run ->
+        Engine.submit(this, mode, ids, foreground = true) { run ->
             if (active && mode != RESTORE)
                 alert()
                     .setTitle(if (mode == CHECK) "Evening check" else "Streak Saver")
@@ -488,7 +525,7 @@ class MainActivity : Surface() {
                     .setPositiveButton("Done", null)
                     .show()
         }
-        if (mode == RESTORE) showRestoreStatus()
+        showLoading()
         draw()
     }
 

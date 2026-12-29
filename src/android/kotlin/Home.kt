@@ -12,7 +12,6 @@ fun MainActivity.home() {
     val due = enabledFriends.filter { it.inRecipientPicker }
     val streaks = label("", 21, fg, true)
     val active = label("", 21, fg, true)
-    val sent = label("", 21, fg, true)
     val waiting = label("", 21, fg, true)
     val unknown = label("", 14, muted).apply {
         minimumHeight = dp(44)
@@ -24,7 +23,7 @@ fun MainActivity.home() {
             val details = pending.joinToString("\n\n") { f ->
                 val flame = if (f.activeStreak) "Active" else "Fading"
                 val reason = f.str("readIssue").ifEmpty {
-                    if (f.optLong("verifiedMine") >= midnight()) "Sent today. Reply history is incomplete."
+                    if (isToday(f.optLong("verifiedMine"))) "Sent today. Reply history is incomplete."
                     else "Today’s messages haven’t fully loaded."
                 }
                 "${f.listName} · $flame\n$reason"
@@ -33,7 +32,9 @@ fun MainActivity.home() {
                 .setNegativeButton("Close", null)
                 .setPositiveButton("Retry checks") { _, _ ->
                     if (!Engine.busy && loggedIn()) {
-                        Engine.submit(this@home, READ, pending.map { it.id }.toSet())
+                        Engine.progress = "Checking conversations…"
+                        Engine.submit(this@home, READ, pending.map { it.id }.toSet(), foreground = true)
+                        showLoading()
                         updateCheck?.invoke()
                     }
                 }.show()
@@ -44,7 +45,6 @@ fun MainActivity.home() {
         val progress = dailyProgress(rows)
         streaks.showValue(progress.streaks.toString())
         active.showValue(progress.active.toString())
-        sent.showValue(progress.sent.toString())
         waiting.showValue(progress.waiting.toString())
         unknown.showValue(
             when {
@@ -76,15 +76,9 @@ fun MainActivity.home() {
             box(true).apply {
                 metric("Streaks", streaks, R.drawable.ic_friends, muted)
                 metric("Active", active, R.drawable.ic_flame, orange)
-            },
-            gap = 18,
-        )
-        put(
-            box(true).apply {
-                metric("Sent today", sent, R.drawable.ic_send, accent)
                 metric("Waiting", waiting, R.drawable.ic_clock, muted)
             },
-            gap = 14,
+            gap = 18,
         )
         put(unknown, gap = 8)
         fun info(title: String, value: String, tap: (() -> Unit)? = null) {

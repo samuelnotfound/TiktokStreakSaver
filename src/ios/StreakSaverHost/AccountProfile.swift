@@ -22,21 +22,27 @@ import SwiftUI
         return url
     }
 
-    static func update(id: String, username: String, nickname: String, avatar: String, session: String) async {
+    static func update(id: String, username: String, nickname: String, session: String) {
         guard LoginSession.cookies == session, !username.isEmpty else { return }
         let previous = SharedSettings.shared.getString("account_id")
         if previous.isEmpty ? name.lowercased() != "@" + username.lowercased() : previous != id { clear() }
         SharedSettings.shared.setString("account_id", id)
         SharedSettings.shared.setString("account_handle", "@" + username)
         if !nickname.isEmpty { SharedSettings.shared.setString("account_display_name", nickname) }
-        guard let url = photoURL(avatar) else { return }
+    }
+
+    static func updatePhoto(avatar: String, id: String, session: String) async {
+        guard let url = photoURL(avatar), !Task.isCancelled else { return }
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
         config.httpCookieStorage = nil
         config.timeoutIntervalForRequest = 6
-        guard let (data, response) = try? await URLSession(configuration: config).data(from: url),
+        let client = URLSession(configuration: config)
+        defer { client.finishTasksAndInvalidate() }
+        guard let (data, response) = try? await client.data(from: url), !Task.isCancelled,
               response.mimeType?.hasPrefix("image/") == true, data.count < 4_194_304,
-              UIImage(data: data) != nil, LoginSession.cookies == session, name == "@" + username else { return }
+              UIImage(data: data) != nil, LoginSession.cookies == session,
+              SharedSettings.shared.getString("account_id") == id else { return }
         try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 }

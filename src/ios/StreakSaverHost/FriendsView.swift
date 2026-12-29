@@ -24,16 +24,7 @@ struct FriendLabel: View {
                     await loadPhoto()
                 }
             VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 5) {
-                    Text(name).font(.headline).lineLimit(1)
-                    if friend.live, let a = friend.activity {
-                        if !showUsername { Spacer(minLength: 4) }
-                        HStack(spacing: 3) {
-                            Image(systemName: "flame.fill").foregroundStyle(friend.fading ? Color.gray : Color.orange)
-                            Text(String(a.days)).font(.subheadline.bold()).monospacedDigit()
-                        }.fixedSize()
-                    }
-                }
+                Text(name).font(.headline).lineLimit(1)
                 if showUsername {
                     if !friend.isGroup && !friend.displayName.isEmpty {
                         Text(friend.target).font(.subheadline).foregroundStyle(.secondary)
@@ -41,6 +32,19 @@ struct FriendLabel: View {
                 } else if let label = friend.restoreLabel {
                     Text(label).font(.subheadline).foregroundStyle(.secondary)
                 }
+            }
+            if friend.live, let a = friend.activity {
+                if !showUsername { Spacer(minLength: 4) }
+                VStack(spacing: 3) {
+                    HStack(spacing: 3) {
+                        Image(systemName: "flame.fill").foregroundStyle(friend.fading ? Color.gray : Color.orange)
+                        Text(String(a.days)).font(.subheadline.bold()).monospacedDigit()
+                    }
+                    if let action = friend.todayAction {
+                        Image(systemName: "checkmark.circle.fill").font(.subheadline)
+                            .foregroundStyle(.green).accessibilityLabel(Text(action))
+                    }
+                }.fixedSize()
             }
         }
     }
@@ -195,7 +199,7 @@ private struct EditFriend: View {
                          (friend.tikTokID == nil ? "Enter a unique TikTok username from an existing conversation." :
                          "This friend is linked by account ID. A username change will follow the same account."))
                 }
-                if let saved, !saved.detailStatus.isEmpty || store.readIssues[saved.id] != nil || saved.lastOutgoing != nil {
+                if let saved, !saved.detailStatus.isEmpty || store.readIssues[saved.id] != nil || saved.lastOutgoing != nil || saved.restoredToday != nil {
                     Section("Activity") {
                         let issue = store.readIssues[saved.id]
                         let status = saved.detailStatus
@@ -203,6 +207,9 @@ private struct EditFriend: View {
                             LabeledContent("Last from them", value: reply.activityTime)
                         } else if !status.isEmpty && (issue == nil || saved.sentToday || saved.activity?.activeToday == true || saved.activity?.restoreDeadline != nil) {
                             Text(status)
+                        }
+                        if let date = saved.restoredToday {
+                            LabeledContent("Streak restored", value: date.activityTime)
                         }
                         if let last = saved.lastOutgoing {
                             LabeledContent("Last from you", value: last.activityTime)
@@ -232,8 +239,9 @@ private struct EditFriend: View {
                     Button("Save") {
                         // Preserve activity and account links refreshed while this sheet was open.
                         var value = saved ?? friend
-                        if value.tikTokID == nil { value.username = friend.isGroup ? display : name }
-                        value.displayName = display
+                        let changed = value.changeTarget(friend.isGroup ? display : name)
+                        if changed { store.readIssues.removeValue(forKey: value.id) }
+                        value.displayName = changed && !friend.isGroup && display == saved?.displayName ? "" : display
                         value.isEnabled = friend.isEnabled
                         if let i = store.friends.firstIndex(where: { $0.id == friend.id }) {
                             store.friends[i] = value

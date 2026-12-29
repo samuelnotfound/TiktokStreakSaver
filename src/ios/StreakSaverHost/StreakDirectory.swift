@@ -30,12 +30,17 @@ extension StreakStore {
             guard signedIn, LoginSession.cookies == session else { return }
             nextImport = Date().addingTimeInterval(300)
             if let account = directory?.account {
-                await AccountProfile.update(id: account.id, username: account.username, nickname: account.name,
-                                            avatar: account.avatar, session: session)
-                guard signedIn, LoginSession.cookies == session else { return }
+                AccountProfile.update(id: account.id, username: account.username,
+                                      nickname: account.name, session: session)
                 accountName = AccountProfile.name
                 displayName = AccountProfile.displayName
                 photo = AccountProfile.photo
+                photoTask?.cancel()
+                photoTask = Task {
+                    await AccountProfile.updatePhoto(avatar: account.avatar, id: account.id, session: session)
+                    guard !Task.isCancelled, signedIn, LoginSession.cookies == session else { return }
+                    photo = AccountProfile.photo
+                }
             }
             guard let directory, directory.available else {
                 importStatus = "Couldn’t check your streaks. Your saved friends are unchanged."

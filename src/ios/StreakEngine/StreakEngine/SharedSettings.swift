@@ -45,7 +45,11 @@ public struct FriendConfig: Codable {
         id = try container.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
         avatar = try container.decodeIfPresent(String.self, forKey: .avatar)
         activity = try container.decodeIfPresent(ChatSnapshot.self, forKey: .activity)
-        tikTokID = try container.decodeIfPresent(String.self, forKey: .tikTokID)
+        if let numeric = try? container.decode(Int64.self, forKey: .tikTokID) {
+            tikTokID = String(numeric)
+        } else {
+            tikTokID = try container.decodeIfPresent(String.self, forKey: .tikTokID)
+        }
         username = try container.decodeIfPresent(String.self, forKey: .username) ?? ""
         displayName = try container.decodeIfPresent(String.self, forKey: .displayName) ?? ""
         isEnabled = try container.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true
@@ -272,32 +276,29 @@ public final class SharedSettings {
         let json = getString(SharedConstants.friendsListKey)
         guard !json.isEmpty, let data = json.data(using: .utf8),
               let friends = try? SharedJsonCodec.decoder.decode([FriendConfig].self, from: data) else { return [] }
-        saveFriendsToFile(json)
+        saveSnapshot(json, to: friendsListFileURL)
         return friends
     }
 
-    public func saveFriends(_ friends: [FriendConfig]) {
+    @discardableResult
+    public func saveFriends(_ friends: [FriendConfig]) -> Bool {
         guard let data = try? SharedJsonCodec.encoder.encode(friends),
-              let json = String(data: data, encoding: .utf8) else { return }
-        saveFriendsToFile(json)
-        setString(SharedConstants.friendsListKey, json)
+              let json = String(data: data, encoding: .utf8) else { return false }
+        return saveSnapshot(json, to: friendsListFileURL, mirror: SharedConstants.friendsListKey)
     }
 
-    private func saveFriendsToFile(_ json: String) {
-        let url = friendsListFileURL
-        let temp = url.appendingPathExtension("tmp")
+    // The widget may read either file during a write. Keep the last good file
+    // available until its replacement is ready.
+    @discardableResult
+    private func saveSnapshot(_ json: String, to url: URL, mirror: String? = nil) -> Bool {
         do {
-            try FileManager.default.createDirectory(
-                at: url.deletingLastPathComponent(),
-                withIntermediateDirectories: true
-            )
-            try json.write(to: temp, atomically: true, encoding: .utf8)
-            if FileManager.default.fileExists(atPath: url.path) {
-                try FileManager.default.removeItem(at: url)
-            }
-            try FileManager.default.moveItem(at: temp, to: url)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
+                                                    withIntermediateDirectories: true)
+            try json.write(to: url, atomically: true, encoding: .utf8)
+            if let mirror { setString(mirror, json) }
+            return true
         } catch {
-            // Best-effort; UserDefaults mirror remains for MAUI reads during transition.
+            return false
         }
     }
 
@@ -306,7 +307,7 @@ public final class SharedSettings {
         guard !FileManager.default.fileExists(atPath: url.path) else { return }
         let json = getString(SharedConstants.friendsListKey)
         guard !json.isEmpty else { return }
-        saveFriendsToFile(json)
+        saveSnapshot(json, to: friendsListFileURL)
     }
 
     public func getMessageText() -> String {
@@ -356,19 +357,18 @@ public final class SharedSettings {
         ]
     }
 
-    func clearHistory() {
-        saveRunHistoryToFile("[]")
-        setString(SharedConstants.runHistoryKey, "[]")
+    func clearHistory() -> Bool {
+        saveSnapshot("[]", to: runHistoryFileURL, mirror: SharedConstants.runHistoryKey)
     }
 
-    public func addRunResult(_ result: StreakRunResult) {
+    @discardableResult
+    public func addRunResult(_ result: StreakRunResult) -> Bool {
         var history = getRunHistory()
         history.insert(result, at: 0)
         if history.count > 50 { history = Array(history.prefix(50)) }
         guard let data = try? SharedJsonCodec.encoder.encode(history),
-              let json = String(data: data, encoding: .utf8) else { return }
-        saveRunHistoryToFile(json)
-        setString(SharedConstants.runHistoryKey, json)
+              let json = String(data: data, encoding: .utf8) else { return false }
+        return saveSnapshot(json, to: runHistoryFileURL, mirror: SharedConstants.runHistoryKey)
     }
 
     public func getRunHistory() -> [StreakRunResult] {
@@ -384,30 +384,12 @@ public final class SharedSettings {
         return (try? SharedJsonCodec.decoder.decode([StreakRunResult].self, from: data)) ?? []
     }
 
-    private func saveRunHistoryToFile(_ json: String) {
-        let url = runHistoryFileURL
-        let temp = url.appendingPathExtension("tmp")
-        do {
-            try FileManager.default.createDirectory(
-                at: url.deletingLastPathComponent(),
-                withIntermediateDirectories: true
-            )
-            try json.write(to: temp, atomically: true, encoding: .utf8)
-            if FileManager.default.fileExists(atPath: url.path) {
-                try FileManager.default.removeItem(at: url)
-            }
-            try FileManager.default.moveItem(at: temp, to: url)
-        } catch {
-            // UserDefaults mirror remains for MAUI reads during transition.
-        }
-    }
-
     private func migrateRunHistoryToFileIfNeeded() {
         let url = runHistoryFileURL
         guard !FileManager.default.fileExists(atPath: url.path) else { return }
         let json = getString(SharedConstants.runHistoryKey)
         guard !json.isEmpty else { return }
-        saveRunHistoryToFile(json)
+        saveSnapshot(json, to: runHistoryFileURL)
     }
 
     public func setLastRun(_ date: Date) {

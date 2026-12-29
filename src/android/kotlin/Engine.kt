@@ -26,6 +26,8 @@ object Engine {
     @Volatile var progress = ""
     @Volatile var stop = false
     var updated: (() -> Unit)? = null
+    var foregroundMode: String? = null
+        private set
     var restoreProgress: String? = null
         private set
     var restoreResult: String? = null
@@ -41,7 +43,7 @@ object Engine {
     private val pendingUpdate = AtomicBoolean()
     private val publish = Runnable {
         pendingUpdate.set(false)
-        if (refreshing) updated?.invoke()
+        if (refreshing || foregroundMode != null) updated?.invoke()
     }
 
     fun showPartialResults() {
@@ -66,24 +68,30 @@ object Engine {
         ctx: Context,
         mode: String,
         ids: Set<String> = emptySet(),
+        foreground: Boolean = false,
         complete: (Run) -> Unit = {},
     ) {
         if (Preview.enabled || (busy && mode in listOf(READ, IMPORT))) return
         val app = ctx.applicationContext
         jobs.incrementAndGet()
+        if (foreground) {
+            stop = false
+            foregroundMode = mode
+        }
         if (mode == READ || mode == IMPORT) refreshing = true
         if (mode == RESTORE) restoreProgress = "Checking eligibility with TikTok…"
         worker.execute {
-            stop = false
+            if (!foreground) stop = false
             val run =
                 try {
                     Sync(app, mode, ids).execute()
                 } catch (_: Exception) {
                     Run("Couldn’t complete the check. See TikTok before retrying.", true)
                 }
-            if (mode == READ || mode == IMPORT) refreshing = false
-            jobs.decrementAndGet()
             main.post {
+                if (mode == READ || mode == IMPORT) refreshing = false
+                if (foreground) foregroundMode = null
+                jobs.decrementAndGet()
                 main.removeCallbacks(publish)
                 pendingUpdate.set(false)
                 if (mode == RESTORE) {
@@ -185,6 +193,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
             for ((index, f) in ordered.withIndex()) {
                 if (!valid()) break
                 Engine.progress = "Checking ${index+1} of ${queue.size}"
+                if (!read) Engine.showPartialResults()
                 val ok = process(f)
                 if (read) Engine.showPartialResults()
                 if (!ok && !read && !p.flag("skip_unreachable_users", true)) break
@@ -324,12 +333,15 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
             val parts = prepare(f) ?: return failed("incomplete")
             if (!valid()) return false
             if (parts[0] != "ok") return failed(parts[0])
-            if (parts.size !in 11..13) return failed("incomplete")
+            if (parts.size !in 11..14) return failed("incomplete")
+            val activity = parts.subList(3, 11).map { it.toLongOrNull() ?: return failed("incomplete") }
+            if (parts.size >= 13 && parts[12] !in listOf("0", "1")) return failed("incomplete")
+            val restored = if (parts.size == 14) parts[13].toLongOrNull() ?: return failed("incomplete") else 0L
             if (!f.group) {
                 val peer = parts[1]
                 val user = parts[2]
                 if (
-                    peer.toLongOrNull() == null ||
+                    (peer.toLongOrNull() ?: 0L) <= 0L ||
                         user.isEmpty() ||
                         (if (f.peer.isEmpty()) !user.equals(f.handle, true) else f.peer != peer)
                 )
@@ -345,7 +357,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                 if (!user.equals(f.handle, true)) f.put("PreviousUsername", f.handle)
                 f.put("TikTokId", peer).put("Username", user)
             }
-            val activity = parts.subList(3, 11).map { it.toLongOrNull() ?: return failed("incomplete") }
+            f.recordRestore(restored, parts.getOrNull(12) == "1", activity[0])
             if (!f.group && parts.size >= 12 && parts[11].isNotEmpty()) f.put("SavedDm", parts[11])
             f.put("verifiedMine", maxOf(f.optLong("verifiedMine"), activity[0]))
             f.put("completeDay", parts.getOrNull(12) == "1")
@@ -369,8 +381,8 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                 if (f.restorable)
                     results.add(f.title + " · Restore before " + ctx.stamp(f.optLong("until")))
                 else if (
-                    f.optBoolean("completeDay") && f.optLong("verifiedMine") >= midnight() &&
-                        f.optLong("theirs") < midnight() && p.flag("evening_remind", true)
+                    f.optBoolean("completeDay") && isToday(f.optLong("verifiedMine")) &&
+                        !isToday(f.optLong("theirs")) && p.flag("evening_remind", true)
                 )
                     results.add(f.title + " · Waiting for a reply")
                 return true
@@ -387,6 +399,10 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                 if (p.number(key) < end && valid() && p.edit().putLong(key, end).commit()) {
                     Engine.restoring(mode == RESTORE, "Restoring the streak with ${f.title}…\nWaiting for TikTok to confirm.")
                     val reply = Native.restore(ptr, f.peer.toLong(), end)?.decodeToString()
+                    if (reply == "ok" && valid()) {
+                        f.put("restored", now())
+                        db.saveCheck(rows)
+                    }
                     if (reply in listOf("ineligible", "account", "network", "login"))
                         p.edit().remove(key).commit()
                     val result = f.title + " · " + restoreOutcome(reply)

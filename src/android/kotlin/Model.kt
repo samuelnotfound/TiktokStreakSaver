@@ -164,8 +164,37 @@ val JSONObject.live
     get() = !group && optInt("days") >= 3 && optLong("end") > now()
 val JSONObject.activeStreak
     get() = live && optLong("active") > now()
+fun isToday(value: Long, start: Long = midnight()) = value >= start && value < nextMidnight(start)
+
 val JSONObject.sent
-    get() = optLong("mine") >= midnight()
+    get() = isToday(optLong("mine"))
+val JSONObject.restoredToday
+    get() = !group && isToday(optLong("restored"))
+val JSONObject.todayAction: String?
+    get() {
+        if (group) return null
+        val sentToday = isToday(optLong("verifiedMine"))
+        return when {
+            sentToday && restoredToday -> "Sent and restored today"
+            sentToday -> "Message sent today"
+            restoredToday -> "Streak restored today"
+            else -> null
+        }
+    }
+
+// A changed handle is a different target until a TikTok ID is pinned.
+fun JSONObject.changeTarget(newHandle: String): Boolean {
+    if (peer.isNotEmpty()) return false
+    val changed = !handle.equals(newHandle, ignoreCase = !group)
+    put("Username", newHandle)
+    if (!changed) return false
+    for (key in listOf("mine", "theirs", "last", "checked", "verifiedMine", "completeDay",
+        "LastMessageSent", "LastChatCheck", "LastReply", "LastGroupActivity", "SavedDm",
+        "publicProfile", "avatar", "PreviousUsername", "readIssue", "restored", "days",
+        "active", "end", "until", "remaining", "profileNext")) remove(key)
+    return true
+}
+
 
 data class DailyProgress(val streaks: Int, val active: Int, val sent: Int, val waiting: Int, val unverified: Int)
 
@@ -196,9 +225,20 @@ fun restoreOutcome(status: String?) =
         else -> "Restore not confirmed. Check the chat in TikTok before trying again."
     }
 
+// An older build cached a restore notice as a DM. Correct that exact timestamp
+// only on a complete read. Never erase newer sends or infer a send from a restore.
+fun JSONObject.recordRestore(timestamp: Long, complete: Boolean, outgoing: Long) {
+    if (group || timestamp <= 0 || !isToday(timestamp)) return
+    put("restored", maxOf(optLong("restored"), timestamp))
+    if (complete && !isToday(outgoing) && optLong("verifiedMine") == timestamp) {
+        put("verifiedMine", outgoing)
+        if (optLong("mine") == timestamp) put("mine", outgoing)
+    }
+}
+
 fun retryPartialRead(mode: String, f: JSONObject, parts: List<String>, day: Long): Boolean {
     if (f.group || !readOnlyCheck(mode, false) || parts.firstOrNull() != "ok" ||
-        parts.size !in 11..13 || parts.getOrNull(12) == "1" || f.peer.isBlank() || f.peer != parts[1]) return false
+        parts.size !in 11..14 || parts.getOrNull(12) == "1" || f.peer.isBlank() || f.peer != parts[1]) return false
     val tomorrow = nextMidnight(day)
     val mine = maxOf(f.optLong("verifiedMine"), parts[3].toLongOrNull() ?: 0)
     val theirs = maxOf(f.optLong("theirs"), parts[4].toLongOrNull() ?: 0)
@@ -207,9 +247,13 @@ fun retryPartialRead(mode: String, f: JSONObject, parts: List<String>, day: Long
 
 fun combineActivity(first: List<String>, retry: List<String>): List<String> {
     if (retry.firstOrNull() in setOf("network", "unavailable", "partial", "incomplete", "inbox")) return first
-    if (retry.firstOrNull() != "ok" || retry.size !in 11..13 || retry[1] != first[1]) return retry
+    if (retry.firstOrNull() != "ok" || retry.size !in 11..14 || retry[1] != first[1]) return retry
     // Both reads are for the pinned peer. Keep evidence from either read.
     return retry.toMutableList().apply {
+        if (first.size == 14 && size >= 13) {
+            if (size == 13) add(first[13])
+            else this[13] = maxOf(first[13].toLongOrNull() ?: 0L, this[13].toLongOrNull() ?: 0L).toString()
+        }
         for (i in 3..5) this[i] = maxOf(first[i].toLongOrNull() ?: 0L, retry[i].toLongOrNull() ?: 0L).toString()
     }
 }
@@ -232,7 +276,7 @@ fun dailyProgress(rows: List<JSONObject>): DailyProgress {
 val JSONObject.inRecipientPicker
     get() = enabled && !group && !sent && !activeStreak
 val JSONObject.covered
-    get() = sent || group && optLong("last") >= midnight()
+    get() = sent || group && isToday(optLong("last"))
 val JSONObject.restorable
     get() =
         !group &&
@@ -249,7 +293,7 @@ fun JSONObject.subtitle(clock: (Long) -> String, stamp: (Long) -> String): Strin
     if (group) {
         if (covered) return "Active today"
     } else {
-        if (optLong("theirs") >= today) return "Last from them · " + clock(optLong("theirs"))
+        if (isToday(optLong("theirs"), today)) return "Last from them · " + clock(optLong("theirs"))
         if (sent) return "Waiting for a reply"
     }
     val checked = optLong("checked")
@@ -276,20 +320,18 @@ fun friend(handle: String, name: String, group: Boolean) =
         .put("IsGroup", group)
         .put("IsEnabled", true)
 
-fun parseTime(iso: String): Long? =
-    runCatching {
-            if (android.os.Build.VERSION.SDK_INT >= 26)
-                java.time.OffsetDateTime.parse(iso).toEpochSecond()
-            else throw IllegalArgumentException()
-        }
-        .getOrNull()
-        ?: runCatching {
-                SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US)
-                    .apply { if (iso.endsWith("Z")) timeZone = TimeZone.getTimeZone("UTC") }
-                    .parse(iso.take(19))!!
-                    .time / 1000
-            }
-            .getOrNull()
+// Old installations can store fractional seconds and an explicit UTC offset.
+// The sender only needs epoch seconds. Use the same strict parser on API 24 and later.
+private val savedTime = Regex("""(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d{1,9})?(Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)?""")
+
+fun parseTime(iso: String): Long? {
+    val (wall, offset) = savedTime.matchEntire(iso)?.destructured ?: return null
+    val pattern = "yyyy-MM-dd'T'HH:mm:ss" + if (offset.isEmpty()) "" else "XXX"
+    return runCatching {
+        SimpleDateFormat(pattern, Locale.US).apply { isLenient = false }
+            .parse(wall + offset)?.time?.div(1000)
+    }.getOrNull()
+}
 
 fun SharedPreferences.legacyTime(k: String): Long {
     val ticks = number(k)
@@ -428,14 +470,15 @@ class Store(val prefs: SharedPreferences) {
     // An absent ID is not evidence of an ended streak. Only refresh the metrics
     // of a uniquely pinned friend, without touching the chat's reply status.
     fun applyCounts(rows: List<JSONObject>, counts: JSONArray) {
-        val byId = counts.rows().associateBy { it.str("id") }
+        val byId = counts.rows().groupBy { it.str("id") }
         for (f in rows) {
             if (f.group || f.peer.isEmpty()) continue
-            val fresh = byId[f.peer] ?: continue
-            for (key in listOf("days", "active", "end", "until", "remaining")) f.put(
-                key,
-                fresh.opt(key),
-            )
+            val fresh = byId[f.peer]?.singleOrNull() ?: continue
+            if (fresh.optInt("days", -1) < 0 || fresh.optLong("end", -1) < 0 ||
+                fresh.optLong("active", -1) < 0) continue
+            for (key in listOf("days", "active", "end", "until", "remaining")) {
+                if (fresh.has(key)) f.put(key, fresh.opt(key))
+            }
         }
         saveCheck(rows)
     }

@@ -12,10 +12,21 @@ extension StreakStore {
     }
 
     func checkActivity(force: Bool = false, refreshMessages: Bool = false, only: Set<String>? = nil) async {
+        guard signedIn, !running else { return }
+        let foreground = force || refreshMessages || firstLoad
+        if foreground {
+            guard foregroundCheck == nil else { return }
+            firstLoad = false
+            foregroundCheck = force ? "Importing streaks…" : "Updating streaks…"
+        }
+        defer { if foreground { foregroundCheck = nil } }
         if let current = activityTask {
             guard refreshMessages || force else { return }
             await current.value
-            if let next = activityTask { await next.value; return }
+            if let next = activityTask {
+                await next.value
+                if !force { return }
+            }
         }
         guard signedIn, !running, !checking else { return }
         let today = Calendar.current.startOfDay(for: Date())
@@ -47,12 +58,16 @@ extension StreakStore {
         }
         if only == nil { await importStreaks(force: force, includeRemoved: force, using: client) }
         var retryReader: NativeSender?
-        for f in friends where only?.contains(f.id) ?? true {
+        let targets = friends.filter { only?.contains($0.id) ?? true }
+        for (index, f) in targets.enumerated() {
             guard !running, !Task.isCancelled, signedIn, LoginSession.cookies == session,
                   Calendar.current.isDateInToday(activityDay) else { return }
             if !force, !refreshMessages, readIssues[f.id] == nil, let a = f.activity,
                f.isGroup || a.dayChecked || a.bothWroteToday,
                Calendar.current.isDateInToday(a.checked), Date().timeIntervalSince(a.checked) < 90 { continue }
+            if foregroundCheck != nil {
+                foregroundCheck = "Checking chat \(index + 1) of \(targets.count)…"
+            }
             var match = await client.prepare(f, readOnly: true)
             // Try a fresh inbox once before publishing a transient lookup failure.
             // Keep the pinned friend ID and drop only the saved chat address.
@@ -79,21 +94,15 @@ extension StreakStore {
                 continue
             }
             if !f.isGroup {
-                let matches = f.tikTokID.map { $0 == match.id } ?? (f.username.lowercased() == match.name.lowercased())
-                guard matches, let peer = Int64(match.id), peer > 0 else {
-                    readIssues[f.id] = failureMessage("mismatch")
-                    continue
-                }
-                guard !friends.contains(where: { $0.id != f.id && !$0.isGroup &&
-                    ($0.tikTokID == match.id || $0.username.lowercased() == match.name.lowercased()) }) else {
-                    readIssues[f.id] = failureMessage("duplicate")
+                let status = f.matchStatus(peer: match.id, name: match.name, friends: friends)
+                guard status == "ok" else {
+                    readIssues[f.id] = failureMessage(status)
                     continue
                 }
                 if snapshot.savedDM != nil { friends[i].tikTokID = match.id }
             }
             readIssues.removeValue(forKey: f.id)
-            friends[i].activity = snapshot
-            if snapshot.wroteToday { friends[i].lastMessageSent = snapshot.mine }
+            friends[i].applyActivity(snapshot)
             saveFriends()
         }
         WidgetCenter.shared.reloadAllTimelines()
@@ -106,7 +115,14 @@ extension StreakStore {
         let end = Int64(snapshot.ended.timeIntervalSince1970)
         if SharedSettings.shared.getString(key) == String(end) { return "Already attempted. Check TikTok." }
         SharedSettings.shared.setString(key, String(end))
+        let session = LoginSession.cookies
         let status = await client.restore(peer: id, end: end)
+        if status == "ok", signedIn, session != nil, LoginSession.cookies == session,
+           let index = friends.firstIndex(where: { $0.id == f.id && $0.tikTokID == peer }) {
+            if friends[index].activity == nil { friends[index].activity = snapshot }
+            friends[index].activity?.restored = Date()
+            saveFriends()
+        }
         if ["ineligible","network","login","account"].contains(status) { SharedSettings.shared.setString(key,"") }
         return restoreOutcome(status)
     }
@@ -127,10 +143,11 @@ extension StreakStore {
         let result = await attemptRestore(friend, snapshot: snapshot, client: client)
         guard signedIn, LoginSession.cookies == session else { return result }
         restoreProgress = "Updating the streak and remaining restores…"
-        let updated = await client.prepare(friend, readOnly: true)
+        let target = friends.first(where: { $0.id == friend.id }) ?? friend
+        let updated = await client.prepare(target, readOnly: true)
         if signedIn, LoginSession.cookies == session, updated.status == "ok", updated.id == match.id,
            let fresh = updated.activity, let i = friends.firstIndex(where: { $0.id == friend.id && $0.tikTokID == match.id }) {
-            friends[i].activity = fresh
+            friends[i].applyActivity(fresh)
             readIssues.removeValue(forKey: friend.id)
             saveFriends()
         }

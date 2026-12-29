@@ -63,6 +63,27 @@ struct StreakSaverApp: App {
                     }
                 }
             }
+            .disabled(store.loadingLabel != nil)
+            .accessibilityHidden(store.loadingLabel != nil)
+            .overlay {
+                if let label = store.loadingLabel {
+                    ZStack {
+                        Color.black.opacity(0.45).ignoresSafeArea()
+                        VStack(spacing: 16) {
+                            ProgressView().controlSize(.large)
+                            Text(label).font(.headline).multilineTextAlignment(.center)
+                            if store.running && store.restoreProgress == nil {
+                                Button("Stop after this chat") { store.stop = true }
+                                    .disabled(store.stop)
+                            }
+                        }
+                        .padding(24).frame(maxWidth: 320)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24))
+                        .padding()
+                    }
+                    .accessibilityAddTraits(.isModal)
+                }
+            }
             .sheet(isPresented: $login) { LoginView() }
             .environmentObject(store)
             .tint(.streak)
@@ -127,9 +148,6 @@ struct TodayView: View {
             HStack {
                 Metric(label: "Streaks", count: "\(progress.streaks)", icon: "person.2.fill", color: .secondary)
                 Metric(label: "Active", count: "\(progress.active)", icon: "flame.fill", color: .orange)
-            }
-            HStack {
-                Metric(label: "Sent today", count: "\(progress.sent)", icon: "paperplane.fill", color: .streak)
                 Metric(label: "Waiting", count: "\(progress.waiting)", icon: "clock", color: .secondary)
             }
             if let pending = progress.pendingActivity, !store.checking, !store.running {
@@ -181,8 +199,7 @@ struct TodayView: View {
                 card
                 if store.importing { ProgressView("Checking streaks…") }
                 if !store.progress.isEmpty { Text(store.progress).font(.footnote).foregroundStyle(.secondary) }
-                if store.running { Button("Stop after this chat", role: .destructive) { store.stop = true } }
-                else {
+                if !store.running {
                     Button {
                         if dailyCount == 0 || viewStreaks { tab = 1 }
                         else if due.isEmpty { showRuns = true }
