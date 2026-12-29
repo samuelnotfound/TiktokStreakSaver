@@ -7,95 +7,148 @@
 <p align="center"><strong>Keep your TikTok streaks going on Android and iPhone.</strong></p>
 
 <p align="center">
-  <a href="#install">Install</a> ·
-  <a href="#get-started">Get started</a> ·
-  <a href="#daily-automation">Daily automation</a> ·
   <a href="docs/how-it-works.md">Technical guide</a>
 </p>
 
-Streak Saver checks who you’ve already messaged today and sends your daily message to the friends you missed. Your friends still need to reply to keep the streak going.
+Streak Saver is an open-source app that runs in the background and automatically sends messages to your TikTok friends every day so you **never** lose a streak.
 
-## What this fork adds
+This is a heavily reworked fork. Instead of scraping TikTok’s website, it talks **directly** to TikTok’s messaging API. Faster, more reliable, and way less likely to break when TikTok changes their site.
 
-- **Automatic import.** Find your streaks without typing usernames. The app can follow a friend’s account if they change their username.
-- **Streak tracking.** TikTok’s internal APIs provide the day count and tell the app when each streak starts fading or ends. You can also see when you and your friend last wrote.
-- **Daily checkmarks.** A green ✓ beside a friend’s name means you sent a message or the streak was restored today. Tap their name to see which happened and when.
-- **Direct messaging.** [Jon2G’s original app](https://github.com/Jon2G/TiktokStreakSaver) and [Feener](https://github.com/eulfn/tiktok-streak-saver#how-it-works) load TikTok’s web inbox to send messages. This fork calls TikTok’s messaging API directly to find the chat, send your message and check that it appeared. See **Home → Last run** for the results.
-- **Streak recovery.** See your remaining restores when TikTok provides them. Restore a streak yourself or let the app try automatically.
+---
 
-## Install
+### What's improved:
 
-**Android 7 or newer** · Get the APK from [Releases](../../releases) when available. For a test version, download **StreakSaver-Android** from a successful [Android build](../../actions/workflows/ci.yml), unzip it and open the APK.
+- **Direct messaging API** — no more fragile WebView clicking around the page
+- **Automatic friend import** from your real TikTok streaks (no more typing usernames)
+- **Real streak tracking** — day counts, fade times, and remaining restores straight from TikTok
+- **Streak restore support** (manual or automatic)
+- Friends who change their username are still found (matched by permanent account ID)
+- Works on both **Android** and **iOS**
 
-**iPhone with iOS 17 or newer** · Download **StreakSaver-iOS-unsigned** from a successful [iPhone build](../../actions/workflows/ios-build.yml). Unzip it and [sign the app and widget](src/ios/README.md) before installing.
+---
 
-On both build pages, look under **Artifacts** after opening a finished build.
+## ✨ Features
 
-## Get started
+- 🕐 Daily automatic messaging (scheduled or on-demand)
+- 👥 Automatic import + smart friend management
+- 🔥 Accurate flame tracking and restore counts
+- ✅ Send confirmation so you know it actually went through
+- 🎲 Randomized messages support
+- 📱 Background service (Android) + Shortcuts support (iOS)
+- 📊 Clear run history and per-friend status
+- 🔒 No analytics, no ads, no third-party servers — everything stays on your device
 
-1. Tap **Log in to TikTok**.
-2. Open **Friends**. Tap a name to see the username, replies and chat warnings. Newly imported friends start enabled. Turn off **Include in daily runs** to skip someone, or tap **+** to add a friend or group.
-3. In **Settings → Sending → Message**, write your streak message or turn on **Randomize messages**.
-4. Tap **Choose recipients** to pick friends for one run, or **Send now** to check all eligible friends. Both skip yellow streaks. Scheduled runs still check for messages sent today.
+---
 
-Missing a friend? Tap **Friends → + → Import from TikTok** to check again and bring back streaks you deleted. Importing alone sends nothing.
+## 📋 Requirements
 
-## Daily automation
+| Platform | Minimum Version | Notes |
+|----------|------------------|-------|
+| **Android** | 7.0 (API 24)+ | Fully supported & recommended |
+| **iOS** | 17.0+ | Works, but Apple’s background limits still apply |
 
-**Android** · In **Settings**, find **Daily automation**, turn on **Scheduled runs** and choose a time or interval.
+---
 
-**iPhone** · In **Shortcuts → Automation**, create a daily **Time of Day** automation. Choose **Maintain TikTok Streaks** and **Run Immediately**. Pick a time when your phone is usually unlocked. [iPhone setup guide](docs/ios-limitations.md)
+## 📥 Installation
 
-Use one device per account. Manual and scheduled runs skip known sends. If TikTok returns incomplete chat history, a verified friend can still receive a message, even if you already wrote to them in TikTok.
+### Android
+1. Download the latest APK from the [Releases](../../releases) page  
+   *(or grab a test build from a successful CI run)*
+2. Enable “Install from unknown sources”
+3. Install and open the app
 
-The **Evening check** reminds you who hasn’t replied. It can also message groups that were quiet all day. For reminders only, turn off **Message quiet groups** in Settings.
+### iOS
+1. Download the unsigned build from a successful iOS CI run
+2. Sign it yourself (see `src/ios/README.md`)
+3. Install via AltStore, Sideloadly, etc.
 
-## How it works
+---
 
-You log in on TikTok’s own page. After that, Streak Saver uses your saved login to check chats and send messages directly through TikTok’s unofficial API.
+## 🚀 Getting Started
 
+1. Open the app and tap **Log in to TikTok**
+2. Go to **Friends** — the app can automatically pull in your current streaks
+3. Turn on the friends you want to keep
+4. Set your message (or enable randomized messages)
+5. Turn on scheduled runs in Settings
+
+That’s it. The app will check who still needs a message and only send when necessary.
+
+---
+
+## ⚙️ How it works
+
+No website scraping. No hoping the page loaded correctly. Just direct API calls.
 ```text
-┌────────────────────────────────────────────────────────────────┐
-│                          Streak Saver                          │
-├────────────────────────────────────────────────────────────────┤
-│                                                                │
-│  [Start]         → Android alarm, iPhone Shortcut or Send now  │
-│        ↓                                                       │
-│  [Find chat]     → Match each friend by TikTok account ID      │
-│        ↓                                                       │
-│  [Check streak]  → Try auto-restore if enabled and eligible    │
-│        ↓                                                       │
-│  [Read chat]     → Found your message today? Skip this chat    │
-│        ↓                                                       │
-│  [Send]          → Send your message or a random one           │
-│        ↓                                                       │
-│  [Confirm]       → Find the new message in the same chat       │
-│        ↓                                                       │
-│  [Finish]        → Show results in Home → Last run             │
-│                                                                │
-└────────────────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────┐
+│  Start (alarm / shortcut / manual)                  │
+│        ↓                                            │
+│  Choose which friends to process                    │
+│        ↓                                            │
+│  For each friend:                                   │
+│        ↓                                            │   
+│    Prepare the chat                                 │
+│    (resolve by permanent ID + read recent history)  │
+│        ↓                                            │
+│    Check if you already sent a message today        │
+│        ↓                                            │
+│    (Optional) Try auto-restore if streak is faded   │
+│        ↓                                            │
+│    Skip if already covered                          │
+│        ↓                                            │
+│    Send message via TikTok’s messaging API          │
+│        ↓                                            │
+│    Confirm the message actually appeared            │
+│        ↓                                            │
+│  Show results in “Last run”                         │
+│                                                     │
+└─────────────────────────────────────────────────────┘
 ```
 
-- **Already sent a message?** Your 9 AM run skips a friend if it finds your 8 AM message in TikTok. A partial chat history can cause a duplicate.
-- **Still a bright flame?** TikTok sets the streak count and flame color. A flame can stay bright overnight, so scheduled runs check for messages since midnight.
-- **Send unconfirmed?** The app won’t retry that chat on this phone today. Check TikTok before sending again.
+## ⚠️ Important Notes
 
-### Lost a streak?
+- Your friends still have to reply. The app only handles **your** side of the streak.
+- Partial chat history from TikTok can occasionally cause a duplicate. The app tries hard to avoid this.
+- Automated messaging may violate TikTok’s Terms of Service. Use at your own risk.
+- Everything is stored locally. No data leaves your phone except to TikTok itself.
 
-Auto-restore is on by default. It can use one of your limited TikTok restores during a send. To choose for yourself, turn off **Settings → Auto-restore streaks**, then go to **Friends**, tap a name and choose **Restore streak**.
+---
 
-[Read the technical guide](docs/how-it-works.md)
+## 🔒 Privacy
 
-## Privacy
+- Login cookies stay on your device
+- No analytics, no tracking, no developer servers
+- Only connects to TikTok’s own endpoints
 
-The app connects directly to TikTok. It has no ads, analytics or developer-run servers. [Privacy policy](PRIVACY.md)
+Full policy: [PRIVACY.md](PRIVACY.md)
 
-## Disclaimer
+---
 
-For educational purposes only. Automated messages can get a TikTok account limited or banned, at any speed. Use it in line with TikTok’s Terms of Service.
+## 🛠️ Building from source
 
-## Project and license
+See [docs/build.md](docs/build.md)
 
-This project builds on [Jon2G’s Streak Saver](https://github.com/Jon2G/TiktokStreakSaver).
+---
 
-[MIT License](LICENSE) · [Credits](docs/how-it-works.md#shared-rust-client-and-project-origins) · [Changelog](CHANGELOG.md) · [Build from source](docs/build.md)
+## 🙏 Credits
+
+- Original project by [Jon2G](https://github.com/Jon2G/TiktokStreakSaver)
+- Earlier WebView improvements and UX from [Feener](https://github.com/eulfn/streak-tiktok)
+- Direct messaging client inspired by work from the `tiktok-api-rs` project
+
+---
+
+## 📄 License
+
+MIT License — see [LICENSE](LICENSE)
+
+---
+
+**Disclaimer**  
+This project is for educational purposes. Automated messaging can get accounts limited or banned. Use responsibly and in line with TikTok’s Terms of Service. The developers are not responsible for any account issues that may result from using this app.
+
+---
+
+<p align="center">
+  <strong>Never lose a streak again. 🔥</strong>
+</p>
