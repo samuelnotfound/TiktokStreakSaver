@@ -33,9 +33,7 @@ This is a heavily reworked fork. Instead of scraping TikTok’s website, it talk
 - 👥 Automatic import + smart friend management
 - 🔥 Accurate flame tracking and restore counts
 - ✅ Send confirmation so you know it actually went through
-- 🎲 Randomized messages support
 - 📱 Background service (Android) + Shortcuts support (iOS)
-- 📊 Clear run history and per-friend status
 - 🔒 No analytics, no ads, no third-party servers — everything stays on your device
 
 ---
