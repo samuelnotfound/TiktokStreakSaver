@@ -51,9 +51,10 @@ This is a heavily reworked fork. Instead of scraping TikTok’s website, it talk
 
 ### Android
 1. Download the latest APK from the [Releases](../../releases) page  
-   *(or grab a test build from a successful CI run)*
-2. Enable “Install from unknown sources”
-3. Install and open the app
+   *(or grab a test build from a successful [CI run](https://github.com/samuelnotfound/TiktokStreakSaver/actions).)*
+   
+3. Enable “Install from unknown sources”
+4. Install and open the app
 
 ### iOS
 1. Download the unsigned build from a successful iOS CI run
