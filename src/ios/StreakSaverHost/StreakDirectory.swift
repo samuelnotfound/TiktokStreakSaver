@@ -8,10 +8,31 @@ extension StreakStore {
             let key = friend.tikTokID ?? "handle_" + friend.username.lowercased()
             SharedSettings.shared.setBool("excluded_streak_" + key, true)
         }
+        nextProfileCheck.removeValue(forKey: friend.id)
         readIssues.removeValue(forKey: friend.id)
         friends.removeAll { $0.id == friend.id }
         saveFriends()
         WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    // A directory page can have a valid account ID but no display information.
+    // Retry missing fields on visible rows without delaying the streak refresh.
+    func completeProfile(_ row: FriendConfig) async {
+        guard !row.isGroup, !row.username.isEmpty, signedIn,
+              row.displayName.isEmpty || (row.avatar ?? "").isEmpty,
+              (nextProfileCheck[row.id] ?? .distantPast) <= Date(),
+              let session = LoginSession.cookies else { return }
+        nextProfileCheck[row.id] = Date().addingTimeInterval(300)
+        guard let profile = await NativeSender(cookies: session).profile(row.username, fallback: false),
+              !Task.isCancelled, !running, signedIn, LoginSession.cookies == session,
+              let index = friends.firstIndex(where: { $0.id == row.id && $0.username == row.username }),
+              friends[index].matchStatus(peer: profile.id, name: profile.username, friends: friends) == "ok" else { return }
+        var current = friends[index]
+        current.tikTokID = profile.id
+        if current.displayName.isEmpty { current.displayName = profile.name }
+        if (current.avatar ?? "").isEmpty && !profile.avatar.isEmpty { current.avatar = profile.avatar }
+        friends[index] = current
+        saveFriends()
     }
 
     // Coalesce foreground refresh, sign-in and Shortcuts without blocking the UI.
@@ -68,7 +89,7 @@ extension StreakStore {
                 saveFriends()
                 WidgetCenter.shared.reloadAllTimelines()
             }
-            if force { photoRevision += 1 }
+            if force { nextProfileCheck.removeAll(); photoRevision += 1 }
             if skipped == 0 && unresolved.isEmpty && !directory.missingPhoto(in: friends) {
                 nextImport = Date().addingTimeInterval(6 * 3600)
             }

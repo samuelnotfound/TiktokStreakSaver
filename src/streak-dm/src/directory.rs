@@ -37,15 +37,49 @@ fn live_pairs(me: i64, stats: &Streaks, now: i64) -> (Vec<(i64, &Streak)>, usize
     (rows, skipped + conflicts.len())
 }
 
+fn user_data(html: &str, username: &str) -> Option<Value> {
+    for marker in ["__UNIVERSAL_DATA_FOR_REHYDRATION__", "SIGI_STATE"] {
+        let Some((_, after)) = html.split_once(&format!("id=\"{marker}\"")) else {
+            continue;
+        };
+        let Some((_, body)) = after.split_once('>') else {
+            continue;
+        };
+        let Some((data, _)) = body.split_once("</script>") else {
+            continue;
+        };
+        let Ok(doc) = serde_json::from_str::<Value>(data) else {
+            continue;
+        };
+        if let Some(user) = doc
+            .pointer("/__DEFAULT_SCOPE__/webapp.user-detail/userInfo/user")
+            .filter(|v| v.is_object())
+            .or_else(|| {
+                doc.pointer("/UserModule/users")?
+                    .as_object()?
+                    .iter()
+                    .find(|(key, _)| key.eq_ignore_ascii_case(username))
+                    .map(|(_, v)| v)
+            })
+        {
+            return Some(user.clone());
+        }
+    }
+    None
+}
+
+fn public_id(user: &Value, expected: &str) -> Option<i64> {
+    let handle = user["uniqueId"]
+        .as_str()
+        .or_else(|| user["unique_id"].as_str())?;
+    let id = user["id"]
+        .as_i64()
+        .or_else(|| user["id"].as_str()?.parse().ok())?;
+    (id > 0 && handle.eq_ignore_ascii_case(expected)).then_some(id)
+}
+
 fn profile(html: &str, id: i64, username: &str) -> Option<(String, String)> {
-    let user = html
-        .split_once("id=\"__UNIVERSAL_DATA_FOR_REHYDRATION__\"")
-        .and_then(|(_, after)| {
-            let data = after.split_once('>')?.1.split_once("</script>")?.0;
-            let doc: Value = serde_json::from_str(data).ok()?;
-            doc.pointer("/__DEFAULT_SCOPE__/webapp.user-detail/userInfo/user")
-                .cloned()
-        });
+    let user = user_data(html, username);
     let Some(user) = user else {
         return Some(Default::default());
     };
@@ -64,6 +98,10 @@ fn profile(html: &str, id: i64, username: &str) -> Option<(String, String)> {
     if uid.is_none() || handle.is_none() {
         return Some(Default::default());
     }
+    Some(profile_fields(&user))
+}
+
+fn profile_fields(user: &Value) -> (String, String) {
     let name = user["nickname"]
         .as_str()
         .unwrap_or("")
@@ -76,7 +114,7 @@ fn profile(html: &str, id: i64, username: &str) -> Option<(String, String)> {
         .filter_map(|key| user[*key].as_str())
         .find(|v| v.starts_with("https://") && v.len() <= 4096)
         .unwrap_or("");
-    Some((name, photo.to_owned()))
+    (name, photo.to_owned())
 }
 
 async fn details(client: Client, username: &str) -> Option<String> {
@@ -100,85 +138,60 @@ async fn details(client: Client, username: &str) -> Option<String> {
     String::from_utf8(html).ok()
 }
 
-// Fetch canonical handles first. Cosmetic lookups cannot starve later accounts.
+// A slow username used to consume the entire budget before any photos were fetched.
+// Resolve IDs and display details in separate, bounded pools sharing the same deadline.
 async fn lookup(
     client: Client,
     ids: Vec<i64>,
     until: tokio::time::Instant,
 ) -> HashMap<i64, Option<(String, String, String)>> {
+    use tokio::{sync::Semaphore, task::JoinSet, time::timeout_at};
     let mut results = HashMap::new();
-    let mut pending = ids.iter().copied();
-    let mut tasks = tokio::task::JoinSet::new();
-    loop {
-        while tasks.len() < 4 && tokio::time::Instant::now() < until {
-            let Some(id) = pending.next() else { break };
-            let client = client.clone();
-            tasks.spawn(async move {
-                let handle = tokio::time::timeout(Duration::from_secs(5), handle(client, id))
-                    .await
-                    .ok()
-                    .flatten();
-                (id, handle)
+    let mut photos = JoinSet::new();
+    let slots = std::sync::Arc::new(Semaphore::new(4));
+    let mut pending = ids;
+    for _ in 0..2 {
+        let mut names = JoinSet::new();
+        let mut retry = Vec::new();
+        let mut queue = pending.into_iter();
+        loop {
+            while names.len() < 4 && tokio::time::Instant::now() < until {
+                let Some(id) = queue.next() else { break };
+                let http = client.clone();
+                names.spawn(async move {
+                    let name = tokio::time::timeout(Duration::from_secs(5), handle(http, id))
+                        .await
+                        .ok()
+                        .flatten();
+                    (id, name)
+                });
+            }
+            let Ok(Some(task)) = timeout_at(until, names.join_next()).await else {
+                break;
+            };
+            let Ok((id, name)) = task else { continue };
+            let Some(h) = name else {
+                retry.push(id);
+                continue;
+            };
+            results.insert(id, Some((h.clone(), String::new(), String::new())));
+            let http = client.clone();
+            let slots = slots.clone();
+            photos.spawn(async move {
+                let _slot = slots.acquire_owned().await.ok()?;
+                let html = details(http, &h).await?;
+                let data = profile(&html, id, &h).map(|(name, photo)| (h, name, photo));
+                Some((id, data))
             });
         }
-        match tokio::time::timeout_at(until, tasks.join_next()).await {
-            Ok(Some(Ok((id, Some(h))))) => {
-                results.insert(id, Some((h, String::new(), String::new())));
-            }
-            Ok(Some(_)) => continue,
-            _ => break,
-        }
-    }
-    drop(tasks);
-    // Public profile resolution can time out independently of the authenticated list.
-    // Give missing IDs one more pass before spending time on optional display photos.
-    let missing: Vec<_> = ids
-        .into_iter()
-        .filter(|id| !results.contains_key(id))
-        .collect();
-    for chunk in missing.chunks(4) {
-        if tokio::time::Instant::now() >= until {
+        if retry.is_empty() || tokio::time::Instant::now() >= until {
             break;
         }
-        let mut retry = tokio::task::JoinSet::new();
-        for &id in chunk {
-            let http = client.clone();
-            retry.spawn(async move {
-                let outcome = tokio::time::timeout(Duration::from_secs(5), handle(http, id))
-                    .await
-                    .ok()
-                    .flatten();
-                (id, outcome)
-            });
-        }
-        while let Ok(Some(task)) = tokio::time::timeout_at(until, retry.join_next()).await {
-            if let Ok((id, Some(h))) = task {
-                results.insert(id, Some((h, String::new(), String::new())));
-            }
-        }
+        pending = retry;
     }
-    let mut tasks = tokio::task::JoinSet::new();
-    let mut names: Vec<_> = results
-        .iter()
-        .filter_map(|(&id, item)| Some((id, item.as_ref()?.0.clone())))
-        .collect();
-    names.sort_by_key(|(id, _)| *id);
-    let mut pending = names.into_iter();
-    loop {
-        while tasks.len() < 4 && tokio::time::Instant::now() < until {
-            let Some((id, h)) = pending.next() else { break };
-            let client = client.clone();
-            tasks.spawn(async move { (id, h.clone(), details(client, &h).await) });
-        }
-        match tokio::time::timeout_at(until, tasks.join_next()).await {
-            Ok(Some(Ok((id, h, Some(html))))) => {
-                results.insert(
-                    id,
-                    profile(&html, id, &h).map(|(name, photo)| (h, name, photo)),
-                );
-            }
-            Ok(Some(_)) => continue,
-            _ => break,
+    while let Ok(Some(task)) = timeout_at(until, photos.join_next()).await {
+        if let Ok(Some((id, profile))) = task {
+            results.insert(id, profile);
         }
     }
     results
@@ -231,6 +244,36 @@ impl Inbox {
             }
         }
         self.stats.as_ref().map(|_| ()).ok_or("incomplete")
+    }
+
+    // Names and photos are optional. Never link a different handle from a redirect.
+    pub(crate) async fn friend_profile(
+        &mut self,
+        username: &str,
+        inbox_fallback: bool,
+    ) -> Result<String> {
+        if !super::valid_handle(username) {
+            return Err("username");
+        }
+        let user = details(self.http.clone(), username)
+            .await
+            .and_then(|html| user_data(&html, username));
+        let (id, name, avatar) = if let Some(user) = user.as_ref().filter(|u| u.get("id").is_some())
+        {
+            let id = public_id(user, username).ok_or("account")?;
+            let (name, avatar) = profile_fields(user);
+            (id.to_string(), name, avatar)
+        } else if inbox_fallback {
+            self.load().await?;
+            let (_, id, resolved) = self.resolve(username, "", false).await?;
+            if !resolved.eq_ignore_ascii_case(username) {
+                return Err("account");
+            }
+            (id, String::new(), String::new())
+        } else {
+            return Err("unavailable");
+        };
+        Ok(json!({"id":id,"username":username,"name":name,"avatar":avatar}).to_string())
     }
 
     pub async fn counts(&mut self, ids: &str) -> Result<String> {
@@ -390,6 +433,23 @@ mod tests {
         assert_eq!(profile("", 1, "test"), Some(Default::default()));
         assert!(private_ids("0:1:9:09").is_none());
     }
+    #[test]
+    fn profiles_support_alternate_payloads_but_require_exact_identity() {
+        let html = r#"<script id="SIGI_STATE">{"UserModule":{"users":{"River":{"id":"9007199254740993","uniqueId":"river","nickname":"A","avatarThumb":"https://example.test/a"}}}}</script>"#;
+        let data = user_data(html, "RIVER").unwrap();
+        assert_eq!(public_id(&data, "river"), Some(9007199254740993));
+        assert_eq!(public_id(&data, "other"), None);
+        assert_eq!(
+            public_id(&json!({"id":0,"uniqueId":"river"}), "river"),
+            None
+        );
+        assert_eq!(
+            profile_fields(&data),
+            ("A".into(), "https://example.test/a".into())
+        );
+        assert_eq!(user_data(html, "other"), None);
+    }
+
     #[test]
     fn name_and_avatar_require_matching_id_and_handle() {
         let html = r#"<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__">{"__DEFAULT_SCOPE__":{"webapp.user-detail":{"userInfo":{"user":{"id":"22","uniqueId":"friend","nickname":"Sunny","avatarMedium":"https://example.test/av"}}}}}</script>"#;

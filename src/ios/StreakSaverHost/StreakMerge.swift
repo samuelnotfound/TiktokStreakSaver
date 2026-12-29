@@ -81,6 +81,7 @@ extension StreakDirectory {
 extension ChatSnapshot {
     init(importing item: StreakDirectory.Entry, previous: ChatSnapshot?) {
         savedDM = previous?.savedDM
+        accepted = previous?.accepted
         restored = previous?.restored
         verifiedMine = previous?.verifiedMine
         completeDay = previous?.completeDay

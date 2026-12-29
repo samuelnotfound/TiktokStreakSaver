@@ -62,6 +62,9 @@ extension FriendConfig {
         if activity?.verifiedToday == true {
             return restoredToday == nil ? "Message sent today" : "Sent and restored today"
         }
+        if let accepted = activity?.accepted, Calendar.current.isDateInToday(accepted) {
+            return restoredToday == nil ? "Accepted by TikTok today" : "Accepted by TikTok and restored today"
+        }
         return restoredToday == nil ? nil : "Streak restored today"
     }
     mutating func applyActivity(_ snapshot: ChatSnapshot) {
@@ -75,7 +78,7 @@ extension FriendConfig {
 
     var listName: String {
         if !displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return displayName }
-        return isGroup ? username : "TikTok friend"
+        return isGroup ? username : (username.isEmpty ? "TikTok friend" : "@\(username)")
     }
     var restoreLabel: String? {
         guard !isGroup, let left = activity?.remaining, left >= 0 else { return nil }
@@ -147,6 +150,7 @@ struct ChatSnapshot: Codable {
     var savedDM: String?
     var restored: Date?
     var verifiedMine: Date?
+    var accepted: Date?
     var completeDay: Bool?
     var mine: Date
     let theirs: Date
@@ -158,9 +162,10 @@ struct ChatSnapshot: Codable {
     var remaining: Int?
     let checked: Date
 
-    init?(_ fields: [String], previous: ChatSnapshot? = nil) {
+    init?(_ fields: [String], previous: ChatSnapshot? = nil, historyRead: Bool = true) {
         guard (11...14).contains(fields.count), fields[0] == "ok",
               fields.count < 13 || ["0", "1"].contains(fields[12]) else { return nil }
+        accepted = previous?.accepted
         restored = previous?.restored
         if fields.count == 14 {
             guard let seconds = Int64(fields[13]), seconds > 0 else { return nil }
@@ -168,7 +173,7 @@ struct ChatSnapshot: Codable {
             restored = max(restored ?? .distantPast, event)
         }
         savedDM = fields.count >= 12 && !fields[11].isEmpty ? fields[11] : previous?.savedDM
-        completeDay = fields.count >= 13 && fields[12] == "1"
+        completeDay = historyRead ? (fields.count >= 13 && fields[12] == "1") : previous?.completeDay
         let values = fields[3..<11].compactMap { Int64($0) }
         guard values.count == 8 else { return nil }
         func date(_ index: Int) -> Date { Date(timeIntervalSince1970: TimeInterval(values[index])) }
@@ -196,7 +201,7 @@ struct ChatSnapshot: Codable {
             restoreUntil = date(6)
             remaining = values[7] >= 0 ? Int(values[7]) : nil
         }
-        checked = Date()
+        checked = historyRead ? Date() : (previous?.checked ?? Date(timeIntervalSince1970: 0))
     }
     var wroteToday: Bool { Calendar.current.isDateInToday(mine) }
     var activeToday: Bool { Calendar.current.isDateInToday(last) }

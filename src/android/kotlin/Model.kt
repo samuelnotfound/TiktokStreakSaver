@@ -25,6 +25,15 @@ object LoginZoom {
     fun viewport(pixels: Int, percent: Int) = (pixels * 100 + percent - 1) / percent
 }
 
+const val SKIP_HISTORY = "skip_message_history"
+
+fun prepareMode(mode: String, group: Boolean, skip: Boolean): Int = when {
+    skip && !group && mode in listOf(SEND, RETRY, LOW_BATTERY, RESTORE) -> 3
+    readOnlyCheck(mode, group) -> 1
+    !group && mode in listOf(SEND, RETRY, LOW_BATTERY) -> 2
+    else -> 0
+}
+
 fun readOnlyCheck(mode: String, group: Boolean) =
     mode == READ || mode == IMPORT || (mode == CHECK && !group)
 
@@ -116,7 +125,7 @@ val JSONObject.avatar
 val JSONObject.title
     get() = displayName.ifEmpty { if (group) handle else "@$handle" }
 val JSONObject.listName
-    get() = displayName.ifBlank { if (group) handle else "TikTok friend" }
+    get() = displayName.ifBlank { if (group) handle else if (handle.isNotEmpty()) "@$handle" else "TikTok friend" }
 val JSONObject.restoreLabel: String
     get() {
         val left = optInt("remaining", -1)
@@ -177,6 +186,7 @@ val JSONObject.todayAction: String?
         return when {
             sentToday && restoredToday -> "Sent and restored today"
             sentToday -> "Message sent today"
+            isToday(optLong("accepted")) -> if (restoredToday) "Accepted by TikTok and restored today" else "Accepted by TikTok today"
             restoredToday -> "Streak restored today"
             else -> null
         }
@@ -188,7 +198,7 @@ fun JSONObject.changeTarget(newHandle: String): Boolean {
     val changed = !handle.equals(newHandle, ignoreCase = !group)
     put("Username", newHandle)
     if (!changed) return false
-    for (key in listOf("mine", "theirs", "last", "checked", "verifiedMine", "completeDay",
+    for (key in listOf("mine", "theirs", "last", "checked", "accepted", "verifiedMine", "completeDay",
         "LastMessageSent", "LastChatCheck", "LastReply", "LastGroupActivity", "SavedDm",
         "publicProfile", "avatar", "PreviousUsername", "readIssue", "restored", "days",
         "active", "end", "until", "remaining", "profileNext")) remove(key)
@@ -369,15 +379,26 @@ class Store(val prefs: SharedPreferences) {
         check(prefs.edit().putString("friends_list", JSONArray(rows).toString()).commit())
     }
 
-    fun addChat(handle: String, group: Boolean, enabled: Boolean): Boolean =
+    fun addChat(handle: String, group: Boolean, enabled: Boolean, profile: JSONObject? = null): Boolean =
         synchronized(prefs) {
             val rows = friends()
             if (rows.any { it.group == group && it.handle.equals(handle, true) }) return false
             val row = friend(handle, if (group) handle else "", group).put("IsEnabled", enabled)
-            if (!group) row.put("profileNext", 0)
+            if (!group) {
+                row.put("profileNext", 0)
+                if (profile != null) {
+                    val id = profile.str("id")
+                    if ((id.toLongOrNull() ?: 0L) <= 0L || !profile.str("username").equals(handle, true) ||
+                        rows.any { !it.group && it.peer == id }) return false
+                    row.put("TikTokId", id).put("DisplayName", profile.str("name"))
+                        .put("avatar", profile.str("avatar"))
+                    if (row.avatar.isNotBlank() && row.displayName.isNotBlank()) row.remove("profileNext")
+                }
+            }
             rows.add(row)
             val edit = prefs.edit().putString("friends_list", JSONArray(rows).toString())
             if (!group) edit.remove("excluded_streak_handle_" + handle.lowercase())
+            if (row.peer.isNotEmpty()) edit.remove("excluded_streak_" + row.peer)
             edit.apply()
             true
         }
@@ -550,6 +571,10 @@ class Store(val prefs: SharedPreferences) {
                 if (dest.str("DisplayName").isEmpty()) dest.put("DisplayName", entry.str("name"))
                 if (entry.str("avatar").isNotEmpty()) dest.put("avatar", entry.str("avatar"))
                 else needsPhoto = true
+                if (dest.displayName.isBlank() || dest.avatar.isBlank()) {
+                    if (includeRemoved || !dest.has("profileNext")) dest.put("profileNext", 0)
+                    needsPhoto = true
+                }
             }
             for (k in listOf("days", "active", "end", "until", "remaining")) dest.put(
                 k,
@@ -569,6 +594,7 @@ class Store(val prefs: SharedPreferences) {
 
 enum class DeliveryOutcome(val label: String) {
     CONFIRMED("confirmed"),
+    ACCEPTED("accepted by TikTok"),
     NOT_SENT("not sent"),
     REJECTED("rejected"),
     UNCONFIRMED("unconfirmed"),
@@ -606,6 +632,7 @@ object Native {
     external fun counts(ptr: Long, ids: ByteArray): ByteArray?
 
     external fun directory(ptr: Long): ByteArray?
+    external fun profile(ptr: Long, name: ByteArray, fallback: Int): ByteArray?
 
     external fun prepare(
         ptr: Long,

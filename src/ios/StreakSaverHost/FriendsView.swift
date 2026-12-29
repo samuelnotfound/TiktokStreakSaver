@@ -20,13 +20,14 @@ struct FriendLabel: View {
                 else if friend.isGroup { Image(systemName: "person.2.fill").foregroundStyle(Color.streak) }
                 else { Text(name.prefix(1).uppercased()).font(.headline).foregroundStyle(Color.streak) }
             }.frame(width: 44, height: 44).clipShape(Circle())
-                .task(id: [friend.id, friend.tikTokID ?? "", friend.avatar ?? "", String(store.photoRevision)]) {
-                    await loadPhoto()
+                .task(id: [friend.id, friend.tikTokID ?? "", friend.avatar ?? "", friend.username, String(store.photoRevision)]) {
+                    await store.completeProfile(friend)
+                    if !Task.isCancelled { await loadPhoto() }
                 }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
                     Text(name).font(.headline).lineLimit(1)
-                    if friend.live, let action = friend.todayAction {
+                    if let action = friend.todayAction {
                         Image(systemName: "checkmark.circle.fill").font(.subheadline)
                             .foregroundStyle(.green).fixedSize().accessibilityLabel(Text(action))
                     }
@@ -115,7 +116,7 @@ struct FriendsView: View {
             }
         }
         .navigationTitle("Friends")
-        .refreshable { await store.checkActivity(refreshMessages: true) }
+        .refreshable { Task { await store.checkActivity(refreshMessages: true) } }
         .onDisappear { removing = nil }
         .task {
             while !Task.isCancelled {
@@ -125,7 +126,6 @@ struct FriendsView: View {
         }
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                if store.importing || store.checking { ProgressView() }
                 Menu {
                     Button("Add friend", systemImage: "person.badge.plus") { editing = FriendConfig(group: false) }
                     Button("Add group", systemImage: "person.2") { editing = FriendConfig(group: true) }
@@ -163,6 +163,9 @@ private struct EditFriend: View {
     @Environment(\.dismiss) private var dismiss
     @State var friend: FriendConfig
     @State private var restoring = false
+    @State private var lookingUp = false
+    @State private var lookupError: String?
+    @State private var canSaveWithoutProfile = false
     @State private var restoreResult: String?
     private var saved: FriendConfig? { store.friends.first { $0.id == friend.id } }
     private var addingFriend: Bool { !friend.isGroup && saved == nil }
@@ -177,6 +180,48 @@ private struct EditFriend: View {
         return !store.friends.contains { $0.id != friend.id && $0.isGroup == group &&
             (group ? $0.displayName == display : $0.username.lowercased() == name.lowercased()) }
     }
+    @MainActor private func save(lookup: Bool = true) async {
+        guard valid, !store.running, !lookingUp else { return }
+        let adding = addingFriend
+        var profile: NativeSender.Profile?
+        canSaveWithoutProfile = false
+        if adding && lookup {
+            guard let session = LoginSession.cookies else { lookupError = "Sign in to TikTok again."; return }
+            lookingUp = true
+            profile = await NativeSender(cookies: session).profile(name, fallback: true)
+            lookingUp = false
+            guard !Task.isCancelled, store.signedIn, LoginSession.cookies == session else { return }
+            guard !store.running, valid else { lookupError = "The list changed. Check Friends before adding this username."; return }
+            guard let profile else {
+                canSaveWithoutProfile = true
+                lookupError = "TikTok didn’t return a matching profile. Try again or save the username for later verification."
+                return
+            }
+            if store.friends.contains(where: { !$0.isGroup && $0.tikTokID == profile.id }) {
+                lookupError = "This account is already in Friends."
+                return
+            }
+        }
+        var value = saved ?? friend
+        let changed = value.changeTarget(friend.isGroup ? display : name)
+        if changed { store.readIssues.removeValue(forKey: value.id) }
+        value.displayName = changed && !friend.isGroup && display == saved?.displayName ? "" : display
+        value.isEnabled = friend.isEnabled
+        if let profile {
+            value.tikTokID = profile.id
+            value.displayName = profile.name
+            value.avatar = profile.avatar
+        }
+        if let i = store.friends.firstIndex(where: { $0.id == friend.id }) {
+            store.friends[i] = value
+        } else { store.friends.append(value) }
+        store.saveFriends()
+        dismiss()
+        if adding {
+            await store.checkActivity(refreshMessages: true, only: [value.id], silent: true)
+        }
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -199,11 +244,14 @@ private struct EditFriend: View {
                          (friend.tikTokID == nil ? "Enter a unique TikTok username from an existing conversation." :
                          "This friend is linked by account ID. A username change will follow the same account."))
                 }
-                if let saved, !saved.detailStatus.isEmpty || store.readIssues[saved.id] != nil || saved.lastOutgoing != nil || saved.restoredToday != nil {
+                if lookingUp {
+                    HStack(spacing: 10) { ProgressView(); Text("Looking up @\(name)…") }
+                }
+                if let saved, (!store.skipHistory && (!saved.detailStatus.isEmpty || store.readIssues[saved.id] != nil)) || saved.lastOutgoing != nil || saved.restoredToday != nil || saved.activity?.restoreDeadline != nil {
                     Section("Activity") {
-                        let issue = store.readIssues[saved.id]
-                        let status = saved.detailStatus
-                        if let reply = saved.replyToday {
+                        let issue = store.skipHistory ? nil : store.readIssues[saved.id]
+                        let status = store.skipHistory ? "" : saved.detailStatus
+                        if !store.skipHistory, let reply = saved.replyToday {
                             LabeledContent("Last from them", value: reply.activityTime)
                         } else if !status.isEmpty && (issue == nil || saved.sentToday || saved.activity?.activeToday == true || saved.activity?.restoreDeadline != nil) {
                             Text(status)
@@ -236,24 +284,19 @@ private struct EditFriend: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
-                        // Preserve activity and account links refreshed while this sheet was open.
-                        var value = saved ?? friend
-                        let changed = value.changeTarget(friend.isGroup ? display : name)
-                        if changed { store.readIssues.removeValue(forKey: value.id) }
-                        value.displayName = changed && !friend.isGroup && display == saved?.displayName ? "" : display
-                        value.isEnabled = friend.isEnabled
-                        if let i = store.friends.firstIndex(where: { $0.id == friend.id }) {
-                            store.friends[i] = value
-                        } else { store.friends.append(value) }
-                        store.saveFriends()
-                        dismiss()
-                    }.disabled(!valid || store.running)
+                    Button("Save") { Task { await save() } }
+                        .disabled(!valid || store.running || lookingUp)
                 }
             }
         }
-        .disabled(store.restoreProgress != nil)
-        .interactiveDismissDisabled(store.restoreProgress != nil)
+        .disabled(store.restoreProgress != nil || lookingUp)
+        .interactiveDismissDisabled(store.restoreProgress != nil || lookingUp)
+        .alert("Add friend", isPresented: Binding(get: { lookupError != nil }, set: { if !$0 { lookupError = nil } })) {
+            Button("Cancel", role: .cancel) {}
+            if canSaveWithoutProfile {
+                Button("Add by username") { Task { await save(lookup: false) } }
+            }
+        } message: { Text(lookupError ?? "") }
         .overlay {
             if let stage = store.restoreProgress {
                 ZStack {

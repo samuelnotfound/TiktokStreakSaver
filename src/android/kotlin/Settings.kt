@@ -1,8 +1,6 @@
 package com.jon2g.tiktokstreaksaver
 
 import android.app.*
-import android.content.*
-import android.net.Uri
 import android.os.Build
 import android.text.format.DateFormat
 import android.view.Gravity
@@ -43,15 +41,41 @@ fun MainActivity.settings() {
         ) {
             p.edit().putBoolean("skip_unreachable_users", it).apply()
         }
+        option("Skip message history", p.flag(SKIP_HISTORY), icon = R.drawable.ic_send) { on ->
+            p.edit().putBoolean(SKIP_HISTORY, on).apply()
+            Schedule.arm(this@settings)
+            draw()
+            if (!on) refresh(immediate = true)
+        }
+        put(label("By default, the app skips friends you’ve already messaged today. With this setting on, the app skips that check and sends the message anyway.", 13, muted).apply {
+            setPaddingRelative(dp(35), 0, 0, dp(8))
+        })
         option("Auto-restore streaks", p.flag("auto_restore", true), icon = R.drawable.ic_restore) {
             p.edit().putBoolean("auto_restore", it).apply()
         }
     }
     body.footer(
-        "May use a limited TikTok restore for an eligible friend during a send. Groups are excluded."
+        "Auto-restore can use a limited TikTok restore for a friend during a send."
     )
     dailyAutomation()
     body.section("Evening check")
+    if (p.flag(SKIP_HISTORY)) body.footer("Turn off Skip message history to check replies and quiet groups.")
+    else eveningOptions()
+    backgroundSettings()
+    body.section("About")
+    body.form {
+        action("Privacy policy", icon = R.drawable.ic_privacy) { openProject("/blob/main/PRIVACY.md") }
+        action("GitHub", color = accent, icon = R.drawable.ic_external) { openProject() }
+        put(box(true).apply {
+            minimumHeight = dp(58)
+            put(symbol(R.drawable.ic_info, accent, 22))
+            put(label("Version"), 1f, 13)
+            put(label(packageManager.getPackageInfo(packageName, 0).versionName.orEmpty(), 16, muted))
+        })
+    }
+}
+
+private fun MainActivity.eveningOptions() {
     body.form {
         action("Check time", clock(atMinute(p.eveningMinutes())), icon = R.drawable.ic_clock) {
             chooseTime(true)
@@ -77,36 +101,6 @@ fun MainActivity.settings() {
         }
     }
     body.footer("Checking now can send to enabled groups with no messages today.")
-    backgroundSettings()
-    body.section("About")
-    body.form {
-        action("Privacy policy", icon = R.drawable.ic_privacy) { privacy() }
-        action("GitHub", color = accent, icon = R.drawable.ic_external) {
-            runCatching {
-                startActivity(
-                    Intent(
-                        Intent.ACTION_VIEW,
-                        Uri.parse("https://github.com/Jon2G/TiktokStreakSaver"),
-                    )
-                )
-            }
-        }
-        put(
-            box(true).apply {
-                minimumHeight = dp(48)
-                minimumHeight = dp(58)
-                put(symbol(R.drawable.ic_info, accent, 22))
-                put(label("Version"), 1f, 13)
-                put(
-                    label(
-                        packageManager.getPackageInfo(packageName, 0).versionName.orEmpty(),
-                        16,
-                        muted,
-                    )
-                )
-            }
-        )
-    }
 }
 
 private fun MainActivity.dailyAutomation() {

@@ -57,7 +57,7 @@ print("Manual re-import, automatic exclusions, expiry, duplicate and identity ch
 let imported = ChatSnapshot(importing: data.friends[0], previous: nil)
 var detail = FriendConfig(group: false)
 detail.username = "hidden_handle"
-precondition(detail.listName == "TikTok friend" && detail.restoreLabel == nil)
+precondition(detail.listName == "@hidden_handle" && detail.restoreLabel == nil)
 detail.displayName = "Sunny"
 detail.activity = imported
 precondition(detail.listName == "Sunny" && detail.restoreLabel == "2 restores left")
@@ -248,3 +248,24 @@ print("A failed inbox lookup is distinct from an unconfirmed submission, includi
 
 precondition(DeliveryOutcome.summary([.notSent, .confirmed, .unconfirmed, .confirmed]) ==
     "2 confirmed \u{00B7} 1 not sent \u{00B7} 1 unconfirmed")
+
+var plainReceipt = FriendConfig(group: false)
+plainReceipt.username = "river"
+plainReceipt.activity = ChatSnapshot(legacyFields)
+plainReceipt.activity?.accepted = Date()
+plainReceipt.activity?.mine = Date()
+precondition(!plainReceipt.live && plainReceipt.todayAction == "Accepted by TikTok today")
+precondition(!plainReceipt.inRecipientPicker && plainReceipt.activity?.verifiedToday == false)
+precondition(DeliveryOutcome(status: "accepted", submitted: true) == .accepted)
+precondition(DeliveryOutcome.summary([.accepted]) == "1 accepted by TikTok")
+let reminderOnly = StreakRunResult(runTime: Date(), success: true, friendResults: [],
+    headline: "Evening check", notes: ["Waiting for a reply"])
+let reportData = try SharedJsonCodec.encoder.encode(reminderOnly)
+let decodedReport = try SharedJsonCodec.decoder.decode(StreakRunResult.self, from: reportData)
+precondition(decodedReport.displaySummary == "Evening check" && decodedReport.notes == reminderOnly.notes)
+print("Receipts without streaks and reminder-only run details passed.")
+
+let receiptOnly = ChatSnapshot(legacyFields + ["verified", "0"], historyRead: false)!
+precondition(receiptOnly.checked.timeIntervalSince1970 == 0 && !receiptOnly.dayChecked)
+let retained = ChatSnapshot(legacyFields + ["verified", "0"], previous: freshRead, historyRead: false)!
+precondition(retained.checked == freshRead.checked && retained.completeDay == freshRead.completeDay)

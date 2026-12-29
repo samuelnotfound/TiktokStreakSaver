@@ -80,13 +80,15 @@ public struct FriendConfig: Codable {
 // A failed inbox lookup never submitted a message. A missing receipt after
 // submission is different and must not invite a second send.
 enum DeliveryOutcome: String, Codable, CaseIterable {
-    case confirmed, notSent, rejected, unconfirmed, held
+    case confirmed, accepted, notSent, rejected, unconfirmed, held
 
     init(status: String, submitted: Bool) {
         if !submitted {
             self = status == "unconfirmed" ? .held : .notSent
         } else if status == "ok" {
             self = .confirmed
+        } else if status == "accepted" {
+            self = .accepted
         } else if status == "rejected" {
             self = .rejected
         } else {
@@ -100,6 +102,7 @@ enum DeliveryOutcome: String, Codable, CaseIterable {
             guard let n = counts[kind]?.count else { return nil }
             switch kind {
             case .confirmed: return "\(n) confirmed"
+            case .accepted: return "\(n) accepted by TikTok"
             case .notSent: return "\(n) not sent"
             case .rejected: return "\(n) rejected"
             case .unconfirmed: return "\(n) unconfirmed"
@@ -128,6 +131,7 @@ public struct FriendMessageResult: Codable {
 
     var detail: String {
         if knownOutcome == .held { return "Earlier send unconfirmed. No repeat sent." }
+        if knownOutcome == .accepted { return "Accepted by TikTok. History check skipped." }
         if success { return "Confirmed" }
         let reason = errorMessage ?? "Could not verify this chat."
         return knownOutcome == .notSent ? "Not sent. " + reason : reason
@@ -149,8 +153,11 @@ public struct StreakRunResult: Codable {
     public var success: Bool
     public var errorMessage: String?
     public var friendResults: [FriendMessageResult]
+    var headline: String? = nil
+    var notes: [String]? = nil
 
     var displaySummary: String {
+        if let headline { return headline }
         let outcomes = friendResults.compactMap(\.knownOutcome)
         if !outcomes.isEmpty, outcomes.count == friendResults.count,
            errorMessage == nil || errorMessage?.hasSuffix("messages confirmed") == true {
@@ -165,6 +172,8 @@ public struct StreakRunResult: Codable {
         case success = "Success"
         case errorMessage = "ErrorMessage"
         case friendResults = "FriendResults"
+        case headline = "Headline"
+        case notes = "Notes"
     }
 }
 

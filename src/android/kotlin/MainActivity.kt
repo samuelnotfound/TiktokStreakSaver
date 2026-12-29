@@ -29,7 +29,7 @@ class MainActivity : Surface() {
     var updateCheck: (() -> Unit)? = null
     var updateChatSheet: (() -> Unit)? = null
     var updateImportItem: (() -> Unit)? = null
-    private var checking: ProgressBar? = null
+    private val pendingFriends = mutableSetOf<String>()
     private var loadingDialog: androidx.appcompat.app.AlertDialog? = null
     private var loadingStage: TextView? = null
     private var visibleProfile: String? = null
@@ -112,7 +112,10 @@ class MainActivity : Surface() {
             showLoading()
             if (!Engine.busy) {
                 if (refreshPending) refresh(immediate = true, manual = manualPending)
-                else pull.isRefreshing = false
+                else {
+                    pull.isRefreshing = false
+                    if (pendingFriends.isNotEmpty()) checkAddedFriend(pendingFriends.first())
+                }
             }
             updateImportItem?.invoke()
             updateChatSheet?.invoke()
@@ -201,6 +204,14 @@ class MainActivity : Surface() {
         }
     }
 
+    fun checkAddedFriend(id: String) {
+        pendingFriends.add(id)
+        if (Engine.busy) return
+        val targets = pendingFriends.toSet()
+        pendingFriends.clear()
+        if (loggedIn()) Engine.submit(this, READ, targets)
+    }
+
     fun refresh(includeRemoved: Boolean = false, immediate: Boolean = false, manual: Boolean = false) {
         if (!loggedIn() || Preview.enabled) {
             manualPending = false
@@ -226,7 +237,6 @@ class MainActivity : Surface() {
             if (includeRemoved && active && run.summary.isNotBlank()) tip(run.summary)
         }
         if (block) showLoading()
-        checking?.visibility = View.VISIBLE
         updateImportItem?.invoke()
         updateCheck?.invoke()
     }
@@ -327,14 +337,16 @@ class MainActivity : Surface() {
             setColorSchemeColors(accent)
             setProgressBackgroundColorSchemeColor(panel)
             addView(scroll, MATCH_PARENT, MATCH_PARENT)
-            setOnRefreshListener { refresh(immediate = true, manual = true) }
+            setOnRefreshListener {
+                isRefreshing = false
+                refresh(immediate = true, manual = true)
+            }
         }
         root.addView(pull, MATCH_PARENT, MATCH_PARENT)
     }
 
     fun draw(keep: Boolean = true) {
         updateCheck = null
-        checking = null
         visibleProfile = null
         val signedIn = loggedIn()
         // Keep the tab buttons attached across page changes.
@@ -368,14 +380,6 @@ class MainActivity : Surface() {
                         if (showingHistory) 10 else 0,
                     )
                     if (tab == 1) {
-                        val indicator =
-                            ProgressBar(context).apply {
-                                indeterminateTintList = ColorStateList.valueOf(muted)
-                                contentDescription = "Refreshing friends"
-                                visibility = if (Engine.refreshing) View.VISIBLE else View.GONE
-                            }
-                        checking = indicator
-                        addView(indicator, dp(18), dp(18))
                         put(addChatButton(), gap = 8)
                     }
                     if (showingHistory && store.history().isNotEmpty())
@@ -518,12 +522,26 @@ class MainActivity : Surface() {
         }
         Engine.progress = "Checking conversations…"
         Engine.submit(this, mode, ids, foreground = true) { run ->
-            if (active && mode != RESTORE)
-                alert()
-                    .setTitle(if (mode == CHECK) "Evening check" else "Streak Saver")
-                    .setMessage(run.summary)
-                    .setPositiveButton("Done", null)
-                    .show()
+            if (active && mode != RESTORE) {
+                val dialog = alert().setPositiveButton("Done", null)
+                if (mode == CHECK) {
+                    val lines = run.summary.lines().filter { it.isNotBlank() }
+                    dialog.setTitle(lines.firstOrNull() ?: "Evening check")
+                    if (lines.size > 1) {
+                        val results = box().apply {
+                            pad(24, 8)
+                            for (line in lines.drop(1)) {
+                                if (childCount > 0) rule()
+                                put(label(line, 15).apply { pad(0, 12) })
+                            }
+                        }
+                        dialog.setView(ScrollView(this).apply { addView(results) })
+                    } else if (lines.firstOrNull() == "Evening check") {
+                        dialog.setMessage("No reminders or group messages this time.")
+                    }
+                } else dialog.setTitle("Streak Saver").setMessage(run.summary)
+                dialog.show()
+            }
         }
         showLoading()
         draw()
@@ -550,29 +568,15 @@ class MainActivity : Surface() {
                 1f,
                 if (home) 10 else 14,
             )
-            if (home)
-                put(
-                    TextClock(context).apply {
-                        textSize = 15f
-                        setTextColor(fg)
-                    },
-                    gap = 6,
-                )
         }
 
-    fun privacy() {
-        val content =
-            assets
-                .open("PRIVACY.md")
-                .bufferedReader()
-                .use { it.readText() }
-                .replace("**", "")
-                .replace("# ", "")
-        alert()
-            .setTitle("Privacy policy")
-            .setMessage(content)
-            .setPositiveButton("Done", null)
-            .show()
+    fun openProject(path: String = "") {
+        val url = android.net.Uri.parse("https://github.com/samuelnotfound/TiktokStreakSaver" + path)
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, url))
+        } catch (_: ActivityNotFoundException) {
+            tip("No browser available to open this link.")
+        }
     }
 
     fun logout() {

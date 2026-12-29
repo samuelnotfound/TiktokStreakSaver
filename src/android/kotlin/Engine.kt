@@ -110,6 +110,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
     val db = Store(ctx)
     val p = db.prefs
     val rows = db.friends()
+    val skipHistory = p.flag(SKIP_HISTORY)
     val read = mode == READ || mode == IMPORT
     val evening = mode == CHECK
     val results = mutableListOf<String>()
@@ -131,6 +132,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                     p.number("low_battery_day") == midnight())
 
     fun execute(): Run {
+        if (skipHistory && evening) return Run("Evening checks are off while message history is skipped.")
         if (!valid()) return Run("Log in to TikTok")
         ptr = Native.open(session!!.toByteArray())
         if (ptr == 0L) return Run("Log in to TikTok")
@@ -171,6 +173,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                     else "Couldn’t refresh streaks. Saved friends kept."
                 if (read) Engine.directoryReady(db)
             }
+            if (skipHistory && read) return Run(status)
             val queue =
                 rows.filter {
                     (ids.isEmpty() || it.id in ids) &&
@@ -222,7 +225,6 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
     // Rust resumes incomplete pagination. Only read-only checks get another
     // independent inbox here, so a retry cannot resubmit a message.
     private fun prepare(f: JSONObject): List<String>? {
-        val readOnly = readOnlyCheck(mode, f.group)
         val day = midnight()
         fun lookup(handle: Long, saved: String) =
             Native.prepare(
@@ -231,11 +233,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                     f.peer.toByteArray(),
                     if (f.group) 1 else 0,
                     day,
-                    when {
-                        readOnly -> 1
-                        !f.group && mode in listOf(SEND, RETRY, LOW_BATTERY) -> 2
-                        else -> 0
-                    },
+                    prepareMode(mode, f.group, skipHistory),
                     saved.toByteArray(),
                 )
                 ?.decodeToString()
@@ -360,7 +358,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
             f.recordRestore(restored, parts.getOrNull(12) == "1", activity[0])
             if (!f.group && parts.size >= 12 && parts[11].isNotEmpty()) f.put("SavedDm", parts[11])
             f.put("verifiedMine", maxOf(f.optLong("verifiedMine"), activity[0]))
-            f.put("completeDay", parts.getOrNull(12) == "1")
+            if (!skipHistory) f.put("completeDay", parts.getOrNull(12) == "1")
             for ((i, key) in
                 listOf("mine", "theirs", "last", "days", "active", "end", "until", "remaining")
                     .withIndex()) {
@@ -370,8 +368,10 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                 f.put(key, activity[i])
             }
             if (activity[3] <= 0) f.remove("remaining")
-            f.remove("readIssue")
-            f.put("checked", now())
+            if (!skipHistory) {
+                f.remove("readIssue")
+                f.put("checked", now())
+            }
             val peerHold =
                 if (f.group) "group_hold_" + f.title.lowercase() else "peer_hold_" + f.peer
             if (f.sent) p.edit().remove(marker).remove(peerHold).apply()
@@ -403,7 +403,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                         f.put("restored", now())
                         db.saveCheck(rows)
                     }
-                    if (reply in listOf("ineligible", "account", "network", "login"))
+                    if (reply in listOf("ineligible", "account", "network", "login", "incomplete"))
                         p.edit().remove(key).commit()
                     val result = f.title + " · " + restoreOutcome(reply)
                     results.add(result)
@@ -442,16 +442,17 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
             )
                 return failed("incomplete")
             val reply = Native.send(ptr, text.toByteArray())?.decodeToString() ?: "unconfirmed"
-            if (reply != "ok") {
+            val accepted = reply == "accepted" && skipHistory
+            if (!accepted && reply != "ok") {
                 if (reply == "rejected") p.edit().remove(marker).remove(peerHold).commit()
                 return failed(reply, submitted = true)
             }
             val confirmed = now()
-            f.put("mine", confirmed).put("last", confirmed).put("verifiedMine", confirmed)
+            f.put("mine", confirmed).put("last", confirmed).put(if (accepted) "accepted" else "verifiedMine", confirmed)
             db.saveCheck(rows)
             p.edit().remove(marker).remove(peerHold).commit()
-            results.add(f.title + " · Confirmed")
-            outcomes.add(DeliveryOutcome.CONFIRMED)
+            results.add(f.title + if (accepted) " · Accepted by TikTok. History check skipped." else " · Confirmed")
+            outcomes.add(if (accepted) DeliveryOutcome.ACCEPTED else DeliveryOutcome.CONFIRMED)
             return true
         }
         return true

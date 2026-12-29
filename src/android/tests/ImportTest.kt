@@ -34,6 +34,25 @@ private fun memory(): SharedPreferences {
 }
 
 fun main() {
+    val manualStore = Store(memory())
+    val found = JSONObject().put("id", "1234").put("name", "Sam").put("username", "sam")
+        .put("avatar", "https://example.test/face.jpg")
+    check(manualStore.addChat("Sam", false, true, found))
+    val added = manualStore.friends().single()
+    check(added.listName == "Sam" && added.peer == "1234" && added.avatar.endsWith("/face.jpg"))
+    check(!manualStore.addChat("other", false, true, found))
+    check(!manualStore.addChat("alias", false, true, JSONObject(found.toString()).put("username", "alias")))
+    added.put("accepted", now()).put("mine", now())
+    check(!added.live && added.sent && added.todayAction == "Accepted by TikTok today")
+    check(!added.inRecipientPicker && added.optLong("verifiedMine") == 0L)
+    check(DeliveryOutcome.summary(listOf(DeliveryOutcome.ACCEPTED)) == "1 accepted by TikTok")
+    for (mode in listOf(SEND, LOW_BATTERY, RETRY, RESTORE)) {
+        check(prepareMode(mode, false, true) == 3)
+        check(prepareMode(mode, false, false) != 3)
+        check(prepareMode(mode, true, true) != 3)
+    }
+    check(prepareMode(READ, false, true) == 1)
+    println("Manual lookup, duplicate identities, non-streak receipts and fast-mode boundaries passed.")
     val today = midnight()
     check(parseTime("2026-12-10T17:38:00.1234567+08:00") == parseTime("2026-12-10T09:38:00Z"))
     check(parseTime("2026-12-10T17:38:00+08:00") != null)
@@ -235,7 +254,7 @@ fun main() {
     check(!expired.put("remaining", -1).restorable)
     val chat = friend("river", "River", false)
     check(chat.listName == "River" && chat.restoreLabel.isEmpty())
-    check(friend("hidden_handle", "", false).listName == "TikTok friend")
+    check(friend("hidden_handle", "", false).listName == "@hidden_handle")
     check(chat.put("remaining", 0).restoreLabel == "0 restores left")
     check(chat.put("remaining", 1).restoreLabel == "1 restore left")
     check(chat.put("remaining", 2).restoreLabel == "2 restores left")

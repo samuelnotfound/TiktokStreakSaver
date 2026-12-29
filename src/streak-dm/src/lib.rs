@@ -21,7 +21,7 @@ struct Session {
     rt: Runtime,
     api: Inbox,
     ready: bool,
-    prepared: Option<(Chat, Vec<MessageBody>)>,
+    prepared: Option<(Chat, Vec<MessageBody>, bool)>,
     output: CString,
 }
 unsafe fn input<'a>(value: *const c_char) -> Result<&'a str> {
@@ -89,6 +89,26 @@ unsafe extern "C" fn streak_directory(handle: *mut Session) -> *const c_char {
 }
 
 #[no_mangle]
+unsafe extern "C" fn streak_profile(
+    handle: *mut Session,
+    name: *const c_char,
+    fallback: i32,
+) -> *const c_char {
+    call(handle, |s| {
+        s.prepared = None;
+        let name = input(name)?;
+        s.rt.block_on(async {
+            timeout(
+                Duration::from_secs(14),
+                s.api.friend_profile(name, fallback == 1),
+            )
+            .await
+            .map_err(|_| "network")?
+        })
+    })
+}
+
+#[no_mangle]
 unsafe extern "C" fn streak_prepare(
     handle: *mut Session,
     name: *const c_char,
@@ -103,13 +123,14 @@ unsafe extern "C" fn streak_prepare(
         let (name, pin) = (input(name)?, input(pin)?);
         let read_only = mode == 1;
         let allow_partial = mode == 2 && group == 0;
-        if !(0..=2).contains(&mode) {
+        let skip_history = mode == 3;
+        if !(0..=3).contains(&mode) || (skip_history && group != 0) {
             return Err("invalid");
         }
         s.rt.block_on(async {
             timeout(Duration::from_secs(50), async {
                 let saved = input(saved_dm)?;
-                if group == 0 && mode != 0 && !saved.is_empty() {
+                if group == 0 && (read_only || allow_partial) && !saved.is_empty() {
                     if let Some((chat, rows, handle, complete)) = s
                         .api
                         .direct_dm(name, pin, saved, midnight, read_only)
@@ -120,7 +141,7 @@ unsafe extern "C" fn streak_prepare(
                         s.api
                             .append_dm(&mut output, &chat, saved, complete, midnight);
                         if !read_only {
-                            s.prepared = Some((chat, rows));
+                            s.prepared = Some((chat, rows, false));
                         }
                         return Ok(output);
                     }
@@ -136,7 +157,11 @@ unsafe extern "C" fn streak_prepare(
                         })?;
                         s.ready = true;
                     }
-                    s.api.resolve(name, pin, group != 0).await
+                    // The pinned numeric ID and current inbox membership verify the peer.
+                    // Refresh cosmetic handle changes on import, outside the fast send path.
+                    s.api
+                        .resolve_with_names(name, pin, group != 0, !skip_history)
+                        .await
                 }
                 .await;
                 let (chat, id, h) = match resolved {
@@ -147,11 +172,19 @@ unsafe extern "C" fn streak_prepare(
                     Err(err) if allow_partial && !pin.is_empty() => {
                         let (chat, before) = s.api.recover_friend(name, pin, err, midnight).await?;
                         let activity = s.api.activity(&chat, &before);
-                        s.prepared = Some((chat, before));
+                        s.prepared = Some((chat, before, false));
                         return Ok(format!("ok|{pin}|{name}|{activity}"));
                     }
                     Err(err) => return Err(err),
                 };
+                if skip_history {
+                    // Resolve membership against the current signed-in inbox. Never use a cached
+                    // address or partial history fallback as permission to send in this mode.
+                    let dm = s.api.saved_dm(&chat, &id).ok_or("account")?;
+                    let activity = s.api.activity(&chat, &[]);
+                    s.prepared = Some((chat, Vec::new(), true));
+                    return Ok(format!("ok|{id}|{h}|{activity}|{dm}|0"));
+                }
                 let (mut before, complete) =
                     match s.api.history(&chat, midnight, read_only, None).await {
                         Ok((rows, complete)) if !rows.is_empty() || !read_only => (rows, complete),
@@ -181,7 +214,7 @@ unsafe extern "C" fn streak_prepare(
                     s.api.append_dm(&mut output, &chat, &dm, complete, midnight);
                 }
                 if !read_only {
-                    s.prepared = Some((chat, before));
+                    s.prepared = Some((chat, before, false));
                 }
                 Ok(output)
             })
@@ -194,21 +227,24 @@ unsafe extern "C" fn streak_prepare(
 #[no_mangle]
 unsafe extern "C" fn streak_send(handle: *mut Session, message: *const c_char) -> *const c_char {
     call(handle, |s| {
-        let (chat, before) = s.prepared.take().ok_or("missing")?;
+        let (chat, before, skip_history) = s.prepared.take().ok_or("missing")?;
         let text = input(message)?;
         s.rt.block_on(async {
-            timeout(Duration::from_secs(36), s.api.send(chat, before, text))
-                .await
-                .map_err(|_| "unconfirmed")?
+            timeout(
+                Duration::from_secs(36),
+                s.api.send(chat, before, text, skip_history),
+            )
+            .await
+            .map_err(|_| "unconfirmed")?
         })?;
-        Ok("ok".into())
+        Ok(if skip_history { "accepted" } else { "ok" }.into())
     })
 }
 
 #[no_mangle]
 unsafe extern "C" fn streak_restore(handle: *mut Session, peer: i64, end: i64) -> *const c_char {
     call(handle, |s| {
-        let (chat, _) = s.prepared.take().ok_or("missing")?;
+        let (chat, _, _) = s.prepared.take().ok_or("missing")?;
         s.rt.block_on(async {
             timeout(Duration::from_secs(36), s.api.restore(chat, peer, end))
                 .await

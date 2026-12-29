@@ -48,12 +48,12 @@ fun MainActivity.home() {
         waiting.showValue(progress.waiting.toString())
         unknown.showValue(
             when {
-                Engine.busy || progress.unverified == 0 -> ""
+                p.flag(SKIP_HISTORY) || Engine.busy || progress.unverified == 0 -> ""
                 progress.unverified == 1 -> "1 chat hasn’t updated yet"
                 else -> "${progress.unverified} chats haven’t updated yet"
             }
         )
-        status.showValue(Engine.progress.lineSequence().first())
+        status.showValue(if (Engine.refreshing || Engine.foregroundMode != null) "" else Engine.progress.lineSequence().first())
     }
     body.put(profileRow(true))
     body.card(vertical = 20, gap = 18) {
@@ -100,7 +100,7 @@ fun MainActivity.home() {
             val next =
                 listOf(SEND, RETRY).map { p.number("alarm_" + it) }.filter { it > 0 }.minOrNull()
             info("Next scheduled run", next?.let { stamp(it) } ?: "Pending")
-            info("Evening check", clock(atMinute(p.eveningMinutes())))
+            if (!p.flag(SKIP_HISTORY)) info("Evening check", clock(atMinute(p.eveningMinutes())))
         }
     }
     body.put(status, gap = 4)
@@ -111,7 +111,15 @@ fun MainActivity.home() {
     else if (enabledFriends.isEmpty()) body.button("Add a friend", true) { go(1) }
     else if (due.isEmpty() && enabledFriends.any { !it.sent })
         body.button("View streaks", true) { go(1) }
-    else if (due.isEmpty()) body.button("See who got it", true) { runResults() }
+    else if (due.isEmpty()) body.button("See who got it", true) {
+        val sent = store.friends().filter { !it.group && it.sent }
+        if (sent.isEmpty()) draw()
+        else alert().setTitle("Messaged today")
+            .setItems(sent.map { it.listName + " · " + clock(it.optLong("mine")) }.toTypedArray()) { _, index ->
+                editChat(sent[index], false)
+            }
+            .setPositiveButton("Done", null).show()
+    }
     else {
         fun send(ids: Set<String>, fromPicker: Boolean = false) {
             if (!ready()) return
@@ -123,8 +131,9 @@ fun MainActivity.home() {
                 if (p.flag("auto_restore", true)) " Eligible streaks may use a restore." else ""
             confirm(
                 if (fromPicker) "Send to selected chats (${ids.size})?"
-                else "Check chats and send?",
-                "Known sends are skipped. If TikTok only loads part of a chat, you may send a duplicate.$restore",
+                else if (p.flag(SKIP_HISTORY)) "Send now?" else "Check chats and send?",
+                if (p.flag(SKIP_HISTORY)) "The app will send without checking whether you’ve already messaged these friends in TikTok today.$restore"
+                else "Known sends are skipped. If TikTok only loads part of a chat, you may send a duplicate.$restore",
                 "Send now",
             ) {
                 val targets = store.pickerIds(ids)

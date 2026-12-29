@@ -130,8 +130,25 @@ private fun publicBytes(url: URL): ByteArray? {
 }
 
 // Public pages and images use a separate connection without the signed-in WebView session.
+// A manual lookup has its own native session. It cannot prepare a send.
+fun lookupFriend(username: String, session: String, done: (JSONObject?) -> Unit) {
+    val main = Handler(Looper.getMainLooper())
+    profileLookups.execute {
+        val profile = runCatching {
+            val ptr = Native.open(session.toByteArray())
+            if (ptr == 0L) return@runCatching null
+            try {
+                Native.profile(ptr, username.toByteArray(), 1)?.decodeToString()?.let { JSONObject(it) }
+            } finally {
+                Native.close(ptr)
+            }
+        }.getOrNull()
+        main.post { done(profile) }
+    }
+}
+
 fun fetchPublicProfile(username: String, done: (JSONObject?) -> Unit) {
-    if (Preview.enabled || !username.matches(Regex("[a-zA-Z0-9_.]+"))) return
+    if (Preview.enabled || !username.matches(Regex("[a-zA-Z0-9_.]+"))) return done(null)
     val main = Handler(Looper.getMainLooper())
     profileLookups.execute {
         val profile =

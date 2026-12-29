@@ -25,6 +25,10 @@ final class StreakStore: ObservableObject {
     @Published var accountName = AccountProfile.name
     @Published var displayName = AccountProfile.displayName
     @Published var checking = false
+    @Published var skipHistory = SharedSettings.shared.getBool("skip_message_history")
+    @Published var showEveningResults = false
+    @Published var eveningResult: StreakRunResult?
+    var nextProfileCheck: [String: Date] = [:]
     @Published var foregroundCheck: String?
     var firstLoad = true
     @Published private var startingRun = false
@@ -62,7 +66,7 @@ final class StreakStore: ObservableObject {
     @Published var friends = SharedSettings.shared.getFriends()
     @Published var history = SharedSettings.shared.getRunHistory()
     @Published var signedIn = LoginSession.cookies != nil && !SharedSettings.shared.getBool(SharedConstants.authRequiredKey) {
-        didSet { if !signedIn { firstLoad = true; photoTask?.cancel(); friendPhotos.removeAllObjects() } }
+        didSet { if !signedIn { firstLoad = true; photoTask?.cancel(); nextProfileCheck.removeAll(); friendPhotos.removeAllObjects() } }
     }
     @Published var message = SharedSettings.shared.getMessageText()
     @Published var randomize = SharedSettings.shared.getRandomizeMessages()
@@ -72,6 +76,12 @@ final class StreakStore: ObservableObject {
     @Published var progress = ""
     @Published var notice: String?
     @Published var stop = false
+    var sendWarning: String {
+        let warning = skipHistory
+            ? "The app will send without checking whether you’ve already messaged these friends in TikTok today."
+            : "Known sends are skipped. If only part of the chat loads, a message may be repeated."
+        return warning + (autoRestore ? " Eligible streaks may use a restore." : "")
+    }
     var enabled: [FriendConfig] { friends.filter(\.isEnabled) }
     var due: [FriendConfig] { enabled.filter { !$0.sentToday } }
     var pickerFriends: [FriendConfig] { friends.filter(\.inRecipientPicker) }
@@ -82,6 +92,7 @@ final class StreakStore: ObservableObject {
     }
 
     func saveOptions() {
+        settings.setBool("skip_message_history", skipHistory)
         settings.setBool("auto_restore", autoRestore)
         settings.setBool("evening_remind", remind)
         settings.setBool("quiet_groups", quietGroups)
@@ -108,17 +119,23 @@ final class StreakStore: ObservableObject {
 
     func run(only: Set<String>? = nil, evening: Bool = false, inspect: Bool = false, scheduled: Bool = false) async {
         guard !running, !startingRun else { return }
+        if skipHistory && (evening || inspect) {
+            if inspect { await checkActivity(force: false, refreshMessages: true) }
+            else { progress = "Evening checks are off while message history is skipped." }
+            return
+        }
         startingRun = true
         defer { startingRun = false }
         let manual = !scheduled && !inspect && !evening
         let selected: Set<String>? = manual ? (only ?? Set(pickerFriends.map(\.id))) : nil
-        if scheduled || inspect { await importStreaks(force: inspect) }
+        if inspect || scheduled { await importStreaks(force: inspect) }
         else if let current = importTask { await current.value }
         guard !running else { return }
         var queue = selected.map { ids in pickerFriends.filter { ids.contains($0.id) } } ?? (evening || inspect ? enabled : (scheduled && autoRestore ? enabled : due).filter { !$0.isGroup })
         if evening && !quietGroups { queue.removeAll { $0.isGroup } }
         guard !queue.isEmpty else {
-            progress = "No messages due today."
+            progress = evening ? "No enabled chats to check." : "No messages due today."
+            if evening && !scheduled { notice = progress }
             return
         }
         guard signedIn, let cookies = LoginSession.cookies else {
@@ -154,7 +171,7 @@ final class StreakStore: ObservableObject {
             do {
                 let readOnly = inspect || (evening && !f.isGroup)
                 let allowPartial = !inspect && !evening && !f.isGroup
-                var match = await client.prepare(f, readOnly: readOnly, allowPartial: allowPartial)
+                var match = await client.prepare(f, readOnly: readOnly, allowPartial: allowPartial, skipHistory: skipHistory)
                 if readOnly && f.retryActivity(after: match.status, peer: match.id, snapshot: match.activity) {
                     guard !stop, !Task.isCancelled, LoginSession.cookies == cookies else { break }
                     if retryReader == nil {
@@ -188,7 +205,7 @@ final class StreakStore: ObservableObject {
                     guard !stop, !Task.isCancelled, LoginSession.cookies == cookies,
                           let current = friends.first(where: { $0.id == f.id && $0.tikTokID == match.id }) else { break }
                     f = current
-                    match = await client.prepare(f, allowPartial: allowPartial)
+                    match = await client.prepare(f, allowPartial: allowPartial, skipHistory: skipHistory)
                     guard !stop, !Task.isCancelled, LoginSession.cookies == cookies else { break }
                     status = match.status == "ok" ? f.matchStatus(peer: match.id, name: match.name, friends: friends) : match.status
                 }
@@ -228,7 +245,7 @@ final class StreakStore: ObservableObject {
                     let reason = activityFailure(status)
                     readIssues[f.id] = reason
                     reminders.append("\(f.target) · \(reason)")
-                    if status == "login" { break }
+                    if status == "login" || !skipFailures { break }
                     continue
                 }
                 if status == "ok" {
@@ -239,7 +256,7 @@ final class StreakStore: ObservableObject {
                     holds.forEach { settings.setString($0, attempted) }
                     submitted = true
                     status = await client.send(text)
-                    if status == "ok" && !f.isGroup {
+                    if ["ok", "accepted"].contains(status) && !f.isGroup {
                         if match.name.lowercased() != f.username.lowercased() {
                             notice = "@\(f.username) changed their username to @\(match.name)."
                             f.username = match.name
@@ -249,12 +266,13 @@ final class StreakStore: ObservableObject {
                 }
             }
             let outcome = DeliveryOutcome(status: status, submitted: submitted)
-            let ok = outcome == .confirmed
+            let ok = outcome == .confirmed || outcome == .accepted
             if ok {
                 let confirmed = Date()
                 f.lastMessageSent = confirmed
                 f.activity?.mine = confirmed
-                f.activity?.verifiedMine = confirmed
+                if outcome == .accepted { f.activity?.accepted = confirmed }
+                else { f.activity?.verifiedMine = confirmed }
                 f.activity?.last = confirmed
                 f.successCount += 1
                 f.consecutiveFailures = 0
@@ -277,23 +295,35 @@ final class StreakStore: ObservableObject {
             if !ok && !skipFailures { break }
         }
         if inspect {
-            progress = reminders.isEmpty ? "Chats checked" : reminders.joined(separator: "\n")
+            progress = "Checked \(checked - failedChecks) of \(queue.count) chats."
             return
         }
         let count = results.filter(\.success).count
         let success = count == results.count && checked == queue.count && !stop && failedChecks == 0
-        let checkSummary = failedChecks == 0 ? "Checked \(checked) chats" : "Checked \(checked - failedChecks) of \(checked) chats"
+        let checkSummary = failedChecks == 0 && checked == queue.count
+            ? "Checked \(checked) " + (checked == 1 ? "chat" : "chats")
+            : "Checked \(checked - failedChecks) of \(queue.count) chats"
         progress = results.isEmpty ? checkSummary : DeliveryOutcome.summary(results.compactMap(\.outcome))
+        if !results.isEmpty && (checked < queue.count || failedChecks > 0) {
+            progress += " · " + checkSummary
+        }
         if !results.isEmpty && results.allSatisfy({ $0.errorMessage == failureMessage("inbox") }) {
             progress += ". " + failureMessage("inbox")
         }
         if stop { progress = "Run stopped" }
-        if !reminders.isEmpty { progress += "\n" + reminders.joined(separator: "\n") }
+        let summary = evening ? "Evening check · " + progress : progress
+        progress = summary
         let result = StreakRunResult(runTime: start, duration: String(format: "%.1fs", Date().timeIntervalSince(start)),
-            success: success, errorMessage: success ? nil : (stop ? "Stopped" : progress), friendResults: results)
+            success: success, errorMessage: success ? nil : summary, friendResults: results,
+            headline: summary, notes: reminders.isEmpty ? nil : reminders)
+        if evening && !scheduled {
+            eveningResult = result
+            showEveningResults = true
+        }
         if !settings.addRunResult(result) { notice = "Couldn’t save this run on this device." }
         settings.setLastRun(Date())
         history = settings.getRunHistory()
-        StreakNotifications.notify(title: "Streak Saver", body: progress, isAlert: !success)
+        let notification = ([summary] + reminders).joined(separator: "\n")
+        StreakNotifications.notify(title: "Streak Saver", body: notification, isAlert: !success)
     }
 }

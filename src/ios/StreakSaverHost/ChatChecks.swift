@@ -11,9 +11,9 @@ extension StreakStore {
         Task { await checkActivity() }
     }
 
-    func checkActivity(force: Bool = false, refreshMessages: Bool = false, only: Set<String>? = nil) async {
+    func checkActivity(force: Bool = false, refreshMessages: Bool = false, only: Set<String>? = nil, silent: Bool = false) async {
         guard signedIn, !running else { return }
-        let foreground = force || refreshMessages || firstLoad
+        let foreground = !silent && (force || refreshMessages || firstLoad)
         if foreground {
             guard foregroundCheck == nil else { return }
             firstLoad = false
@@ -57,6 +57,7 @@ extension StreakStore {
             saveFriends()
         }
         if only == nil { await importStreaks(force: force, includeRemoved: force, using: client) }
+        guard !skipHistory else { return }
         var retryReader: NativeSender?
         let targets = friends.filter { only?.contains($0.id) ?? true }
         for (index, f) in targets.enumerated() {
@@ -123,7 +124,7 @@ extension StreakStore {
             friends[index].activity?.restored = Date()
             saveFriends()
         }
-        if ["ineligible","network","login","account"].contains(status) { SharedSettings.shared.setString(key,"") }
+        if ["ineligible","network","login","account","incomplete"].contains(status) { SharedSettings.shared.setString(key,"") }
         return restoreOutcome(status)
     }
 
@@ -134,7 +135,7 @@ extension StreakStore {
         restoreProgress = "Checking eligibility with TikTok…"
         defer { restoreProgress = nil; running = false; checkDayChange() }
         let client = NativeSender(cookies: session)
-        let match = await client.prepare(friend)
+        let match = await client.prepare(friend, skipHistory: skipHistory)
         guard match.status == "ok", friend.tikTokID == match.id, let snapshot = match.activity,
               snapshot.ended == friend.activity?.ended, LoginSession.cookies == session else {
             return "Couldn’t verify this streak. No restore was requested."
@@ -144,7 +145,7 @@ extension StreakStore {
         guard signedIn, LoginSession.cookies == session else { return result }
         restoreProgress = "Updating the streak and remaining restores…"
         let target = friends.first(where: { $0.id == friend.id }) ?? friend
-        let updated = await client.prepare(target, readOnly: true)
+        let updated = await client.prepare(target, readOnly: true, skipHistory: skipHistory)
         if signedIn, LoginSession.cookies == session, updated.status == "ok", updated.id == match.id,
            let fresh = updated.activity, let i = friends.firstIndex(where: { $0.id == friend.id && $0.tikTokID == match.id }) {
             friends[i].applyActivity(fresh)

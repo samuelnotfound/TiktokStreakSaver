@@ -157,7 +157,7 @@ fun MainActivity.friends() {
                 if (live) icon.setColorFilter(if (current.activeStreak) orange else muted)
                 days.showValue(if (live) current.optInt("days").toString() else "")
                 remaining.showValue(current.restoreLabel)
-                val done = current.todayAction.takeIf { live }
+                val done = current.todayAction
                 val badge = check.takeIf { done != null }
                 if (name.compoundDrawablesRelative[2] !== badge)
                     name.setCompoundDrawablesRelative(null, null, badge, null)
@@ -383,8 +383,9 @@ fun MainActivity.editChat(original: JSONObject?, group: Boolean) {
     fun updateDetails(f: JSONObject) {
         title.text = f.listName
         username.text = "@" + f.handle
-        val status = f.subtitle({ clock(it) }, { stamp(it) })
-        val issue = f.str("readIssue")
+        val skip = p.flag(SKIP_HISTORY)
+        val status = if (skip) "" else f.subtitle({ clock(it) }, { stamp(it) })
+        val issue = if (skip) "" else f.str("readIssue")
         val last = f.optLong("mine")
         activity.removeAllViews()
         if (status.isBlank() && issue.isBlank() && last <= 0 && !f.restorable && !f.restoredToday) return
@@ -398,7 +399,7 @@ fun MainActivity.editChat(original: JSONObject?, group: Boolean) {
                 })
             }
             val reply = f.optLong("theirs")
-            if (!group && isToday(reply) && !f.restorable) {
+            if (!skip && !group && isToday(reply) && !f.restorable) {
                 row("Last from them", reply)
             } else if (status.isNotBlank() && status != issue &&
                 (issue.isBlank() || f.sent || f.covered || f.restorable)) {
@@ -477,12 +478,42 @@ fun MainActivity.editChat(original: JSONObject?, group: Boolean) {
             return@setOnClickListener
         }
         if (original == null) {
-            if (!store.addChat(handle, group, include)) {
-                input.error = "Already in Friends"
-                return@setOnClickListener
+            fun add(profile: JSONObject?) {
+                if (!shown.isShowing || isDestroyed || isFinishing) return
+                if (!store.addChat(handle, group, include, profile)) {
+                    input.error = "Already in Friends or profile changed"
+                    return
+                }
+                shown.dismiss()
+                draw()
+                if (!group && !Preview.enabled) {
+                    val id = store.friends().firstOrNull { !it.group && it.handle.equals(handle, true) }?.id
+                    if (id != null) checkAddedFriend(id)
+                }
             }
-            shown.dismiss()
-            draw()
+            if (group || Preview.enabled) add(null)
+            else {
+                val session = cookies()
+                if (session == null || !loggedIn()) {
+                    input.error = "Sign in to TikTok again"
+                    return@setOnClickListener
+                }
+                save.isEnabled = false
+                input.isEnabled = false
+                save.text = "Looking up…"
+                lookupFriend(handle, session) { profile ->
+                    if (!shown.isShowing || isFinishing || isDestroyed) return@lookupFriend
+                    save.isEnabled = true
+                    input.isEnabled = true
+                    save.text = "Save"
+                    if (!loggedIn() || cookies() != session) {
+                        input.error = "Sign in to TikTok again"
+                    } else if (profile != null) add(profile)
+                    else confirm("Add by username?", "TikTok didn’t return a matching profile. Try again or save @$handle for later verification.", "Add by username") {
+                        if (loggedIn() && cookies() == session) add(null)
+                    }
+                }
+            }
             return@setOnClickListener
         }
         val list = store.friends()

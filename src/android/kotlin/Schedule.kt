@@ -43,7 +43,10 @@ object Schedule {
                 )
             val jobId = 200 + index
             var whenAt = p.number("alarm_" + key)
-            if (!enabled || (key == RETRY && (reset || whenAt < now()))) whenAt = 0
+            // An offline job can be overdue when connectivity returns. Keep it
+            // through the same local day, even if Home re-arms the alarms first.
+            if (!enabled || key == CHECK && p.flag(SKIP_HISTORY) ||
+                key == RETRY && (reset || whenAt < midnight())) whenAt = 0
             else if (key != RETRY && (reset || whenAt <= 0)) {
                 whenAt =
                     when (key) {

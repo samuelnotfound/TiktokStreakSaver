@@ -50,11 +50,25 @@ actor NativeSender {
     }
     deinit { if let session { streak_close(session) } }
 
-    func prepare(_ friend: FriendConfig, readOnly: Bool = false, allowPartial: Bool = false) -> (status: String, id: String, name: String, activity: ChatSnapshot?) {
+    struct Profile: Decodable {
+        let id, username, name, avatar: String
+    }
+
+    func profile(_ name: String, fallback: Bool) -> Profile? {
+        guard let session, !name.contains("\0"),
+              let reply = name.withCString({ streak_profile(session, $0, fallback ? 1 : 0) }),
+              let profile = try? JSONDecoder().decode(Profile.self, from: Data(String(cString: reply).utf8)),
+              profile.username.lowercased() == name.lowercased(),
+              let id = Int64(profile.id), id > 0, String(id) == profile.id else { return nil }
+        return profile
+    }
+
+    func prepare(_ friend: FriendConfig, readOnly: Bool = false, allowPartial: Bool = false, skipHistory: Bool = false) -> (status: String, id: String, name: String, activity: ChatSnapshot?) {
         guard let session else { return ("login", "", "", nil) }
         let name = friend.isGroup ? friend.displayName : friend.username
         guard !name.contains("\0") else { return ("missing", "", "", nil) }
-        let mode: Int32 = readOnly ? 1 : (allowPartial && !friend.isGroup ? 2 : 0)
+        guard !skipHistory || !friend.isGroup else { return ("invalid", "", "", nil) }
+        let mode: Int32 = skipHistory ? 3 : (readOnly ? 1 : (allowPartial && !friend.isGroup ? 2 : 0))
         let pointer = name.withCString { value in
             (friend.tikTokID ?? "").withCString { peer in
                 (friend.activity?.savedDM ?? "").withCString { saved in
@@ -65,7 +79,7 @@ actor NativeSender {
         }
         guard let pointer else { return ("incomplete", "", "", nil) }
         let fields = String(cString: pointer).components(separatedBy: "|")
-        guard fields[0] == "ok", let snapshot = ChatSnapshot(fields, previous: friend.activity) else {
+        guard fields[0] == "ok", let snapshot = ChatSnapshot(fields, previous: friend.activity, historyRead: !skipHistory) else {
             return (fields[0] == "ok" ? "incomplete" : fields[0], "", "", nil)
         }
         return ("ok", fields[1], fields[2], snapshot)

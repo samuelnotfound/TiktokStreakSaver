@@ -36,6 +36,12 @@ JNIEXPORT jbyteArray JNICALL JNI(counts)(JNIEnv *env, jobject obj, jlong ptr, jb
     free(s);
     return result(env,r);
 }
+JNIEXPORT jbyteArray JNICALL JNI(profile)(JNIEnv *env, jobject obj, jlong ptr, jbyteArray name, jint fallback) {
+    char *s = text(env,name);
+    const char *r = s ? streak_profile(SESSION,s,fallback) : NULL;
+    free(s);
+    return result(env,r);
+}
 JNIEXPORT jbyteArray JNICALL JNI(directory)(JNIEnv *env, jobject obj, jlong ptr) {
     return result(env, streak_directory(SESSION));
 }

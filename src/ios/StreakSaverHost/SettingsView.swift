@@ -1,6 +1,40 @@
 import SwiftUI
 import WebKit
 
+struct RunDetails: View {
+    let run: StreakRunResult
+    var body: some View {
+        List {
+            Section {
+                Text(run.displaySummary).font(.headline)
+                Text(run.runTime, format: .dateTime.month().day().hour().minute())
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+            if let notes = run.notes, !notes.isEmpty {
+                Section("Activity") {
+                    ForEach(notes.indices, id: \.self) { index in Text(notes[index]) }
+                }
+            }
+            if !run.friendResults.isEmpty {
+                Section("Messages") {
+                    ForEach(run.friendResults, id: \.friendId) { result in
+                        Label {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(result.username).font(.headline)
+                                Text(result.detail).font(.callout).foregroundStyle(.secondary)
+                                Text(result.timestamp, style: .time).font(.caption).foregroundStyle(.secondary)
+                            }
+                        } icon: {
+                            Image(systemName: result.success ? "checkmark.circle.fill" : "exclamationmark.circle")
+                                .foregroundStyle(result.success ? Color.green : Color.orange)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 struct HistoryView: View {
     @EnvironmentObject private var store: StreakStore
     @State private var confirm = false
@@ -9,21 +43,7 @@ struct HistoryView: View {
         List {
             ForEach(store.history, id: \.runTime) { run in
                 NavigationLink {
-                    List {
-                        if run.errorMessage != nil { Text(run.displaySummary) }
-                        ForEach(run.friendResults, id: \.friendId) { result in
-                            Label {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(result.username).font(.headline)
-                                    Text(result.detail).font(.callout).foregroundStyle(.secondary)
-                                    Text(result.timestamp, style: .time).font(.caption).foregroundStyle(.secondary)
-                                }
-                            } icon: {
-                                Image(systemName: result.success ? "checkmark.circle.fill" : "exclamationmark.circle")
-                                    .foregroundStyle(result.success ? Color.green : Color.orange)
-                            }
-                        }
-                    }.navigationTitle("Run details")
+                    RunDetails(run: run).navigationTitle("Run details")
                 } label: {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(run.runTime, format: .dateTime.month().day().hour().minute()).font(.headline)
@@ -92,6 +112,7 @@ struct SettingsView: View {
     @EnvironmentObject private var store: StreakStore
     @Binding var login: Bool
     @State private var logout = false
+    @State private var confirmEvening = false
     var body: some View {
         Form {
             Section("TikTok account") {
@@ -138,12 +159,23 @@ struct SettingsView: View {
                 .listRowSeparator(.hidden)
                 Toggle(isOn: $store.skipFailures) { Label("Continue after errors", systemImage: "forward.end") }
                     .listRowSeparator(.hidden)
+                VStack(alignment: .leading, spacing: 5) {
+                    Toggle(isOn: $store.skipHistory) { Label("Skip message history", systemImage: "bolt") }
+                    Text("By default, the app skips friends you’ve already messaged today. With this setting on, the app skips that check and sends the message anyway.")
+                        .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        .padding(.leading, 34)
+                }.listRowSeparator(.hidden)
                 Toggle(isOn: $store.autoRestore) { Label("Auto-restore streaks", systemImage: "arrow.counterclockwise") }
                     .listRowSeparator(.hidden)
             } header: { Text("Sending") } footer: {
-                Text("Auto-restore can use a TikTok restore for a friend during a send.")
+                Text("Auto-restore can use a limited TikTok restore for a friend during a send.")
             }
             .disabled(store.running)
+            .onChange(of: store.skipHistory) { _, enabled in
+                store.saveOptions()
+                if enabled { store.activityTask?.cancel() }
+                else { Task { await store.checkActivity(refreshMessages: true) } }
+            }
             .onChange(of: store.skipFailures) { _, _ in store.saveOptions() }
             .onChange(of: store.priority) { _, _ in store.saveOptions() }
             .onChange(of: store.autoRestore) { _, _ in store.saveOptions() }
@@ -152,20 +184,25 @@ struct SettingsView: View {
                     .listRowSeparator(.hidden)
                 Toggle(isOn: $store.quietGroups) { Label("Message quiet groups", systemImage: "person.2") }
                     .listRowSeparator(.hidden)
-                Button { Task { await store.run(evening: true) } } label: { Label("Check now", systemImage: "checkmark.circle") }
+                Button { confirmEvening = true } label: { Label("Check now", systemImage: "checkmark.circle") }
                     .disabled(store.running).listRowSeparator(.hidden)
             } header: { Text("Evening check") } footer: {
-                Text("When enabled, quiet groups get a message if nobody has written today.")
+                Text(store.skipHistory ? "Turn off Skip message history to check replies and quiet groups." : "When enabled, quiet groups get a message if nobody has written today.")
+            }
+            .disabled(store.running || store.skipHistory)
+            .alert("Check now?", isPresented: $confirmEvening) {
+                Button("Cancel", role: .cancel) {}
+                Button("Check now") { Task { await store.run(evening: true) } }
+            } message: {
+                Text(store.quietGroups ? "Check replies and send a message to enabled groups that have been quiet all day." : "Check today’s replies without messaging groups.")
             }
             .onChange(of: store.remind) { _, _ in store.saveOptions() }
             .onChange(of: store.quietGroups) { _, _ in store.saveOptions() }
             Section("About") {
-                NavigationLink {
-                    ScrollView { Text(policy).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding() }
-                        .navigationTitle("Privacy policy").navigationBarTitleDisplayMode(.inline)
-                } label: { Label("Privacy policy", systemImage: "hand.raised") }
-                .listRowSeparator(.hidden)
-                Link(destination: URL(string: "https://github.com/Jon2G/TiktokStreakSaver")!) {
+                Link(destination: URL(string: "https://github.com/samuelnotfound/TiktokStreakSaver/blob/main/PRIVACY.md")!) {
+                    Label("Privacy policy", systemImage: "hand.raised")
+                }.listRowSeparator(.hidden)
+                Link(destination: URL(string: "https://github.com/samuelnotfound/TiktokStreakSaver")!) {
                     Label("GitHub", systemImage: "arrow.up.right.square")
                 }.listRowSeparator(.hidden)
                 LabeledContent {
@@ -186,12 +223,7 @@ struct SettingsView: View {
         }
     }
 
-    private var policy: String {
-        guard let url = Bundle.main.url(forResource: "PRIVACY", withExtension: "md"),
-              let value = try? String(contentsOf: url, encoding: .utf8) else { return "Privacy policy unavailable." }
-        return value.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "## ", with: "")
-            .replacingOccurrences(of: "# ", with: "").replacingOccurrences(of: "\u{60}", with: "")
-    }
+
 }
 
 struct ShortcutGuide: View {

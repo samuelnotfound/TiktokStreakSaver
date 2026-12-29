@@ -84,6 +84,14 @@ struct StreakSaverApp: App {
                     .accessibilityAddTraits(.isModal)
                 }
             }
+            .sheet(isPresented: $store.showEveningResults) {
+                NavigationStack {
+                    if let report = store.eveningResult {
+                        RunDetails(run: report).navigationTitle("Evening check")
+                            .toolbar { Button("Done") { store.showEveningResults = false } }
+                    }
+                }
+            }
             .sheet(isPresented: $login) { LoginView() }
             .environmentObject(store)
             .tint(.streak)
@@ -131,6 +139,8 @@ struct TodayView: View {
     @Binding var tab: Int
     @State private var selection = false
     @State private var showRuns = false
+    @State private var showRecipients = false
+    @State private var pendingIDs = Set<String>()
     @State private var showPending = false
     @State private var confirm = false
     private var due: [FriendConfig] { store.pickerFriends }
@@ -150,7 +160,7 @@ struct TodayView: View {
                 Metric(label: "Active", count: "\(progress.active)", icon: "flame.fill", color: .orange)
                 Metric(label: "Waiting", count: "\(progress.waiting)", icon: "clock", color: .secondary)
             }
-            if let pending = progress.pendingActivity, !store.checking, !store.running {
+            if !store.skipHistory, let pending = progress.pendingActivity, !store.checking, !store.running {
                 Button { showPending = true } label: {
                     HStack {
                         Text(pending)
@@ -194,26 +204,24 @@ struct TodayView: View {
                         if !store.accountName.isEmpty { Text(store.accountName).foregroundStyle(.secondary) }
                     }
                     Spacer()
-                    TimelineView(.periodic(from: .now, by: 60)) { t in Text(t.date, style: .time).font(.subheadline.monospacedDigit()) }
                 }
                 card
-                if store.importing { ProgressView("Checking streaks…") }
-                if !store.progress.isEmpty { Text(store.progress).font(.footnote).foregroundStyle(.secondary) }
+                if !store.running && !store.progress.isEmpty { Text(store.progress).font(.footnote).foregroundStyle(.secondary).lineLimit(2) }
                 if !store.running {
                     Button {
                         if dailyCount == 0 || viewStreaks { tab = 1 }
-                        else if due.isEmpty { showRuns = true }
-                        else { confirm = true }
+                        else if due.isEmpty { showRecipients = true }
+                        else { pendingIDs = Set(due.map(\.id)); confirm = true }
                     } label: {
                         Text(action).font(.headline).frame(maxWidth: .infinity, alignment: .center).padding(.vertical, 9)
                     }.streakButton().disabled(!due.isEmpty && !store.randomize && store.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    if !due.isEmpty { Button("Choose recipients") { selection = true } }
+                    if !due.isEmpty { Button("Choose recipients") { selection = true }.disabled(!store.randomize && store.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
                 }
                 NavigationLink { ShortcutGuide() } label: { Label("Daily automation", systemImage: "clock") }
             }.padding(20)
         }
         .background(Color(uiColor: .systemGroupedBackground))
-        .refreshable { await store.checkActivity(refreshMessages: true) }
+        .refreshable { Task { await store.checkActivity(refreshMessages: true) } }
         .task {
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(90)) } catch { return }
@@ -222,14 +230,22 @@ struct TodayView: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(isPresented: $showRuns) { HistoryView() }
+        .navigationDestination(isPresented: $showRecipients) {
+            List(store.friends.filter { !$0.isGroup && ($0.sentToday || $0.activity?.wroteToday == true) }) { friend in
+                HStack {
+                    FriendLabel(friend: friend)
+                    if let time = friend.lastOutgoing { Text(time, style: .time).foregroundStyle(.secondary) }
+                }
+            }.navigationTitle("Messaged today")
+        }
         .sheet(isPresented: $selection) { RecipientPicker() }
         .onChange(of: due.map(\.id)) { _, ids in if ids.isEmpty { confirm = false } }
-        .alert("Check chats and send?", isPresented: $confirm) {
+        .alert(store.skipHistory ? "Send now?" : "Check chats and send?", isPresented: $confirm) {
             Button("Cancel", role: .cancel) {}
-            Button("Send now") { Task { await store.run() } }
+            Button("Send now") { let chosen = pendingIDs; Task { await store.run(only: chosen) } }
         } message: {
             let preview = store.randomize ? "A random message will be chosen for each chat." : store.message
-            Text("\(preview)\n\nKnown sends are skipped. If TikTok only loads part of a chat, you may send a duplicate.")
+            Text("\(preview)\n\n\(store.sendWarning)")
         }
     }
 }
@@ -270,7 +286,7 @@ struct RecipientPicker: View {
             .alert("Send to selected chats (\(ids.count))?", isPresented: $confirm) {
                 Button("Cancel", role: .cancel) {}
                 Button("Send now") { let chosen = ids; dismiss(); Task { await store.run(only: chosen) } }
-            } message: { Text("Known sends are skipped. If TikTok only loads part of a chat, you may send a duplicate.") }
+            } message: { Text(store.sendWarning) }
         }
     }
 }
