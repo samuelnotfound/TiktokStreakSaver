@@ -23,6 +23,9 @@ class MainActivity : Surface() {
     private lateinit var pull: SwipeRefreshLayout
     private var refreshPending = false
     private var manualPending = false
+    private var pullInProgress = false
+    private lateinit var pullHeader: LinearLayout
+    private lateinit var pullStage: TextView
     private lateinit var root: FrameLayout
     private var tabBar: LinearLayout? = null
     lateinit var body: LinearLayout
@@ -149,12 +152,26 @@ class MainActivity : Surface() {
         if (active) updatePullAvailability()
     }
 
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean =
+        (pullInProgress && Engine.busy) || super.dispatchTouchEvent(event)
+
     private fun updatePullAvailability() {
-        pull.isEnabled = loadingDialog == null && tab in 0..1 && !closeHistory.isEnabled && loggedIn()
+        pull.isEnabled = !pullInProgress && loadingDialog == null && tab in 0..1 && !closeHistory.isEnabled && loggedIn()
     }
 
     fun showLoading() {
         val mode = Engine.foregroundMode ?: if (manualPending && Engine.busy) READ else null
+        if (pullInProgress) {
+            if (mode == READ && active && loggedIn()) {
+                pull.isEnabled = false
+                pullHeader.visibility = View.VISIBLE
+                pullStage.text = Engine.progress.ifBlank { "Checking streaks…" }
+                return
+            }
+            pullInProgress = false
+            pullHeader.visibility = View.GONE
+            updatePullAvailability()
+        }
         if (mode != null && active) {
             val title = when (mode) {
                 IMPORT -> "Importing streaks"
@@ -226,6 +243,7 @@ class MainActivity : Surface() {
             pull.isRefreshing = false
             return
         }
+        if (manual) pullInProgress = true
         if (Engine.busy) {
             if (immediate) refreshPending = true
             if (manual) {
@@ -326,7 +344,25 @@ class MainActivity : Surface() {
                 pad(20, 20)
                 isFocusableInTouchMode = true
             }
-        scroll.addView(body, MATCH_PARENT, WRAP_CONTENT)
+        // Keep pull status above the page title even when refreshed rows are rebuilt.
+        pullStage = label("", 14, muted).apply {
+            gravity = Gravity.CENTER
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        pullHeader = box().apply {
+            visibility = View.GONE
+            gravity = Gravity.CENTER_HORIZONTAL
+            pad(16, 8)
+            addView(ProgressBar(context).apply {
+                indeterminateTintList = ColorStateList.valueOf(accent)
+            }, dp(28), dp(28))
+            put(pullStage, gap = 6)
+        }
+        scroll.addView(box().apply {
+            gravity = Gravity.TOP
+            put(pullHeader)
+            put(body, 1f)
+        }, MATCH_PARENT, WRAP_CONTENT)
         pull = SwipeRefreshLayout(this).apply {
             setColorSchemeColors(accent)
             setProgressBackgroundColorSchemeColor(panel)
@@ -532,16 +568,15 @@ class MainActivity : Surface() {
             visibleProfile = profile
             val account = JSONObject(profile)
             val user = account.str("username").trimStart('@')
-            val name = account.str("name")
-            val title =
-                name.ifBlank {
-                    if (home) "Streak Saver" else if (user.isBlank()) "Signed in" else "@$user"
-                }
+            val name = account.str("name").trim()
+            val title = name.ifBlank {
+                if (user.isNotBlank()) "@$user" else if (home) "Home" else "Signed in"
+            }
             put(portrait(title, account.str("avatar"), if (home) 42 else 60, account.str("id")))
             put(
                 box().apply {
                     line(title, if (home) 22 else 17, fg, true)
-                    if (user.isNotEmpty() && (home || name.isNotEmpty()))
+                    if (user.isNotBlank() && name.isNotEmpty() && title != "@$user")
                         line("@$user", 15, muted, gap = 2)
                 },
                 1f,

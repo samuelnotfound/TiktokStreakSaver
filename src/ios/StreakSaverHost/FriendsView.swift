@@ -25,7 +25,10 @@ struct FriendLabel: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
                     Text(name).font(.headline).lineLimit(1)
-                    if let action = friend.todayAction {
+                    if !friend.isEnabled {
+                        Image(systemName: "exclamationmark.circle.fill").font(.subheadline)
+                            .foregroundStyle(.yellow).fixedSize().accessibilityLabel("Disabled for runs")
+                    } else if let action = friend.todayAction {
                         Image(systemName: "checkmark.circle.fill").font(.subheadline)
                             .foregroundStyle(.green).fixedSize().accessibilityLabel(Text(action))
                     }
@@ -57,38 +60,57 @@ struct FriendLabel: View {
 struct FriendsView: View {
     @EnvironmentObject private var store: StreakStore
     @State private var editing: FriendConfig?
+    @State private var pendingRemoval: String?
     @State private var removing: FriendConfig?
     @State private var reviewImport = false
     var body: some View {
+        let sections = Dictionary(grouping: store.friends, by: \.friendSection)
         List {
-            if let status = store.pullStatus {
-                RefreshStatus(status: status).listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-            }
-            if store.friends.isEmpty && !store.importing {
+            if store.friends.isEmpty {
                 ContentUnavailableView("Add a chat", systemImage: "person.badge.plus", description: Text("Tap + to add a friend or group, or import from TikTok."))
+                    .opacity(store.importing ? 0 : 1)
+                    .background(RefreshCaption(status: store.pullStatus))
             }
-            Section {
-                ForEach(store.friends) { f in
-                    Button { editing = f } label: {
-                        FriendLabel(friend: f)
-                            .foregroundStyle(f.isEnabled ? Color.primary : Color.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityHint("Show activity and edit chat")
-                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                        // The destructive action belongs to the confirmation, not the swipe.
-                        Button { removing = f } label: { Label("Delete", systemImage: "trash") }
-                            .tint(.red).disabled(store.running || store.importing)
+            ForEach(FriendSection.allCases, id: \.self) { section in
+                if let rows = sections[section] {
+                    Section {
+                        ForEach(rows) { f in
+                            Button { editing = f } label: {
+                                FriendLabel(friend: f)
+                                    .foregroundStyle(f.isEnabled ? Color.primary : Color.secondary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityHint("Show activity and edit chat")
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                // The destructive action belongs to the confirmation, not the swipe.
+                                Button { pendingRemoval = f.id } label: { Label("Delete", systemImage: "trash") }
+                                    .tint(.red).disabled(store.running || store.importing)
+                            }
+                        }
+                    } header: {
+                        Text(section.rawValue).textCase(nil)
+                            .background(RefreshCaption(status: store.pullStatus))
                     }
                 }
             }
         }
         .navigationTitle("Friends")
         .refreshable { await store.refreshFromPull() }
-        .onDisappear { removing = nil }
+        // Let the native swipe retract before presenting an alert above the list.
+        .task(id: pendingRemoval) {
+            guard let id = pendingRemoval else { return }
+            if !UIAccessibility.isReduceMotionEnabled {
+                do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+            }
+            guard !Task.isCancelled, pendingRemoval == id else { return }
+            pendingRemoval = nil
+            if !store.running && !store.importing {
+                removing = store.friends.first { $0.id == id }
+            }
+        }
+        .onDisappear { pendingRemoval = nil; removing = nil }
         .task {
             while !Task.isCancelled {
                 await store.checkActivity()
@@ -116,7 +138,7 @@ struct FriendsView: View {
         ), presenting: removing) { friend in
             Button("Cancel", role: .cancel) {}
             Button("Remove", role: .destructive) {
-                withAnimation { store.remove(friend) }
+                store.remove(friend)
             }
         } message: { _ in
             Text("Scheduled messages will stop. Your TikTok chat stays intact.")

@@ -34,6 +34,19 @@ private fun memory(): SharedPreferences {
 }
 
 fun main() {
+    for (bits in 0 until 32) {
+        val issues = runIssues(
+            restricted = bits and 1 != 0, optimized = bits and 2 != 0, saver = bits and 4 != 0,
+            exact = bits and 8 == 0, notifications = bits and 16 == 0,
+        )
+        check(issues.size == bits.countOneBits())
+        check((RunIssue.RESTRICTED in issues) == (bits and 1 != 0))
+        check((RunIssue.OPTIMIZED in issues) == (bits and 2 != 0))
+        check((RunIssue.SAVER in issues) == (bits and 4 != 0))
+        check((RunIssue.ALARMS in issues) == (bits and 8 != 0))
+        check((RunIssue.ALERTS in issues) == (bits and 16 != 0))
+    }
+    println("All 32 combinations of power, background, alarm and notification settings passed.")
     val root = kotlin.io.path.createTempDirectory("streak-photos").toFile()
     try {
         val first = PhotoFiles(root)
@@ -333,6 +346,15 @@ fun main() {
         friend("rain", "Rain", false).put("days", 5).put("active", now()).put("end", now() + 3600)
     check(gray.live && gray.inRecipientPicker && sample.inRecipientPicker)
     val disabled = friend("off", "", false).put("IsEnabled", false)
+    check(listOf(sample, yellow, gray, disabled, group).map { it.friendSection } == listOf(
+        FriendSection.OTHER, FriendSection.ACTIVE, FriendSection.FADING, FriendSection.DISABLED, FriendSection.OTHER
+    ))
+    val paused = JSONObject(gray.toString()).put("IsEnabled", false).put("verifiedMine", now())
+    check(paused.friendSection == FriendSection.DISABLED && !paused.inRecipientPicker && paused.todayAction != null)
+    paused.put("active", now() + 120)
+    check(paused.friendSection == FriendSection.DISABLED)
+    paused.put("IsEnabled", true)
+    check(paused.friendSection == FriendSection.ACTIVE)
     val choices = listOf(sample, yellow, gray, disabled, group, chat)
     db.save(choices)
     check(db.pickerIds(choices.map { it.id }.toSet()) == setOf(sample.id, gray.id))

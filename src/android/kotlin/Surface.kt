@@ -246,6 +246,9 @@ open class Surface : AppCompatActivity() {
     val orange
         get() = if (dark) 0xffff9933.toInt() else 0xffc65400.toInt()
 
+    val warning
+        get() = if (dark) 0xffffd54f.toInt() else 0xffa36a00.toInt()
+
     val success
         get() = if (dark) 0xff49da91.toInt() else 0xff008048.toInt()
 

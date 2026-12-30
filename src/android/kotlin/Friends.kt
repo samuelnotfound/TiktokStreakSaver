@@ -108,6 +108,7 @@ fun MainActivity.friends() {
         rows
             .filter { !it.group && it.has("profileNext") && now() >= it.optLong("profileNext") }
             .forEach { requestProfile(store, it) }
+    val sections = rows.map { it.friendSection }
     val updates = mutableMapOf<String, (JSONObject) -> Unit>()
     updateCheck = {
         val current = store.friends()
@@ -116,7 +117,7 @@ fun MainActivity.friends() {
                 current.indices.any { i ->
                     val old = rows[i]
                     val fresh = current[i]
-                    old.id != fresh.id ||
+                    old.id != fresh.id || sections[i] != fresh.friendSection ||
                         old.title != fresh.title ||
                         old.avatar != fresh.avatar ||
                         old.handle != fresh.handle ||
@@ -136,122 +137,146 @@ fun MainActivity.friends() {
         }
         return
     }
-    body.card {
-        for ((i, f) in rows.withIndex()) {
-            if (i > 0) rule()
-            val icon = flame(orange, 17)
-            val days = label("", 15, fg, true)
-            val name = label(f.listName, 17, if (f.enabled) fg else muted, true).apply {
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                compoundDrawablePadding = dp(5)
-            }
-            val check = getDrawable(R.drawable.ic_check)?.mutate()?.apply {
-                setTint(0xff24b76b.toInt())
-                setBounds(0, 0, dp(16), dp(16))
-            }
-            val remaining = label("", 13, muted)
-            fun update(current: JSONObject) {
-                val live = current.live
-                icon.visibility = if (live) View.VISIBLE else View.GONE
-                if (live) {
-                    val fading = !current.activeStreak
-                    icon.setColorFilter(flameColor(current.optInt("days"), fading))
-                    icon.contentDescription = if (fading) "Fading streak" else "Active streak"
+    var revealed: SwipeRow? = null
+    for (section in FriendSection.entries) {
+        val members = rows.filterIndexed { index, _ -> sections[index] == section }
+        if (members.isEmpty()) continue
+        body.section(section.title)
+        body.card(vertical = 6, gap = 8) {
+            for ((i, f) in members.withIndex()) {
+                if (i > 0) rule()
+                val icon = flame(orange, 17)
+                val days = label("", 15, fg, true)
+                val name = label(f.listName, 17, if (f.enabled) fg else muted, true).apply {
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    compoundDrawablePadding = dp(5)
                 }
-                days.showValue(if (live) current.optInt("days").toString() else "")
-                remaining.showValue(current.restoreLabel)
-                val done = current.todayAction
-                val badge = check.takeIf { done != null }
-                if (name.compoundDrawablesRelative[2] !== badge)
-                    name.setCompoundDrawablesRelative(null, null, badge, null)
-                name.contentDescription = done?.let { "${name.text}, $it" }
-            }
-            updates[f.id] = ::update
-            update(f)
-            val row =
-                box(true).apply {
-                    pad(0, 6)
-                    put(portrait(f.listName, f.avatar, 44, f.peer, f.group))
-                    put(
-                        box().apply {
-                            addView(name, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                            put(remaining, gap = 3)
-                        },
-                        1f,
-                        12,
-                    )
-                    put(icon, gap = 8)
-                    put(days, gap = 3)
-                    press {
-                        // Checks update the stored row without rebuilding the list.
-                        store
-                            .friends()
-                            .firstOrNull { it.id == f.id }
-                            ?.let { editChat(it, it.group) }
+                val badgeIcon = getDrawable(if (f.enabled) R.drawable.ic_check else R.drawable.ic_warning)?.mutate()?.apply {
+                    setTint(if (f.enabled) success else warning)
+                    setBounds(0, 0, dp(17), dp(17))
+                }
+                val remaining = label("", 13, muted)
+                fun update(current: JSONObject) {
+                    val live = current.live
+                    icon.visibility = if (live) View.VISIBLE else View.GONE
+                    if (live) {
+                        val fading = !current.activeStreak
+                        icon.setColorFilter(flameColor(current.optInt("days"), fading))
+                        icon.contentDescription = if (fading) "Fading streak" else "Active streak"
                     }
+                    days.showValue(if (live) current.optInt("days").toString() else "")
+                    remaining.showValue(current.restoreLabel)
+                    val done = if (current.enabled) current.todayAction else "Disabled for runs"
+                    val badge = badgeIcon.takeIf { done != null }
+                    if (name.compoundDrawablesRelative[2] !== badge)
+                        name.setCompoundDrawablesRelative(null, null, badge, null)
+                    name.contentDescription = done?.let { "${name.text}, $it" }
                 }
-            put(SwipeRow(this@friends, row) { remove(f) })
+                updates[f.id] = ::update
+                update(f)
+                val row =
+                    box(true).apply {
+                        pad(0, 6)
+                        put(portrait(f.listName, f.avatar, 44, f.peer, f.group))
+                        put(
+                            box().apply {
+                                addView(name, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                                put(remaining, gap = 3)
+                            },
+                            1f,
+                            12,
+                        )
+                        put(icon, gap = 8)
+                        put(days, gap = 3)
+                        press {
+                            // Checks update the stored row without rebuilding the list.
+                            store
+                                .friends()
+                                .firstOrNull { it.id == f.id }
+                                ?.let { editChat(it, it.group) }
+                        }
+                    }
+                put(SwipeRow(this@friends, row, onTouch = { touched ->
+                    if (revealed !== touched) revealed?.close()
+                    revealed = touched
+                }) { store.friends().firstOrNull { it.id == f.id }?.let { remove(it) } })
+            }
         }
     }
 }
 
 // A swipe only reveals an action. Neither dragging nor cancelling edits the saved list.
-private class SwipeRow(val host: MainActivity, val content: View, remove: () -> Unit) :
-    FrameLayout(host) {
-    private val widthPx = host.dp(96)
+private class SwipeRow(
+    host: MainActivity,
+    private val content: View,
+    private val onTouch: (SwipeRow) -> Unit,
+    remove: () -> Unit,
+) : FrameLayout(host) {
+    private val reveal = host.dp(60).toFloat()
+    private val direction get() = if (layoutDirection == LAYOUT_DIRECTION_RTL) -1f else 1f
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private var startX = 0f
     private var startY = 0f
     private var offset = 0f
     private var dragging = false
     private var open = false
-    private val button =
-        host.pill("Delete", true) {
-            close()
-            remove()
-        }
-
-    init {
-        button.setBackgroundColor(0xffd92439.toInt())
-        button.visibility = INVISIBLE
-        addView(
-            button,
-            LayoutParams(
-                host.dp(90),
-                LayoutParams.WRAP_CONTENT,
-                Gravity.RIGHT or Gravity.CENTER_VERTICAL,
-            ),
-        )
-        content.setBackgroundColor(host.panel)
-        addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+    private val button = ImageButton(context).apply {
+        contentDescription = "Delete"
+        setImageResource(R.drawable.ic_trash)
+        background = host.shape(0xffd92439.toInt(), 24)
+        visibility = INVISIBLE
+        setOnClickListener { settle(false, remove) }
     }
 
-    private fun close() {
-        open = false
-        button.visibility = INVISIBLE
-        content.animate().translationX(0f).setDuration(135).start()
+    init {
+        addView(button, LayoutParams(host.dp(48), host.dp(48), Gravity.END or Gravity.CENTER_VERTICAL))
+        addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        androidx.core.view.ViewCompat.addAccessibilityAction(content, "Delete") { _, _ ->
+            remove()
+            true
+        }
+    }
+
+    fun close() {
+        if (open || dragging) settle(false)
+    }
+
+    // Keep the action and content moving together, including during cancellation.
+    private fun settle(show: Boolean, after: (() -> Unit)? = null) {
+        open = show
+        dragging = false
+        val distance = if (show) reveal else 0f
+        content.animate().translationX(-direction * distance).setDuration(150).start()
+        button.animate().translationX(direction * (reveal - distance)).setDuration(150)
+            .withEndAction {
+                if (!open) button.visibility = INVISIBLE
+                if (isAttachedToWindow) after?.invoke()
+            }.start()
     }
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                onTouch(this)
                 startX = ev.x
                 startY = ev.y
-                offset = content.translationX
+                offset = -direction * content.translationX
                 dragging = false
-                if (open && startX < width - widthPx) {
+                val fromEnd = if (direction > 0) width - startX else startX
+                if (open && fromEnd > reveal) {
                     close()
                     return true
                 }
             }
             MotionEvent.ACTION_MOVE -> {
-                val dx = ev.x - startX
-                if (abs(dx) > slop && abs(dx) > abs(ev.y - startY) && (dx < 0 || open)) {
-                    dragging = true
+                val dx = direction * (startX - ev.x)
+                if (abs(dx) > slop && abs(dx) > abs(ev.y - startY) && (dx > 0 || open)) {
                     content.animate().cancel()
+                    button.animate().cancel()
+                    dragging = true
                     parent.requestDisallowInterceptTouchEvent(true)
-                    button.visibility = VISIBLE
+                    slide(dx)
                     return true
                 }
             }
@@ -259,19 +284,21 @@ private class SwipeRow(val host: MainActivity, val content: View, remove: () -> 
         return false
     }
 
+    private fun slide(dx: Float): Float {
+        val distance = (offset + dx).coerceIn(0f, reveal)
+        content.translationX = -direction * distance
+        button.translationX = direction * (reveal - distance)
+        button.visibility = VISIBLE
+        return distance
+    }
+
     override fun onTouchEvent(ev: MotionEvent): Boolean {
         if (!dragging) return true
-        val shift = (offset + ev.x - startX).coerceIn(-widthPx.toFloat(), 0f)
         when (ev.actionMasked) {
-            MotionEvent.ACTION_MOVE -> content.translationX = shift
-            MotionEvent.ACTION_UP,
-            MotionEvent.ACTION_CANCEL -> {
-                dragging = false
+            MotionEvent.ACTION_MOVE -> slide(direction * (startX - ev.x))
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 parent.requestDisallowInterceptTouchEvent(false)
-                if (ev.actionMasked == MotionEvent.ACTION_UP && shift < -widthPx * 0.35f) {
-                    open = true
-                    content.animate().translationX(-widthPx.toFloat()).setDuration(135).start()
-                } else close()
+                settle(ev.actionMasked == MotionEvent.ACTION_UP && -direction * content.translationX > reveal * 0.5f)
             }
         }
         return true

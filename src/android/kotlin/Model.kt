@@ -174,6 +174,21 @@ val JSONObject.live
 val JSONObject.activeStreak
     get() = live && optLong("active") > now()
 
+enum class FriendSection(val title: String) {
+    ACTIVE("Active streaks"),
+    FADING("Fading streaks"),
+    OTHER("Other chats"),
+    DISABLED("Disabled"),
+}
+
+val JSONObject.friendSection
+    get() = when {
+        !enabled -> FriendSection.DISABLED
+        !live -> FriendSection.OTHER
+        activeStreak -> FriendSection.ACTIVE
+        else -> FriendSection.FADING
+    }
+
 // Only live streaks show a flame. Fading takes precedence over the day tier.
 fun flameColor(days: Int, fading: Boolean): Int = when {
     fading -> 0xff8b8f96.toInt()
@@ -233,6 +248,23 @@ fun nextMidnight(start: Long): Long = Calendar.getInstance().apply {
 
 fun nextCheckDelayMs(nowMs: Long, today: Long): Long =
     (nextMidnight(today) * 1000 - nowMs).coerceIn(1L, 30_000L)
+
+enum class RunIssue(val label: String, val advice: String) {
+    RESTRICTED("Background use is restricted", "Allow background activity in the app’s battery settings."),
+    OPTIMIZED("Battery optimization is on", "Choose All apps, then Streak Saver and Don’t optimize."),
+    SAVER("Battery Saver is on", "Turn off Battery Saver if scheduled runs start late."),
+    ALARMS("Exact alarms are off", "Allow alarms and reminders so Android can start a run on time."),
+    ALERTS("Notifications are off", "Allow notifications to see run results and offline alerts."),
+}
+
+fun runIssues(restricted: Boolean, optimized: Boolean, saver: Boolean, exact: Boolean, notifications: Boolean) =
+    buildList {
+        if (restricted) add(RunIssue.RESTRICTED)
+        if (optimized) add(RunIssue.OPTIMIZED)
+        if (saver) add(RunIssue.SAVER)
+        if (!exact) add(RunIssue.ALARMS)
+        if (!notifications) add(RunIssue.ALERTS)
+    }
 
 fun refreshDue(lastCheck: Long, now: Long, dayStart: Long, requested: Boolean) =
     requested || lastCheck < dayStart || lastCheck > now || now - lastCheck >= 30

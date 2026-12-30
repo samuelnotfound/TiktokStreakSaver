@@ -137,6 +137,21 @@ extension FriendConfig {
     }
 }
 
+enum FriendSection: String, CaseIterable {
+    case active = "Active streaks"
+    case fading = "Fading streaks"
+    case other = "Other chats"
+    case disabled = "Disabled"
+}
+
+extension FriendConfig {
+    var friendSection: FriendSection {
+        guard isEnabled else { return .disabled }
+        guard live else { return .other }
+        return fading ? .fading : .active
+    }
+}
+
 struct DailyProgress {
     let streaks: Int
     let active: Int

@@ -124,6 +124,14 @@ var sent = FriendConfig(group: false)
 sent.lastMessageSent = Date()
 let choices = [plain, yellow, gray, disabled, FriendConfig(group: true), sent]
 precondition(choices.filter(\.inRecipientPicker).map(\.id) == [plain.id, gray.id])
+precondition(choices.map(\.friendSection) == [.other, .active, .fading, .disabled, .other, .other])
+var paused = gray
+paused.isEnabled = false
+precondition(paused.friendSection == .disabled && !paused.inRecipientPicker)
+paused.activity = imported
+precondition(paused.friendSection == .disabled)
+paused.isEnabled = true
+precondition(paused.friendSection == .active)
 gray.activity = imported
 precondition(!gray.inRecipientPicker && !gray.sentToday)
 print("Choose chats excludes yellow streaks even with an incomplete inbox.")

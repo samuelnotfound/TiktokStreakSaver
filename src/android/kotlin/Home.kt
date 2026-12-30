@@ -102,22 +102,18 @@ fun MainActivity.home() {
             info("Next scheduled run", next?.let { stamp(it) } ?: "Pending")
         }
     }
+    backgroundNotice()
     body.put(status, gap = 4)
     updateCheck = { updateProgress(store.friends()) }
     updateProgress(contacts)
     if (Engine.busy && !Engine.refreshing)
         body.button("Stop after this chat") { if (Engine.busy) Engine.stop = true else draw() }
     else if (enabledFriends.isEmpty()) body.button("Add a friend", true) { go(1) }
-    else if (due.isEmpty() && enabledFriends.any { !it.sent })
-        body.button("View streaks", true) { go(1) }
-    else if (due.isEmpty()) body.button("See who got it", true) {
-        val sent = store.friends().filter { !it.group && it.sent }
-        if (sent.isEmpty()) draw()
-        else alert().setTitle("Messaged today")
-            .setItems(sent.map { it.listName + " · " + clock(it.optLong("mine")) }.toTypedArray()) { _, index ->
-                editChat(sent[index], false)
-            }
-            .setPositiveButton("Done", null).show()
+    else if (due.isEmpty()) {
+        body.put(label("All set for today", 16, muted, true).apply {
+            gravity = Gravity.CENTER
+            pad(0, 12)
+        }, gap = 8)
     }
     else {
         fun send(ids: Set<String>, fromPicker: Boolean = false) {
@@ -168,17 +164,6 @@ fun MainActivity.home() {
             gap = 5,
         )
     }
-    if (p.flag("is_scheduled") && BackgroundStatus(this).needsReview)
-        body.put(
-            textButton("Review background settings", R.drawable.ic_battery) {
-                go(2)
-                scroll.post {
-                    body.findViewWithTag<View>(BACKGROUND_SECTION)?.let {
-                        scroll.scrollTo(0, it.top)
-                    }
-                }
-            }
-        )
 }
 
 fun JSONObject.runTime(): Long =

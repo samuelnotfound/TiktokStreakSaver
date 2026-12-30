@@ -45,7 +45,6 @@ private class LowBatteryReceiver : BroadcastReceiver() {
 }
 
 internal const val LOW_JOB = 203
-internal const val BACKGROUND_SECTION = "background_activity"
 
 class BackgroundStatus(ctx: Context) {
     private val power = ctx.getSystemService(PowerManager::class.java)
@@ -64,8 +63,7 @@ class BackgroundStatus(ctx: Context) {
                     getNotificationChannel(Schedule.CHANNEL)?.importance !=
                         NotificationManager.IMPORTANCE_NONE)
         }
-    val needsReview
-        get() = restricted || optimized || !exact || !notifications || saver
+    val issues = runIssues(restricted, optimized, saver, exact, notifications)
 }
 
 private fun MainActivity.openSystem(action: String, app: Boolean = false) {
@@ -85,42 +83,65 @@ private fun MainActivity.openSystem(action: String, app: Boolean = false) {
         }
 }
 
-fun MainActivity.backgroundSettings() {
-    val state = BackgroundStatus(this)
-    body.section("Background activity").tag = BACKGROUND_SECTION
-    body.form {
-        action("Battery Saver", if (state.saver) "On" else "Off", icon = R.drawable.ic_leaf) {
-            openSystem(Settings.ACTION_BATTERY_SAVER_SETTINGS)
-        }
-        action(
-            "Battery optimization",
-            if (state.optimized) "Optimized" else "Unrestricted",
-            icon = R.drawable.ic_battery,
-        ) {
-            openSystem(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-        }
-        if (Build.VERSION.SDK_INT >= 28)
-            action(
-                "Background use",
-                if (state.restricted) "Restricted" else "Allowed",
-                icon = R.drawable.ic_layers,
-            ) {
-                openSystem(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, true)
-            }
-        action("Exact alarms", if (state.exact) "Allowed" else "Off", icon = R.drawable.ic_timer) {
-            if (Build.VERSION.SDK_INT >= 31)
-                openSystem(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, true)
-            else openSystem(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, true)
-        }
-        action(
-            "Notifications",
-            if (state.notifications) "On" else "Off",
-            icon = R.drawable.ic_bell,
-        ) {
-            if (Build.VERSION.SDK_INT >= 26) openSystem(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-            else openSystem(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, true)
+private fun MainActivity.review(issue: RunIssue) {
+    when (issue) {
+        RunIssue.OPTIMIZED -> openSystem(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+        RunIssue.SAVER -> openSystem(Settings.ACTION_BATTERY_SAVER_SETTINGS)
+        RunIssue.ALARMS -> if (Build.VERSION.SDK_INT >= 31) {
+            openSystem(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, true)
+        } else openSystem(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, true)
+        RunIssue.ALERTS -> if (Build.VERSION.SDK_INT >= 26) {
+            openSystem(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+        } else openSystem(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, true)
+        RunIssue.RESTRICTED -> openSystem(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, true)
+    }
+}
+
+fun MainActivity.backgroundNotice() {
+    if (Preview.enabled || !p.flag("is_scheduled")) return
+    val issues = BackgroundStatus(this).issues
+    if (issues.isEmpty()) return
+    body.card(vertical = 12) {
+        val title = if (issues.any { it != RunIssue.ALERTS }) "Scheduled sends may be delayed"
+            else "Run alerts are off"
+        put(box(true).apply {
+            put(symbol(R.drawable.ic_warning, warning, 21))
+            put(label(title, 16, fg, true), 1f, 9)
+        })
+        for (issue in issues) {
+            put(box(true).apply {
+                minimumHeight = dp(52)
+                pad(0, 7)
+                put(box().apply {
+                    line(issue.label, 15, fg, true)
+                    line(issue.advice, 13, muted, gap = 2)
+                }, 1f)
+                put(symbol(R.drawable.ic_chevron, muted, 16), gap = 8)
+                press { review(issue) }
+            }, gap = 4)
         }
     }
-    if (state.restricted || state.saver || state.optimized || !state.exact)
-        body.footer("Power restrictions or inexact alarms can delay scheduled runs.")
+}
+
+fun MainActivity.backgroundSettings() {
+    val state = BackgroundStatus(this)
+    body.section("Background activity")
+    body.form {
+        fun setting(issue: RunIssue, title: String, value: String, icon: Int) {
+            action(title, value, icon = icon) { review(issue) }
+            if (issue in state.issues) {
+                put(box(true).apply {
+                    setPadding(0, 0, 0, dp(10))
+                    put(symbol(R.drawable.ic_warning, warning, 17))
+                    put(label(issue.advice, 13, muted), 1f, 12)
+                })
+            }
+        }
+        setting(RunIssue.SAVER, "Battery Saver", if (state.saver) "On" else "Off", R.drawable.ic_leaf)
+        setting(RunIssue.OPTIMIZED, "Battery optimization", if (state.optimized) "Optimized" else "Unrestricted", R.drawable.ic_battery)
+        if (Build.VERSION.SDK_INT >= 28)
+            setting(RunIssue.RESTRICTED, "Background use", if (state.restricted) "Restricted" else "Allowed", R.drawable.ic_layers)
+        setting(RunIssue.ALARMS, "Exact alarms", if (state.exact) "Allowed" else "Off", R.drawable.ic_timer)
+        setting(RunIssue.ALERTS, "Notifications", if (state.notifications) "On" else "Off", R.drawable.ic_bell)
+    }
 }

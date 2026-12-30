@@ -109,12 +109,46 @@ struct StreakSaverApp: App {
     }
 }
 
-struct RefreshStatus: View {
-    let status: String
-    var body: some View {
-        Text(status).font(.subheadline).foregroundStyle(.secondary)
-            .multilineTextAlignment(.center).frame(maxWidth: .infinity)
+// Keep SwiftUI in charge of the pull gesture and completion. The caption belongs
+// to the native spinner, above the large navigation title, never to a list row.
+struct RefreshCaption: UIViewRepresentable {
+    let status: String?
+
+    final class Anchor: UIView {
+        var status: String? { didSet { updateTitle() } }
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            updateTitle()
+        }
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            updateTitle()
+        }
+        private func updateTitle() {
+            var ancestor = superview
+            while let view = ancestor {
+                if let control = (view as? UIScrollView)?.refreshControl {
+                    guard control.attributedTitle?.string != status else { return }
+                    control.attributedTitle = status.map {
+                        NSAttributedString(string: $0, attributes: [
+                            .font: UIFont.preferredFont(forTextStyle: .footnote),
+                            .foregroundColor: UIColor.secondaryLabel
+                        ])
+                    }
+                    return
+                }
+                ancestor = view.superview
+            }
+        }
     }
+
+    func makeUIView(context: Context) -> Anchor {
+        let anchor = Anchor()
+        anchor.isUserInteractionEnabled = false
+        return anchor
+    }
+
+    func updateUIView(_ view: Anchor, context: Context) { view.status = status }
 }
 
 struct Metric: View {
@@ -138,18 +172,11 @@ struct TodayView: View {
     @Binding var tab: Int
     @State private var selection = false
     @State private var showRuns = false
-    @State private var showRecipients = false
     @State private var pendingIDs = Set<String>()
     @State private var showPending = false
     @State private var confirm = false
     private var due: [FriendConfig] { store.pickerFriends }
-    private var viewStreaks: Bool { due.isEmpty && store.due.contains { !$0.isGroup } }
-    private var dailyCount: Int { store.enabled.filter { !$0.isGroup }.count }
-    private var action: String {
-        if dailyCount == 0 { return "Add a friend" }
-        if viewStreaks { return "View streaks" }
-        return due.isEmpty ? "See who got it" : "Send now"
-    }
+    private var hasFriends: Bool { store.enabled.contains { !$0.isGroup } }
     private var card: some View {
         let progress = DailyProgress(store.friends, issues: store.readIssues)
         return VStack(alignment: .leading, spacing: 18) {
@@ -196,29 +223,41 @@ struct TodayView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 18) {
-                if let status = store.pullStatus { RefreshStatus(status: status) }
                 HStack {
                     AccountPhoto()
                     VStack(alignment: .leading) {
-                        Text(store.displayName.isEmpty ? "Streak Saver" : store.displayName).font(.title2.bold())
-                        if !store.accountName.isEmpty { Text(store.accountName).foregroundStyle(.secondary) }
+                        Text(store.displayName.isEmpty ? (store.accountName.isEmpty ? "Home" : store.accountName) : store.displayName)
+                            .font(.title2.bold())
+                        if !store.displayName.isEmpty && !store.accountName.isEmpty {
+                            Text(store.accountName).foregroundStyle(.secondary)
+                        }
                     }
                     Spacer()
                 }
                 card
                 if !store.pulling && !store.running && !store.progress.isEmpty { Text(store.progress).font(.footnote).foregroundStyle(.secondary).lineLimit(2) }
                 if !store.running {
-                    Button {
-                        if dailyCount == 0 || viewStreaks { tab = 1 }
-                        else if due.isEmpty { showRecipients = true }
-                        else { pendingIDs = Set(due.map(\.id)); confirm = true }
-                    } label: {
-                        Text(action).font(.headline).frame(maxWidth: .infinity, alignment: .center).padding(.vertical, 9)
-                    }.streakButton().disabled(!due.isEmpty && !store.randomize && store.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    if !due.isEmpty { Button("Choose recipients") { selection = true }.disabled(!store.randomize && store.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
+                    if !hasFriends {
+                        Button { tab = 1 } label: {
+                            Text("Add a friend").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 9)
+                        }.streakButton()
+                    } else if due.isEmpty {
+                        Text("All set for today").font(.headline).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity).padding(.vertical, 9)
+                    } else {
+                        let needsMessage = !store.randomize && store.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        Button {
+                            pendingIDs = Set(due.map(\.id))
+                            confirm = true
+                        } label: {
+                            Text("Send now").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 9)
+                        }.streakButton().disabled(needsMessage)
+                        Button("Choose recipients") { selection = true }.disabled(needsMessage)
+                    }
                 }
                 NavigationLink { ShortcutGuide() } label: { Label("Daily automation", systemImage: "clock") }
             }.padding(20)
+                .background(RefreshCaption(status: store.pullStatus))
         }
         .background(Color(uiColor: .systemGroupedBackground))
         .refreshable { await store.refreshFromPull() }
@@ -230,14 +269,6 @@ struct TodayView: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(isPresented: $showRuns) { HistoryView() }
-        .navigationDestination(isPresented: $showRecipients) {
-            List(store.friends.filter { !$0.isGroup && ($0.sentToday || $0.activity?.wroteToday == true) }) { friend in
-                HStack {
-                    FriendLabel(friend: friend)
-                    if let time = friend.lastOutgoing { Text(time, style: .time).foregroundStyle(.secondary) }
-                }
-            }.navigationTitle("Messaged today")
-        }
         .sheet(isPresented: $selection) { RecipientPicker() }
         .onChange(of: due.map(\.id)) { _, ids in if ids.isEmpty { confirm = false } }
         .alert(store.skipHistory ? "Send now?" : "Check chats and send?", isPresented: $confirm) {
