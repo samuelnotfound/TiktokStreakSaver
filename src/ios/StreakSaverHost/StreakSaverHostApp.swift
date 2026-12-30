@@ -201,6 +201,14 @@ struct TodayView: View {
                     Image(systemName: "chevron.right").font(.caption2.bold()).foregroundStyle(.secondary)
                 }.font(.subheadline).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityHint("Show run results")
+            if let run = store.history.first, Calendar.current.isDateInToday(run.runTime),
+               let summary = run.headline, !summary.isEmpty {
+                Button { showRuns = true } label: {
+                    Text(summary).font(.subheadline).foregroundStyle(.secondary).lineSpacing(5)
+                        .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }.buttonStyle(.plain).accessibilityHint("Show run results")
+            }
         }.padding(20).progressCard()
     }
     var body: some View {
@@ -218,7 +226,10 @@ struct TodayView: View {
                     Spacer()
                 }
                 card
-                if !store.pulling && !store.running && !store.progress.isEmpty { Text(store.progress).font(.footnote).foregroundStyle(.secondary).lineLimit(2) }
+                if !store.pulling && !store.running && !store.progress.isEmpty &&
+                    store.progress != store.history.first?.headline {
+                    Text(store.progress).font(.footnote).foregroundStyle(.secondary)
+                }
                 if !store.running {
                     if !hasFriends {
                         Button { tab = 1 } label: {
@@ -231,7 +242,7 @@ struct TodayView: View {
                         let needsMessage = !store.randomize && store.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         Button {
                             let chosen = Set(due.map(\.id))
-                            Task { await store.run(only: chosen) }
+                            Task { await store.run(only: chosen, includeSkipped: true) }
                         } label: {
                             Text("Send now").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 9)
                         }.streakButton().disabled(needsMessage)

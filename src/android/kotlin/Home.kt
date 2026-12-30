@@ -13,13 +13,16 @@ fun MainActivity.home() {
     val streaks = label("", 21, fg, true)
     val active = label("", 21, fg, true)
     val waiting = label("", 21, fg, true)
+    val latest = store.history().firstOrNull()
+    val last = latest?.runTime() ?: p.legacyTime("last_run")
+    val summary = latest?.str("summary").orEmpty()
     val status = label("", 13, muted)
     fun updateProgress(rows: List<JSONObject>) {
         val progress = dailyProgress(rows)
         streaks.showValue(progress.streaks.toString())
         active.showValue(progress.active.toString())
         waiting.showValue(progress.waiting.toString())
-        status.showValue(if (Engine.refreshing || Engine.foregroundMode != null) "" else Engine.progress.lineSequence().first())
+        status.showValue(if (Engine.refreshing || Engine.foregroundMode != null || Engine.progress == summary) "" else Engine.progress)
     }
     body.put(profileRow(true))
     body.card(vertical = 20, gap = 18) {
@@ -59,8 +62,13 @@ fun MainActivity.home() {
                 }
             )
         }
-        val last = store.history().firstOrNull()?.runTime() ?: p.legacyTime("last_run")
         info("Last run", stamp(last)) { runResults() }
+        if (isToday(last) && summary.isNotBlank()) {
+            put(label(summary, 14, muted).apply {
+                setLineSpacing(dp(5).toFloat(), 1f)
+                press { runResults() }
+            })
+        }
         if (p.flag("is_scheduled")) {
             val next =
                 listOf(SEND, RETRY).map { p.number("alarm_" + it) }.filter { it > 0 }.minOrNull()
@@ -84,7 +92,7 @@ fun MainActivity.home() {
         fun send(ids: Set<String>, fromPicker: Boolean = false) {
             val targets = store.pickerIds(ids)
             // An empty set means a scheduled run over every friend.
-            if (targets.isNotEmpty()) execute(SEND, targets)
+            if (targets.isNotEmpty()) execute(SEND, targets, includeSkipped = !fromPicker)
             else if (fromPicker) tip("Choose at least one friend") else draw()
         }
         body.button("Send now", true) { send(due.map { it.id }.toSet()) }
@@ -146,8 +154,8 @@ fun MainActivity.history() {
         line(stamp(h.runTime()), 14, muted)
         action(summary) {
             alert()
-                .setTitle(summary)
-                .setMessage(details.ifBlank { "No chats needed a message." })
+                .setTitle("Run details")
+                .setMessage(listOf(summary, details).filter { it.isNotBlank() }.joinToString("\n\n"))
                 .setPositiveButton("Done", null)
                 .show()
         }

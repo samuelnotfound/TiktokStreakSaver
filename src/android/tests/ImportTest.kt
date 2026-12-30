@@ -240,15 +240,32 @@ fun main() {
     }
     println("Refresh checks can recover read-only activity without retrying writes.")
     val blocked = DeliveryOutcome.failure("inbox", false)
-    check(DeliveryOutcome.summary(List(4) { blocked }) == "4 not sent")
+    check(DeliveryOutcome.summary(List(4) { blocked }) == "4 failed")
     check(DeliveryOutcome.failure("unconfirmed", false) == DeliveryOutcome.HELD)
     check(DeliveryOutcome.failure("rejected", true) == DeliveryOutcome.REJECTED)
     check(
         DeliveryOutcome.summary(
             listOf(blocked, DeliveryOutcome.CONFIRMED, DeliveryOutcome.failure("unconfirmed", true))
-        ) == "1 confirmed \u00b7 1 not sent \u00b7 1 unconfirmed"
+        ) == "✓ 1 message sent\n1 failed\n1 send unconfirmed"
     )
-    println("Blocked lookups, held messages and unconfirmed submissions stay separate.")
+    val activeOnly = List(12) { DeliveryOutcome.ACTIVE }
+    check(DeliveryOutcome.summary(activeOnly) == "🔥 12 streaks active. Nothing to send.")
+    val mixed = activeOnly.take(3) + List(6) { DeliveryOutcome.CONFIRMED } + List(3) { DeliveryOutcome.ALREADY_SENT }
+    check(DeliveryOutcome.summary(mixed) == "🔥 3 active streaks skipped\n✓ 6 messages sent\n↗ 3 already messaged today")
+    check(DeliveryOutcome.summary(listOf(DeliveryOutcome.RESTORED)) == "↻ 1 streak restored")
+    check(DeliveryOutcome.summary(listOf(DeliveryOutcome.HELD)) == "1 on hold after an unconfirmed send")
+    check(DeliveryOutcome.summary(emptyList(), stopped = 6 to 12) == "Run stopped. 6 of 12 chats checked.")
+    check(DeliveryOutcome.summary(emptyList(), login = true) == "Log in to TikTok again to continue.")
+    check(DeliveryOutcome.summary(emptyList(), network = true) == "Couldn’t reach TikTok.")
+    val previouslySent = friend("done", "", false).put("mine", now())
+    val bright = friend("bright", "", false).put("days", 8).put("end", now()+3600).put("active", now()+1800)
+    val disabledFriend = friend("off", "", false).put("mine", now()).put("IsEnabled", false)
+    val scopeRows = listOf(previouslySent, bright, disabledFriend, restoreOnly)
+    val queued = setOf(restoreOnly.id)
+    check(skippedOutcomes(scopeRows, queued, null) == listOf(DeliveryOutcome.ALREADY_SENT, DeliveryOutcome.ACTIVE))
+    check(skippedOutcomes(scopeRows, queued, setOf(bright.id)) == listOf(DeliveryOutcome.ACTIVE))
+    check(skippedOutcomes(scopeRows, queued, queued).isEmpty())
+    println("Run summaries, selected recipients, held sends and stopped checks passed.")
     val p = memory()
     val first = 100_000L
     p.edit().putLong("alarm_" + SEND, first).putLong("interval_hours", 1).apply()

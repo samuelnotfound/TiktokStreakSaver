@@ -674,14 +674,9 @@ class Store(val prefs: SharedPreferences) {
     }
 }
 
-enum class DeliveryOutcome(val label: String) {
-    CONFIRMED("confirmed"),
-    ACCEPTED("accepted by TikTok"),
-    NOT_SENT("not sent"),
-    REJECTED("rejected"),
-    UNCONFIRMED("unconfirmed"),
-    HELD("on hold"),
-    SKIPPED("skipped");
+enum class DeliveryOutcome {
+    CONFIRMED, ACCEPTED, NOT_SENT, REJECTED, UNCONFIRMED, HELD,
+    ACTIVE, ALREADY_SENT, RESTORED, ALREADY_RESTORED;
 
     companion object {
         fun failure(reason: String, submitted: Boolean) =
@@ -692,14 +687,56 @@ enum class DeliveryOutcome(val label: String) {
                 else -> UNCONFIRMED
             }
 
-        fun summary(outcomes: List<DeliveryOutcome>): String {
-            val counts = outcomes.groupingBy { it }.eachCount()
-            return entries
-                .mapNotNull { kind -> counts[kind]?.let { "$it ${kind.label}" } }
-                .joinToString(" \u00b7 ")
-                .ifBlank { "No messages sent" }
+        fun summary(
+            outcomes: List<DeliveryOutcome>,
+            stopped: Pair<Int, Int>? = null,
+            login: Boolean = false,
+            network: Boolean = false,
+            restoreIssues: Int = 0,
+        ): String {
+            val active = outcomes.count { it == ACTIVE }
+            val sent = outcomes.count { it == CONFIRMED }
+            val restored = outcomes.count { it == RESTORED }
+            val failed = outcomes.count { it == NOT_SENT || it == REJECTED }
+            val uncertain = outcomes.count { it == UNCONFIRMED }
+            val held = outcomes.count { it == HELD }
+            return buildList {
+                if (login) add("Log in to TikTok again to continue.")
+                else if (stopped != null) {
+                    val (checked, total) = stopped
+                    add("Run stopped. $checked of $total " + if (total == 1) "chat checked." else "chats checked.")
+                } else if (network) add("Couldn’t reach TikTok.")
+                if (active > 0) {
+                    val noun = if (active == 1) "streak" else "streaks"
+                    if (active == outcomes.size && isEmpty() && restoreIssues == 0)
+                        add("🔥 $active $noun active. Nothing to send.")
+                    else add("🔥 $active active $noun skipped")
+                }
+                if (sent > 0) add("✓ $sent " + if (sent == 1) "message sent" else "messages sent")
+                if (restored > 0) add("↻ $restored " + if (restored == 1) "streak restored" else "streaks restored")
+                outcomes.count { it == ALREADY_SENT }.takeIf { it > 0 }?.let { add("↗ $it already messaged today") }
+                outcomes.count { it == ALREADY_RESTORED }.takeIf { it > 0 }?.let { add("↻ $it already restored today") }
+                outcomes.count { it == ACCEPTED }.takeIf { it > 0 }?.let { add("$it accepted by TikTok") }
+                if (failed > 0) add("$failed failed")
+                if (uncertain > 0) add("$uncertain " + if (uncertain == 1) "send unconfirmed" else "sends unconfirmed")
+                if (held > 0) add("$held on hold after an unconfirmed send")
+                if (restoreIssues > 0) add("$restoreIssues " + if (restoreIssues == 1) "restore not confirmed" else "restores not confirmed")
+            }.joinToString("\n").ifEmpty { "No chats to check." }
         }
     }
+}
+
+fun skippedOutcomes(rows: List<JSONObject>, queued: Set<String>, selection: Set<String>?): List<DeliveryOutcome> =
+    rows.filter { it.id !in queued && (selection == null || it.id in selection) }
+        .mapNotNull { it.skipOutcome() }
+
+// These results describe a skip. They never add a friend to the send queue.
+fun JSONObject.skipOutcome(): DeliveryOutcome? = when {
+    !enabled || group -> null
+    activeStreak -> DeliveryOutcome.ACTIVE
+    restoredToday -> DeliveryOutcome.ALREADY_RESTORED
+    sent -> DeliveryOutcome.ALREADY_SENT
+    else -> null
 }
 
 object Native {

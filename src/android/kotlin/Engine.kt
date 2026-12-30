@@ -74,6 +74,7 @@ object Engine {
         mode: String,
         ids: Set<String> = emptySet(),
         foreground: Boolean = false,
+        includeSkipped: Boolean = false,
         complete: (Run) -> Unit = {},
     ) {
         if (Preview.enabled || (busy && readOnlyCheck(mode))) return
@@ -92,7 +93,7 @@ object Engine {
             if (!foreground) stop = false
             val run =
                 try {
-                    Sync(app, mode, ids).execute()
+                    Sync(app, mode, ids, includeSkipped).execute()
                 } catch (_: Exception) {
                     Run("Couldn’t complete the check. See TikTok before retrying.", true)
                 }
@@ -117,7 +118,9 @@ object Engine {
     }
 }
 
-private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
+private class Sync(val ctx: Context, val mode: String, val ids: Set<String>, val includeSkipped: Boolean) {
+    private var networkFailure = false
+    private var restoreIssues = 0
     val db = Store(ctx)
     val p = db.prefs
     val rows = db.friends()
@@ -141,9 +144,9 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                     p.number("low_battery_day") == midnight())
 
     fun execute(): Run {
-        if (!valid()) return Run("Log in to TikTok")
+        if (!valid()) return Run("Log in to TikTok again to continue.")
         ptr = Native.open(session!!.toByteArray())
-        if (ptr == 0L) return Run("Log in to TikTok")
+        if (ptr == 0L) return Run("Log in to TikTok again to continue.")
         try {
             var status = ""
             if (
@@ -157,7 +160,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                 if (!valid()) return Run("Session changed")
                 if (json == "login") {
                     p.edit().putBoolean("auth_required", true).apply()
-                    return Run("Log in to TikTok")
+                    return Run("Log in to TikTok again to continue.")
                 }
                 status =
                     if (json.startsWith("{"))
@@ -188,6 +191,12 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
             if (read && mode != ACTIVITY) return Run(status)
             val autoRestore = p.flag("auto_restore", true)
             val queue = rows.filter { it.needsChat(mode, ids, autoRestore) }
+            if (!read && mode != RESTORE) {
+                val queued = queue.mapTo(mutableSetOf()) { it.id }
+                val selection = if (includeSkipped || ids.isEmpty()) null else ids
+                outcomes.addAll(skippedOutcomes(rows, queued, selection))
+            }
+            val skippedBeforeRun = outcomes.size
             for ((index, f) in queue.withIndex()) {
                 if (!valid()) break
                 Engine.progress = if (read) "Checking activity…"
@@ -201,13 +210,18 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                 return Run(
                     if (Engine.stop) "Check stopped" else if (!valid()) "Session ended" else status
                 )
-            val summary = if (queue.isEmpty()) "All set for today" else DeliveryOutcome.summary(outcomes)
-            val label =
-                when {
-                    Engine.stop -> "Stopped"
-                    mode == RESTORE -> restoreResult ?: results.lastOrNull() ?: "No eligible streak"
-                    else -> summary
-                }
+            val label = if (mode == RESTORE) {
+                restoreResult ?: results.lastOrNull() ?: "No eligible streak"
+            } else {
+                val checked = outcomes.size - skippedBeforeRun
+                DeliveryOutcome.summary(
+                    outcomes,
+                    stopped = if (Engine.stop || checked < queue.size) checked to queue.size else null,
+                    login = p.flag("auth_required"),
+                    network = networkFailure,
+                    restoreIssues = restoreIssues,
+                )
+            }
             db.record(label, results)
             return Run(label, retry)
         } finally {
@@ -250,6 +264,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
 
     private fun process(f: JSONObject): Boolean {
         fun failed(reason: String, submitted: Boolean = false): Boolean {
+            if (reason == "network" && !submitted) networkFailure = true
             if (reason == "login") p.edit().putBoolean("auth_required", true).apply()
             val invalidated = !submitted && f.discardInvalidDm(reason)
             if (read) {
@@ -400,9 +415,10 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                         // Rust has already refreshed the streak. Do not open history or send after a restore.
                         val counts = Native.counts(ptr, f.peer.toByteArray())?.decodeToString()
                         if (valid() && counts?.startsWith("[") == true) db.applyCounts(rows, JSONArray(counts))
-                        if (mode != RESTORE) outcomes.add(DeliveryOutcome.SKIPPED)
+                        if (mode != RESTORE) outcomes.add(DeliveryOutcome.RESTORED)
                         return true
                     }
+                    if (mode != RESTORE && reply != "ok") restoreIssues++
                     if (mode == RESTORE || !f.covered) continue
                 }
                 if (mode == RESTORE && p.number(key) >= end)
@@ -410,7 +426,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
             }
             if (mode == RESTORE) return true
             if (f.activeStreak || f.covered) {
-                outcomes.add(DeliveryOutcome.SKIPPED)
+                f.skipOutcome()?.let { outcomes.add(it) }
                 return true
             }
             // Restore-only preparation cannot authorize a message. Check history on the next pass.

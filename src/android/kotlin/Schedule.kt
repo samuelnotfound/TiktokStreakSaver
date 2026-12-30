@@ -88,18 +88,24 @@ object Schedule {
         val e = p.edit()
         if (key == SEND)
             e.putLong("last_daily", now()).remove("alarm_" + SEND).remove("alarm_" + RETRY)
+        var retryAt: Long? = null
         if (run.retry && p.flag("is_scheduled")) {
             val count = if (p.number("retry_day") == midnight()) p.number("retry_count") else 0
-            if (count < 3 && Calendar.getInstance().get(Calendar.HOUR_OF_DAY) < 23)
+            if (count < 3 && Calendar.getInstance().get(Calendar.HOUR_OF_DAY) < 23) {
+                retryAt = now() + 3600
                 e.putLong("retry_day", midnight())
                     .putLong("retry_count", count + 1)
-                    .putLong("alarm_" + RETRY, now() + 3600)
+                    .putLong("alarm_" + RETRY, retryAt)
+            }
         }
         e.apply()
         arm(ctx)
         val nm = ctx.getSystemService(NotificationManager::class.java)
-        if (nm.areNotificationsEnabled())
-            nm.notify(2, notice(ctx, run.summary, false))
+        if (nm.areNotificationsEnabled()) {
+            val retryScheduled = retryAt != null && p.number("alarm_" + RETRY) == retryAt
+            val text = if (retryScheduled) run.summary + "\nRetrying in 1 hour." else run.summary
+            nm.notify(2, notice(ctx, text, false))
+        }
     }
 
     @Suppress("DEPRECATION")

@@ -181,6 +181,68 @@ extension FriendConfig {
     }
 }
 
+// A skip describes a chat already covered. It never expands a manual selection.
+struct RunSummary {
+    var active = 0
+    var alreadySent = 0
+    var restored = 0
+    var alreadyRestored = 0
+    var restoreIssues = 0
+    var networkFailure = false
+
+    init(_ friends: [FriendConfig] = [], queued: Set<String> = [], selection: Set<String>? = nil) {
+        for friend in friends where !queued.contains(friend.id) && (selection?.contains(friend.id) ?? true) {
+            recordSkip(friend)
+        }
+    }
+
+    var covered: Int { active + alreadySent + restored + alreadyRestored }
+
+    mutating func recordSkip(_ friend: FriendConfig) {
+        guard friend.isEnabled, !friend.isGroup else { return }
+        if friend.activeStreak { active += 1 }
+        else if friend.restoredToday != nil { alreadyRestored += 1 }
+        else if !friend.inRecipientPicker { alreadySent += 1 }
+    }
+
+    func text(_ outcomes: [DeliveryOutcome], stopped: (Int, Int)? = nil, login: Bool = false) -> String {
+        let sent = outcomes.filter { $0 == .confirmed }.count
+        let accepted = outcomes.filter { $0 == .accepted }.count
+        let failed = outcomes.filter { $0 == .notSent || $0 == .rejected }.count
+        let uncertain = outcomes.filter { $0 == .unconfirmed }.count
+        let held = outcomes.filter { $0 == .held }.count
+        var lines: [String] = []
+        if login {
+            lines.append("Log in to TikTok again to continue.")
+        } else if let (checked, total) = stopped {
+            let noun = total == 1 ? "chat" : "chats"
+            lines.append("Run stopped. \(checked) of \(total) \(noun) checked.")
+        } else if networkFailure {
+            lines.append("Couldn’t reach TikTok.")
+        }
+        if active > 0 {
+            let noun = active == 1 ? "streak" : "streaks"
+            if active == covered && outcomes.isEmpty && lines.isEmpty && restoreIssues == 0 {
+                lines.append("🔥 \(active) \(noun) active. Nothing to send.")
+            } else {
+                lines.append("🔥 \(active) active \(noun) skipped")
+            }
+        }
+        if sent > 0 { lines.append("✓ \(sent) " + (sent == 1 ? "message sent" : "messages sent")) }
+        if restored > 0 { lines.append("↻ \(restored) " + (restored == 1 ? "streak restored" : "streaks restored")) }
+        if alreadySent > 0 { lines.append("↗ \(alreadySent) already messaged today") }
+        if alreadyRestored > 0 { lines.append("↻ \(alreadyRestored) already restored today") }
+        if accepted > 0 { lines.append("\(accepted) accepted by TikTok") }
+        if failed > 0 { lines.append("\(failed) failed") }
+        if uncertain > 0 { lines.append("\(uncertain) " + (uncertain == 1 ? "send unconfirmed" : "sends unconfirmed")) }
+        if held > 0 { lines.append("\(held) on hold after an unconfirmed send") }
+        if restoreIssues > 0 {
+            lines.append("\(restoreIssues) " + (restoreIssues == 1 ? "restore not confirmed" : "restores not confirmed"))
+        }
+        return lines.isEmpty ? "No chats to check." : lines.joined(separator: "\n")
+    }
+}
+
 struct DailyProgress {
     let streaks: Int
     let active: Int

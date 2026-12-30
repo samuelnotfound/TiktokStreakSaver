@@ -151,13 +151,13 @@ final class StreakStore: ObservableObject {
         else { nextImport = .distantPast; importStatus = ""; unresolved = [] }
     }
 
-    func run(only: Set<String>? = nil, scheduled: Bool = false) async {
+    func run(only: Set<String>? = nil, scheduled: Bool = false, includeSkipped: Bool = false) async {
         guard !running, !startingRun else { return }
         startingRun = true
         defer { startingRun = false }
         guard signedIn, let cookies = LoginSession.cookies else {
             signedIn = false
-            notice = failureMessage("login")
+            notice = RunSummary().text([], login: true)
             return
         }
         // A fresh streak snapshot may narrow a manual selection, never expand it.
@@ -183,7 +183,10 @@ final class StreakStore: ObservableObject {
         let queue = friends.filter {
             (selected?.contains($0.id) ?? true) && $0.needsSendCheck(autoRestore: autoRestore)
         }
-        guard !queue.isEmpty else {
+        let selection: Set<String>? = (includeSkipped || only == nil || scheduled) ? nil : selected
+        var report = RunSummary(friends, queued: Set(queue.map(\.id)), selection: selection)
+        let skippedBeforeRun = report.covered
+        guard !queue.isEmpty || skippedBeforeRun > 0 else {
             progress = ""
             return
         }
@@ -218,16 +221,18 @@ final class StreakStore: ObservableObject {
                     guard !stop, !Task.isCancelled, LoginSession.cookies == cookies,
                           let current = friends.first(where: { $0.id == f.id && $0.tikTokID == match.id }) else { break }
                     if restored {
+                        report.restored += 1
                         let latest = await client.counts([match.id])
                         guard signedIn, LoginSession.cookies == cookies else { break }
                         updateCounts(latest)
                         continue
                     }
+                    report.restoreIssues += 1
                     f = current
                     needsMessageCheck = true
                 }
                 if status == "ok", needsMessageCheck {
-                    guard f.inRecipientPicker else { continue }
+                    guard f.inRecipientPicker else { report.recordSkip(f); continue }
                     match = await client.prepare(f, for: .send)
                     guard !stop, !Task.isCancelled, LoginSession.cookies == cookies else { break }
                     status = match.status == "ok" ? f.matchStatus(peer: match.id, name: match.name, friends: friends) : match.status
@@ -254,7 +259,7 @@ final class StreakStore: ObservableObject {
                         friends[i] = f
                         saveFriends()
                     }
-                    if !f.inRecipientPicker { continue }
+                    if !f.inRecipientPicker { report.recordSkip(f); continue }
                     if pending { status = "unconfirmed" }
                 }
                 if status == "ok" {
@@ -274,6 +279,7 @@ final class StreakStore: ObservableObject {
                     }
                 }
             }
+            if status == "network" && !submitted { report.networkFailure = true }
             let outcome = DeliveryOutcome(status: status, submitted: submitted)
             let ok = outcome == .confirmed || outcome == .accepted
             if ok {
@@ -302,20 +308,12 @@ final class StreakStore: ObservableObject {
                 break
             }
         }
-        let count = results.filter(\.success).count
-        let success = count == results.count && checked == queue.count && !stop
-        let checkSummary = checked == queue.count
-            ? "Checked \(checked) " + (checked == 1 ? "chat" : "chats")
-            : "Checked \(checked) of \(queue.count) chats"
-        progress = results.isEmpty ? checkSummary : DeliveryOutcome.summary(results.compactMap(\.outcome))
-        if !results.isEmpty && checked < queue.count {
-            progress += " · " + checkSummary
-        }
-        if !results.isEmpty && results.allSatisfy({ $0.errorMessage == failureMessage("inbox") }) {
-            progress += ". " + failureMessage("inbox")
-        }
-        if stop { progress = "Run stopped" }
-        let summary = progress
+        let finished = results.count + report.covered - skippedBeforeRun
+        let interrupted = stop || Task.isCancelled || finished < queue.count
+        let success = results.allSatisfy(\.success) && report.restoreIssues == 0 && !interrupted && signedIn
+        let summary = report.text(results.compactMap(\.outcome),
+                                  stopped: interrupted ? (finished, queue.count) : nil, login: !signedIn)
+        progress = summary
         let result = StreakRunResult(runTime: start, duration: String(format: "%.1fs", Date().timeIntervalSince(start)),
             success: success, errorMessage: success ? nil : summary, friendResults: results,
             headline: summary, notes: reminders.isEmpty ? nil : reminders)

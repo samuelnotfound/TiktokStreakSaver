@@ -529,7 +529,7 @@ class MainActivity : Surface() {
         return true
     }
 
-    fun execute(mode: String, ids: Set<String> = emptySet()) {
+    fun execute(mode: String, ids: Set<String> = emptySet(), includeSkipped: Boolean = false) {
         if (!(mode == SEND && Engine.refreshing) && !ready()) return
         if (Preview.enabled) {
             tip("Offline preview")
@@ -544,7 +544,7 @@ class MainActivity : Surface() {
             return
         }
         Engine.progress = "Checking conversations…"
-        Engine.submit(this, mode, ids, foreground = true) { run ->
+        Engine.submit(this, mode, ids, foreground = true, includeSkipped = includeSkipped) { run ->
             if (active && mode != RESTORE) {
                 val dialog = alert().setPositiveButton("Done", null)
                 dialog.setTitle("Streak Saver").setMessage(run.summary)

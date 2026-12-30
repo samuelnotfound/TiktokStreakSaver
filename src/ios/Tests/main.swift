@@ -203,7 +203,8 @@ statusRow.activity?.verifiedMine = nil
 precondition(statusRow.todayLabel == "Restored")
 statusRow.isEnabled = false
 precondition(statusRow.todayLabel == nil)
-var restoreOnly = sent
+var restoreOnly = FriendConfig(group: false)
+restoreOnly.lastMessageSent = Date()
 restoreOnly.tikTokID = "13"
 restoreOnly.activity = ChatSnapshot(["ok", "13", "avery", "0", "0", "0", "18", "1", "2", "4000000000", "1"])
 precondition(restoreOnly.canRestore && !restoreOnly.inRecipientPicker)
@@ -321,6 +322,30 @@ precondition(DeliveryOutcome(status: "unconfirmed", submitted: true) == .unconfi
 precondition(DeliveryOutcome(status: "unconfirmed", submitted: false) == .held)
 precondition(DeliveryOutcome(status: "ok", submitted: true) == .confirmed)
 precondition(DeliveryOutcome(status: "rejected", submitted: true) == .rejected)
+var onlyActive = RunSummary()
+onlyActive.active = 12
+precondition(onlyActive.text([]) == "🔥 12 streaks active. Nothing to send.")
+var mixedReport = RunSummary()
+mixedReport.active = 3
+mixedReport.alreadySent = 3
+precondition(mixedReport.text(Array(repeating: .confirmed, count: 6)) ==
+    "🔥 3 active streaks skipped\n✓ 6 messages sent\n↗ 3 already messaged today")
+var restoreReport = RunSummary()
+restoreReport.restored = 1
+precondition(restoreReport.text([]) == "↻ 1 streak restored")
+precondition(RunSummary().text([.held]) == "1 on hold after an unconfirmed send")
+precondition(RunSummary().text([.notSent, .confirmed, .unconfirmed]) == "✓ 1 message sent\n1 failed\n1 send unconfirmed")
+precondition(RunSummary().text([], stopped: (6, 12)) == "Run stopped. 6 of 12 chats checked.")
+precondition(RunSummary().text([], login: true) == "Log in to TikTok again to continue.")
+var offlineReport = RunSummary()
+offlineReport.networkFailure = true
+precondition(offlineReport.text([]) == "Couldn’t reach TikTok.")
+let runScope = [sent, yellow, disabled, restoreOnly]
+precondition(RunSummary(runScope, queued: [restoreOnly.id]).covered == 2)
+precondition(RunSummary(runScope, queued: [restoreOnly.id], selection: [yellow.id]).active == 1)
+precondition(RunSummary(runScope, queued: [restoreOnly.id], selection: [restoreOnly.id]).covered == 0)
+print("Run summaries, selected recipients, held sends and stopped checks passed.")
+
 let legacyFailure = FriendMessageResult(friendId: "a", username: "sample", success: false,
     errorMessage: "Only part of the inbox loaded.", timestamp: Date())
 let legacyRun = StreakRunResult(runTime: Date(), success: false,
