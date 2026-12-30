@@ -170,6 +170,7 @@ class MainActivity : Surface() {
         }
         if (mode != null && active) {
             val title = when (mode) {
+                CHECK_SENT -> "Checking sent messages"
                 IMPORT -> "Importing streaks"
                 RESTORE -> "Restoring streak"
                 SEND -> "Sending messages"

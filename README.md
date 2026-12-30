@@ -73,7 +73,7 @@ This fork uses `com.samuelnotfound.tiktokstreaksaver` on Android and iOS to avoi
 4. Set your message (or enable randomized messages)
 5. Turn on scheduled runs in Settings
 
-Pull down on Home or Friends to refresh streaks. To check message and reply times for one chat, tap a friend and choose **Check activity**.
+Pull down on Home or Friends to refresh streaks. Tap **Check sent today** on Home to verify outgoing messages across your streaks, including active ones. This check never sends anything. To check message and reply times for one chat, tap a friend and choose **Check activity**.
 
 ---
 

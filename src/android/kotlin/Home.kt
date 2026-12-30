@@ -59,6 +59,18 @@ fun MainActivity.home() {
                 }
             )
         }
+        val totals = dailyProgress(contacts)
+        if (totals.streaks > 0) {
+            val confirmed = totals.sent.toString() + " confirmed"
+            if (totals.sent == totals.streaks) info("Sent today", confirmed)
+            else info("Check sent today", confirmed) {
+                if (ready() && loggedIn()) {
+                    Engine.progress = "Checking streaks…"
+                    Engine.submit(this@home, CHECK_SENT, foreground = true)
+                    showLoading()
+                }
+            }
+        }
         val last = store.history().firstOrNull()?.runTime() ?: p.legacyTime("last_run")
         info("Last run", stamp(last)) { runResults() }
         if (p.flag("is_scheduled")) {
@@ -75,7 +87,7 @@ fun MainActivity.home() {
         body.button("Stop after this chat") { if (Engine.busy) Engine.stop = true else draw() }
     else if (enabledFriends.isEmpty()) body.button("Add a friend", true) { go(1) }
     else if (due.isEmpty()) {
-        body.put(label("All set for today", 16, muted, true).apply {
+        body.put(label("No messages due right now", 16, muted, true).apply {
             gravity = Gravity.CENTER
             pad(0, 12)
         }, gap = 8)

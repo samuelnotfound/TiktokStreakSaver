@@ -194,6 +194,17 @@ struct TodayView: View {
                 Metric(label: "Active", count: "\(progress.active)", icon: "flame.fill", color: .orange)
                 Metric(label: "Waiting", count: "\(progress.waiting)", icon: "clock", color: .secondary)
             }
+            if progress.streaks > 0 {
+                let complete = progress.sent == progress.streaks
+                Button { Task { await store.checkActivity(.sentToday) } } label: {
+                    HStack(spacing: 6) {
+                        Text(complete ? "Sent today" : "Check sent today").foregroundStyle(.secondary)
+                        Spacer()
+                        Text("\(progress.sent) confirmed").monospacedDigit()
+                        if !complete { Image(systemName: "arrow.clockwise").foregroundStyle(Color.streak) }
+                    }.font(.subheadline).contentShape(Rectangle())
+                }.buttonStyle(.plain).disabled(complete || store.running || store.checking)
+            }
             Button { showRuns = true } label: {
                 HStack(spacing: 6) {
                     Text("Last run").foregroundStyle(.secondary)
@@ -228,7 +239,7 @@ struct TodayView: View {
                             Text("Add a friend").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 9)
                         }.streakButton()
                     } else if due.isEmpty {
-                        Text("All set for today").font(.headline).foregroundStyle(.secondary)
+                        Text("No messages due right now").font(.headline).foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity).padding(.vertical, 9)
                     } else {
                         let needsMessage = !store.randomize && store.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

@@ -186,6 +186,9 @@ precondition(daily.active == 12)
 for scope in [RefreshScope.automatic, .importStreaks, .streaks] {
     precondition(scope.activityID == nil)
 }
+precondition(choices.filter { RefreshScope.sentToday.needsHistory($0) }.map(\.id) == [yellow.id, gray.id])
+precondition(!progressFriends.contains { RefreshScope.sentToday.needsHistory($0) })
+precondition(!choices.contains { RefreshScope.streaks.needsHistory($0) })
 let explicitActivity = RefreshScope.activity(progressFriends[0].id)
 precondition(progressFriends.filter { $0.id == explicitActivity.activityID }.count == 1)
 precondition(choices.filter { $0.needsSendCheck(autoRestore: true) }.map(\.id) == [plain.id, gray.id])

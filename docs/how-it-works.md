@@ -172,6 +172,7 @@ TikTok decides whether to grant the restore. Group chats are excluded. A success
 | --- | --- | --- |
 | Pull to refresh | Refresh streak data only | Skipped |
 | Open Friends or import | Update streaks and discover profiles when due | Skipped |
+| **Check sent today** | Read live streak chats without a confirmed outgoing message today, including active flames. Counts confirmed chats once each. | Skipped |
 | **Check activity** | Read the selected conversation | Read the selected group |
 | **Send now** or daily automation | Check enabled friends and send only where still due. Auto-restore may run. | Skipped |
 | **Restore streak** | Check one selected friend and request recovery if eligible | Skipped |

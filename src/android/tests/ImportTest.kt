@@ -153,6 +153,13 @@ fun main() {
         .put("remaining", 1).put("mine", now())
     check(!restoreOnly.inRecipientPicker && restoreOnly.needsChat(SEND, emptySet(), true))
     check(!restoreOnly.needsChat(SEND, emptySet(), false))
+    check(readOnlyCheck(CHECK_SENT) && prepareMode(CHECK_SENT, false) == 1)
+    check(streaks.none { it.needsChat(CHECK_SENT, emptySet(), true) })
+    for (f in listOf(streaks.first(), streaks.last())) {
+        val external = JSONObject(f.toString()).put("verifiedMine", midnight()-1).put("restored", now())
+        check(external.needsChat(CHECK_SENT, emptySet(), true))
+        check(!external.needsChat(PULL, emptySet(), true))
+    }
     val selected = setOf(streaks.last().id)
     for (mode in listOf(READ, IMPORT, PULL)) {
         check(streaks.none { it.needsChat(mode, emptySet(), true) || it.needsChat(mode, selected, true) })

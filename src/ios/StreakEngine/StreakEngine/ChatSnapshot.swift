@@ -146,7 +146,12 @@ extension FriendConfig {
 }
 
 enum RefreshScope: Equatable {
-    case automatic, streaks, importStreaks, activity(String)
+    case automatic, streaks, importStreaks, sentToday, activity(String)
+
+    func needsHistory(_ friend: FriendConfig) -> Bool {
+        if self == .sentToday { return friend.live && friend.activity?.verifiedToday != true }
+        return activityID == friend.id
+    }
 
     var activityID: String? {
         if case let .activity(id) = self { return id }

@@ -12,6 +12,7 @@ const val SEND = "daily"
 fun isRunAlarm(mode: String) = mode == SEND || mode == RETRY
 const val READ = "read"
 const val PULL = "pull"
+const val CHECK_SENT = "check_sent"
 const val ACTIVITY = "activity"
 const val IMPORT = "import"
 const val RESTORE = "restore"
@@ -34,7 +35,7 @@ fun prepareMode(mode: String, group: Boolean): Int = when {
     else -> 0
 }
 
-fun readOnlyCheck(mode: String) = mode in listOf(READ, IMPORT, PULL, ACTIVITY)
+fun readOnlyCheck(mode: String) = mode in listOf(READ, IMPORT, PULL, ACTIVITY, CHECK_SENT)
 
 fun retryPrivateRead(mode: String, group: Boolean, reason: String) =
     !group &&
@@ -248,6 +249,7 @@ data class DailyProgress(val streaks: Int, val active: Int, val sent: Int, val w
 
 // Refreshes never open chats. A single explicit activity request can also inspect a paused chat.
 fun JSONObject.needsChat(mode: String, ids: Set<String>, autoRestore: Boolean): Boolean {
+    if (mode == CHECK_SENT) return live && !isToday(optLong("verifiedMine"))
     if (mode == ACTIVITY) return ids.singleOrNull() == id
     if (mode == RESTORE) return !group && ids.singleOrNull() == id
     if (mode !in listOf(SEND, RETRY, LOW_BATTERY) || ids.isNotEmpty() && id !in ids) return false

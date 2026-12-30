@@ -14,7 +14,7 @@ extension StreakStore {
     func checkActivity(_ scope: RefreshScope = .automatic, silent: Bool = false) async {
         let force = scope == .importStreaks
         guard signedIn, !running else { return }
-        let foreground = !silent && (force || firstLoad)
+        let foreground = !silent && (force || firstLoad || scope == .sentToday)
         if foreground {
             guard foregroundCheck == nil else { return }
             firstLoad = false
@@ -67,8 +67,23 @@ extension StreakStore {
         let counts = await client.counts(pins)
         guard !running, !Task.isCancelled, signedIn, LoginSession.cookies == session else { return }
         updateCounts(counts)
-        guard let id = scope.activityID, let f = friends.first(where: { $0.id == id }) else { return }
-        checkStage("Checking activity…")
+        let targets = friends.filter { scope.needsHistory($0) }
+        for (index, friend) in targets.enumerated() {
+            guard !running, !Task.isCancelled, signedIn, LoginSession.cookies == session,
+                  Calendar.current.isDateInToday(activityDay) else { return }
+            checkStage("Checking sent messages · \(index + 1) of \(targets.count)")
+            await readChat(friend, client: client, session: session)
+        }
+        if scope == .sentToday, !Task.isCancelled, signedIn, LoginSession.cookies == session,
+           Calendar.current.isDateInToday(activityDay) {
+            let incomplete = friends.filter { scope.needsHistory($0) &&
+                ($0.activity?.dayChecked != true || readIssues[$0.id] != nil) }.count
+            progress = incomplete == 0 ? "Messages checked at " + Date().activityTime
+                : "Couldn’t verify \(incomplete) " + (incomplete == 1 ? "chat" : "chats")
+        }
+    }
+
+    private func readChat(_ f: FriendConfig, client: NativeSender, session: String) async {
         var match = await client.prepare(f, for: .activity)
         // Try a fresh inbox once before publishing a transient lookup failure.
         // Keep the pinned friend ID and drop only the saved chat address.

@@ -148,7 +148,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
             var status = ""
             if (
                 ids.isEmpty() &&
-                    mode !in listOf(RESTORE, PULL, ACTIVITY) &&
+                    mode !in listOf(RESTORE, PULL, ACTIVITY, CHECK_SENT) &&
                     (mode == IMPORT || now() >= p.number("next_import"))
             ) {
                 Engine.progress = "Finding streaks on TikTok…"
@@ -185,17 +185,25 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                     }
                 }
             }
-            if (read && mode != ACTIVITY) return Run(status)
+            if (read && mode != ACTIVITY && mode != CHECK_SENT) return Run(status)
             val autoRestore = p.flag("auto_restore", true)
             val queue = rows.filter { it.needsChat(mode, ids, autoRestore) }
+            val startDay = midnight()
             for ((index, f) in queue.withIndex()) {
+                if (mode == CHECK_SENT && midnight() != startDay) break
                 if (!valid()) break
-                Engine.progress = if (read) "Checking activity…"
+                Engine.progress = if (mode == ACTIVITY) "Checking activity…"
                                   else "Checking ${index+1} of ${queue.size}"
                 if (!read) Engine.showPartialResults()
                 // A failed chat is recorded separately. valid() still stops the run on sign-out or cancellation.
                 process(f)
                 if (read) Engine.showPartialResults()
+            }
+            if (mode == CHECK_SENT && valid() && midnight() == startDay) {
+                val incomplete = rows.count { it.needsChat(CHECK_SENT, emptySet(), false) &&
+                    (!it.optBoolean("completeDay") || !isToday(it.optLong("checked")) || it.str("readIssue").isNotBlank()) }
+                return Run(if (incomplete == 0) "Messages checked at " + ctx.clock(now())
+                    else "Couldn’t verify " + incomplete + if (incomplete == 1) " chat" else " chats")
             }
             if (read)
                 return Run(
