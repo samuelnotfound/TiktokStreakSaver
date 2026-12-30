@@ -181,13 +181,14 @@ var progressFriends = (1...12).map { n -> FriendConfig in
     return f
 }
 let daily = DailyProgress(progressFriends)
-precondition(daily.streaks == 12 && daily.sent == 12 && daily.waiting == 0 && daily.unverified == 0)
+precondition(daily.streaks == 12 && daily.waiting == 0)
 precondition(daily.active == 12)
-let allFresh = Set(progressFriends.map(\.id))
-precondition(progressFriends.allSatisfy { !$0.needsActivityRead(refreshed: allFresh, targeted: false) })
-precondition(progressFriends.allSatisfy { $0.needsActivityRead(refreshed: [], targeted: false) })
-precondition(choices.allSatisfy { $0.needsActivityRead(refreshed: [], targeted: true) })
-precondition(progressFriends.allSatisfy { !$0.needsActivityRead(refreshed: allFresh, targeted: true) })
+for scope in [RefreshScope.automatic, .importStreaks, .streaks] {
+    precondition(scope.activityID == nil)
+}
+let explicitActivity = RefreshScope.activity(progressFriends[0].id)
+precondition(progressFriends.filter { $0.id == explicitActivity.activityID }.count == 1)
+precondition(choices.filter { $0.needsSendCheck(autoRestore: true) }.map(\.id) == [plain.id, gray.id])
 precondition(progressFriends.allSatisfy { $0.todayLabel == nil })
 var statusRow = choices[2]
 statusRow.activity?.verifiedMine = Date()
@@ -198,12 +199,17 @@ statusRow.activity?.verifiedMine = nil
 precondition(statusRow.todayLabel == "Restored")
 statusRow.isEnabled = false
 precondition(statusRow.todayLabel == nil)
-precondition(!disabled.needsActivityRead(refreshed: [], targeted: false))
-precondition(!FriendConfig(group: true).needsActivityRead(refreshed: [], targeted: false))
+var restoreOnly = sent
+restoreOnly.tikTokID = "13"
+restoreOnly.activity = ChatSnapshot(["ok", "13", "avery", "0", "0", "0", "18", "1", "2", "4000000000", "1"])
+precondition(restoreOnly.canRestore && !restoreOnly.inRecipientPicker)
+precondition(restoreOnly.needsSendCheck(autoRestore: true) && !restoreOnly.needsSendCheck(autoRestore: false))
 var oneFading = progressFriends
 oneFading[0].activity = choices[2].activity
-precondition(oneFading.filter { $0.needsActivityRead(refreshed: allFresh, targeted: false) }.map(\.id) == [oneFading[0].id])
-print("12 refreshed friends, 11 active, 1 fading: exactly one bulk history read.")
+precondition(oneFading.filter { $0.needsSendCheck(autoRestore: true) }.map(\.id) == [oneFading[0].id])
+oneFading[0].activity?.mine = Date()
+precondition(!oneFading[0].needsSendCheck(autoRestore: true))
+print("12 refreshed friends, zero history reads. Only a fading friend without an outgoing message needs a send check.")
 // The restored friend still owes a reply. Home only counts the eleven gray flames.
 var afterMidnight = progressFriends
 afterMidnight[0].activity = progressFriends[6].activity
@@ -212,7 +218,7 @@ for i in 1..<afterMidnight.count {
     afterMidnight[i].activity = ChatSnapshot(["ok", String(i), "test", "0", "0", "0", "18", "1", "4000000000", "0", "1", "", "1"])
 }
 let summary = DailyProgress(afterMidnight)
-precondition(summary.streaks == 12 && summary.active == 1 && summary.sent == 1 && summary.waiting == 11)
+precondition(summary.streaks == 12 && summary.active == 1 && summary.waiting == 11)
 afterMidnight[1].activity = imported
 precondition(DailyProgress(afterMidnight).waiting == 10)
 progressFriends[6].activity?.completeDay = false
@@ -221,9 +227,9 @@ progressFriends[8].lastMessageSent = Date()
 progressFriends[9].activity?.verifiedMine = .distantPast
 progressFriends[10].isGroup = true
 progressFriends[11].activity = nil
-let partialDay = DailyProgress(progressFriends, issues: [progressFriends[7].id: "network"])
-precondition(partialDay.streaks == 10 && partialDay.active == 10 && partialDay.sent == 8 && partialDay.waiting == 0 && partialDay.unverified == 0)
-precondition(partialDay.pendingActivity == nil && daily.pendingActivity == nil)
+let partialDay = DailyProgress(progressFriends)
+precondition(partialDay.streaks == 10 && partialDay.active == 10 && partialDay.waiting == 0)
+precondition(DailyProgress([restoreOnly]).streaks == 1 && DailyProgress([restoreOnly]).waiting == 1)
 var activityFriend = FriendConfig(group: false)
 activityFriend.activity = ChatSnapshot(answered)
 activityFriend.lastMessageSent = .distantPast
@@ -234,7 +240,7 @@ precondition(Calendar.current.date(byAdding: .day, value: -1, to: Date())!.activ
 precondition(!activityFriend.retryActivity(after: "account"))
 activityFriend.tikTokID = "12"
 precondition(activityFriend.retryActivity(after: "account"))
-precondition(activityFriend.retryActivity(after: "ok", peer: "12", snapshot: waiting))
+precondition(!activityFriend.retryActivity(after: "ok", peer: "12", snapshot: waiting))
 precondition(!activityFriend.retryActivity(after: "ok", peer: "13", snapshot: waiting))
 precondition(!activityFriend.retryActivity(after: "ok", peer: "12", snapshot: activityFriend.activity))
 let freshRead = ChatSnapshot(answered + ["", "1"], previous: waiting)!
@@ -248,11 +254,15 @@ var fadingChats = (1...5).map { index -> FriendConfig in
 precondition(fadingChats.allSatisfy(\.fading))
 let beforeRetry = DailyProgress(fadingChats)
 precondition(beforeRetry.active == 0)
-precondition(beforeRetry.sent == 5 && beforeRetry.waiting == 5 && beforeRetry.unverified == 2)
+precondition(beforeRetry.waiting == 5)
+precondition(fadingChats.allSatisfy { !$0.needsSendCheck(autoRestore: true) })
+var restoredGray = gray
+restoredGray.activity?.restored = Date()
+precondition(!restoredGray.needsSendCheck(autoRestore: true))
 fadingChats[3].activity = freshRead
 fadingChats[4].activity?.completeDay = true
 let afterRetry = DailyProgress(fadingChats)
-precondition(afterRetry.sent == 5 && afterRetry.waiting == 4 && afterRetry.pending.isEmpty)
+precondition(afterRetry.waiting == 4)
 print("Home counts gray flames independently of messages and pending checks.")
 for code in ["login", "membership", "mismatch", "rejected", "duplicate", "ambiguous"] {
     precondition(!activityFriend.retryActivity(after: code))

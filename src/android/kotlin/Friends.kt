@@ -412,17 +412,16 @@ fun MainActivity.editChat(original: JSONObject?, group: Boolean) {
         put(activity)
     }
 
+    var requestedActivity = false
     var readingActivity = false
     fun updateDetails(f: JSONObject) {
         title.text = f.listName
         username.text = "@" + f.handle
-        val skip = p.flag(SKIP_HISTORY) || f.activeStreak
+        val skip = f.activeStreak && !requestedActivity
         val status = if (skip) "" else f.subtitle({ clock(it) }, { stamp(it) })
         val issue = if (skip) "" else f.str("readIssue")
-        val last = if (f.activeStreak) 0L else f.optLong("mine")
+        val last = if (skip) 0L else f.optLong("mine")
         activity.removeAllViews()
-        val onDemand = !skip && (!f.enabled || group)
-        if (!onDemand && status.isBlank() && issue.isBlank() && last <= 0 && !f.restorable && !f.restoredToday) return
         activity.section("Activity")
         activity.form {
             fun row(labelText: String, time: Long) {
@@ -448,11 +447,12 @@ fun MainActivity.editChat(original: JSONObject?, group: Boolean) {
                 row("Last from you", last)
             }
             if (issue.isNotBlank()) put(label(issue, 14, muted).apply { pad(0, 8) })
-            if (onDemand && !Preview.enabled) {
-                put(textButton(if (readingActivity) "Checking activity…" else "Refresh activity", R.drawable.ic_refresh) {
+            if (!Preview.enabled) {
+                put(textButton(if (readingActivity) "Checking activity…" else "Check activity", R.drawable.ic_refresh) {
                     if (ready() && loggedIn()) {
                         readingActivity = true
-                        Engine.submit(this@editChat, READ, setOf(f.id)) { readingActivity = false }
+                        requestedActivity = true
+                        Engine.submit(this@editChat, ACTIVITY, setOf(f.id)) { readingActivity = false }
                         updateChatSheet?.invoke()
                     }
                 }.apply { isEnabled = !Engine.busy })
@@ -529,10 +529,7 @@ fun MainActivity.editChat(original: JSONObject?, group: Boolean) {
                 }
                 shown.dismiss()
                 draw()
-                if (!group && !Preview.enabled) {
-                    val id = store.friends().firstOrNull { !it.group && it.handle.equals(handle, true) }?.id
-                    if (id != null) checkAddedFriend(id)
-                }
+                if (!group && !Preview.enabled) refresh(immediate = true)
             }
             if (group || Preview.enabled) add(null)
             else {

@@ -21,7 +21,10 @@ class LoginActivity : Surface() {
     private fun completeLogin(): Boolean {
         if (cookies() == null) return false
         CookieManager.getInstance().flush()
-        Store(this).prefs.edit().remove("auth_required").remove("next_import").apply()
+        val prefs = Store(this).prefs
+        prefs.edit().remove("auth_required").remove("next_import").apply()
+        prefs.initializeSchedule()
+        Schedule.arm(this)
         web.stopLoading()
         finish()
         return true

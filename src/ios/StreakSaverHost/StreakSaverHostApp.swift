@@ -62,7 +62,6 @@ struct StreakSaverApp: App {
                 }
             }
             .disabled(store.loadingLabel != nil)
-            .allowsHitTesting(!store.pulling)
             .accessibilityHidden(store.loadingLabel != nil)
             .overlay {
                 if let label = store.loadingLabel {
@@ -181,27 +180,16 @@ struct TodayView: View {
     @Binding var tab: Int
     @State private var selection = false
     @State private var showRuns = false
-    @State private var pendingIDs = Set<String>()
-    @State private var showPending = false
-    @State private var confirm = false
     private var due: [FriendConfig] { store.pickerFriends }
     private var hasFriends: Bool { store.enabled.contains { !$0.isGroup } }
     private var card: some View {
-        let progress = DailyProgress(store.friends, issues: store.readIssues)
+        let progress = DailyProgress(store.friends)
         return VStack(alignment: .leading, spacing: 18) {
             Text("Daily Automation Progress").font(.headline)
             HStack {
                 Metric(label: "Streaks", count: "\(progress.streaks)", icon: "person.2.fill", color: .secondary)
                 Metric(label: "Active", count: "\(progress.active)", icon: "flame.fill", color: .orange)
                 Metric(label: "Waiting", count: "\(progress.waiting)", icon: "clock", color: .secondary)
-            }
-            if !store.skipHistory, let pending = progress.pendingActivity, !store.checking, !store.running {
-                Button { showPending = true } label: {
-                    HStack {
-                        Text(pending)
-                        Image(systemName: "chevron.right").font(.caption2)
-                    }.font(.footnote).foregroundStyle(.secondary)
-                }.accessibilityHint("Review chats and retry activity checks")
             }
             Button { showRuns = true } label: {
                 HStack(spacing: 6) {
@@ -214,20 +202,6 @@ struct TodayView: View {
                 }.font(.subheadline).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityHint("Show run results")
         }.padding(20).progressCard()
-        .alert("Pending activity", isPresented: $showPending) {
-            Button("Retry checks") {
-                let ids = Set(progress.pending.map(\.id))
-                Task { await store.checkActivity(refreshMessages: true, only: ids) }
-            }.disabled(store.checking || store.running || progress.pending.isEmpty)
-            Button("Close", role: .cancel) {}
-        } message: {
-            Text(progress.pending.map { f in
-                let reason = store.readIssues[f.id] ?? (f.activity?.verifiedToday == true
-                    ? "Sent today. Reply history is incomplete." : "Today’s messages haven’t fully loaded.")
-                let flame = f.fading ? "Fading" : "Active"
-                return "\(f.listName) · \(flame)\n\(reason)"
-            }.joined(separator: "\n\n"))
-        }
     }
     var body: some View {
         ScrollView {
@@ -256,8 +230,8 @@ struct TodayView: View {
                     } else {
                         let needsMessage = !store.randomize && store.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         Button {
-                            pendingIDs = Set(due.map(\.id))
-                            confirm = true
+                            let chosen = Set(due.map(\.id))
+                            Task { await store.run(only: chosen) }
                         } label: {
                             Text("Send now").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 9)
                         }.streakButton().disabled(needsMessage)
@@ -279,14 +253,6 @@ struct TodayView: View {
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(isPresented: $showRuns) { HistoryView() }
         .sheet(isPresented: $selection) { RecipientPicker() }
-        .onChange(of: due.map(\.id)) { _, ids in if ids.isEmpty { confirm = false } }
-        .alert(store.skipHistory ? "Send now?" : "Check chats and send?", isPresented: $confirm) {
-            Button("Cancel", role: .cancel) {}
-            Button("Send now") { let chosen = pendingIDs; Task { await store.run(only: chosen) } }
-        } message: {
-            let preview = store.randomize ? "A random message will be chosen for each chat." : store.message
-            Text("\(preview)\n\n\(store.sendWarning)")
-        }
     }
 }
 
@@ -294,7 +260,6 @@ struct RecipientPicker: View {
     @EnvironmentObject private var store: StreakStore
     @Environment(\.dismiss) private var dismiss
     @State private var ids = Set<String>()
-    @State private var confirm = false
     var body: some View {
         NavigationStack {
             let choices = store.pickerFriends
@@ -311,7 +276,6 @@ struct RecipientPicker: View {
             }
             .onChange(of: choices.map(\.id), initial: true) { _, available in
                 if !ids.isSubset(of: available) {
-                    confirm = false
                     ids.formIntersection(available)
                 }
                 if available.isEmpty { dismiss() }
@@ -320,13 +284,13 @@ struct RecipientPicker: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Send (\(ids.count))") { confirm = true }.disabled(ids.isEmpty || store.running)
+                    Button("Send (\(ids.count))") {
+                        let chosen = ids
+                        dismiss()
+                        Task { await store.run(only: chosen) }
+                    }.disabled(ids.isEmpty || store.running)
                 }
             }
-            .alert("Send to selected chats (\(ids.count))?", isPresented: $confirm) {
-                Button("Cancel", role: .cancel) {}
-                Button("Send now") { let chosen = ids; dismiss(); Task { await store.run(only: chosen) } }
-            } message: { Text(store.sendWarning) }
         }
     }
 }

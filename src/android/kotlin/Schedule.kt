@@ -29,7 +29,7 @@ object Schedule {
     fun arm(ctx: Context, reset: Boolean = false) {
         if (Preview.enabled) return
         val p = Store(ctx).prefs
-        val enabled = p.flag("is_scheduled")
+        val enabled = p.flag("is_scheduled") && !p.flag("auth_required")
         val alarm = ctx.getSystemService(AlarmManager::class.java)
         val jobs = ctx.getSystemService(JobScheduler::class.java)
         if (!enabled || !p.flag("send_on_battery_low", true)) jobs.cancel(LOW_JOB)

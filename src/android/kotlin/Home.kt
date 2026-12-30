@@ -9,50 +9,16 @@ const val DEFAULT = "Hey! Keeping our streak alive! 🔥"
 fun MainActivity.home() {
     val contacts = store.friends()
     val enabledFriends = contacts.filter { it.enabled && !it.group }
-    val due = enabledFriends.filter { it.inRecipientPicker }
+    val due = store.candidates()
     val streaks = label("", 21, fg, true)
     val active = label("", 21, fg, true)
     val waiting = label("", 21, fg, true)
-    val unknown = label("", 14, muted).apply {
-        minimumHeight = dp(44)
-        gravity = Gravity.CENTER_VERTICAL
-        setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, symbol(R.drawable.ic_chevron, muted, 16).drawable, null)
-        press {
-            val pending = store.friends().filter { it.pendingActivity() }
-            if (pending.isEmpty() || Engine.busy) return@press
-            val details = pending.joinToString("\n\n") { f ->
-                val flame = if (f.activeStreak) "Active" else "Fading"
-                val reason = f.str("readIssue").ifEmpty {
-                    if (isToday(f.optLong("verifiedMine"))) "Sent today. Reply history is incomplete."
-                    else "Today’s messages haven’t fully loaded."
-                }
-                "${f.listName} · $flame\n$reason"
-            }
-            alert().setTitle("Pending activity").setMessage(details)
-                .setNegativeButton("Close", null)
-                .setPositiveButton("Retry checks") { _, _ ->
-                    if (!Engine.busy && loggedIn()) {
-                        Engine.progress = "Checking conversations…"
-                        Engine.submit(this@home, READ, pending.map { it.id }.toSet(), foreground = true)
-                        showLoading()
-                        updateCheck?.invoke()
-                    }
-                }.show()
-        }
-    }
     val status = label("", 13, muted)
     fun updateProgress(rows: List<JSONObject>) {
         val progress = dailyProgress(rows)
         streaks.showValue(progress.streaks.toString())
         active.showValue(progress.active.toString())
         waiting.showValue(progress.waiting.toString())
-        unknown.showValue(
-            when {
-                p.flag(SKIP_HISTORY) || Engine.busy || progress.unverified == 0 -> ""
-                progress.unverified == 1 -> "1 chat hasn’t updated yet"
-                else -> "${progress.unverified} chats haven’t updated yet"
-            }
-        )
         status.showValue(if (Engine.refreshing || Engine.foregroundMode != null) "" else Engine.progress.lineSequence().first())
     }
     body.put(profileRow(true))
@@ -80,7 +46,6 @@ fun MainActivity.home() {
             },
             gap = 18,
         )
-        put(unknown, gap = 8)
         fun info(title: String, value: String, tap: (() -> Unit)? = null) {
             put(
                 box(true).apply {
@@ -117,30 +82,15 @@ fun MainActivity.home() {
     }
     else {
         fun send(ids: Set<String>, fromPicker: Boolean = false) {
-            if (!ready()) return
-            if (store.pickerIds(ids).isEmpty()) {
-                if (fromPicker) tip("Choose at least one friend") else draw()
-                return
-            }
-            val restore =
-                if (p.flag("auto_restore", true)) " Eligible streaks may use a restore." else ""
-            confirm(
-                if (fromPicker) "Send to selected chats (${ids.size})?"
-                else if (p.flag(SKIP_HISTORY)) "Send now?" else "Check chats and send?",
-                if (p.flag(SKIP_HISTORY)) "The app will send without checking whether you’ve already messaged these friends in TikTok today.$restore"
-                else "Known sends are skipped. If TikTok only loads part of a chat, you may send a duplicate.$restore",
-                "Send now",
-            ) {
-                val targets = store.pickerIds(ids)
-                // An empty ID set would ask the engine to send to everyone.
-                if (targets.isEmpty()) tip("No selected chats are available")
-                else execute(SEND, targets)
-            }
+            val targets = store.pickerIds(ids)
+            // An empty set means a scheduled run over every friend.
+            if (targets.isNotEmpty()) execute(SEND, targets)
+            else if (fromPicker) tip("Choose at least one friend") else draw()
         }
         body.button("Send now", true) { send(due.map { it.id }.toSet()) }
         body.put(
             textButton("Choose recipients") {
-                val choices = store.friends().filter { it.inRecipientPicker }
+                val choices = store.candidates()
                 if (choices.isEmpty()) {
                     draw()
                     return@textButton
@@ -154,7 +104,7 @@ fun MainActivity.home() {
                         on ->
                         checked[i] = on
                     }
-                    .setPositiveButton("Continue") { _, _ ->
+                    .setPositiveButton("Send now") { _, _ ->
                         val ids = choices.filterIndexed { i, _ -> checked[i] }.map { it.id }.toSet()
                         send(store.pickerIds(ids), fromPicker = true)
                     }

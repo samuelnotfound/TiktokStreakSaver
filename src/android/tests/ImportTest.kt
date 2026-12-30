@@ -27,6 +27,7 @@ private fun memory(): SharedPreferences {
     return Proxy.newProxyInstance(preferences.classLoader, arrayOf(preferences)) { _, m, args ->
         when (m.name) {
             "getAll" -> data
+            "contains" -> data.containsKey(args[0])
             "edit" -> e
             else -> data[args[0]] ?: args[1]
         }
@@ -92,13 +93,13 @@ fun main() {
     check(!added.live && added.sent && added.todayAction == "Accepted by TikTok today")
     check(!added.inRecipientPicker && added.optLong("verifiedMine") == 0L)
     check(DeliveryOutcome.summary(listOf(DeliveryOutcome.ACCEPTED)) == "1 accepted by TikTok")
-    for (mode in listOf(SEND, LOW_BATTERY, RETRY, RESTORE)) {
-        check(prepareMode(mode, false, true) == 3)
-        check(prepareMode(mode, false, false) != 3)
-        check(prepareMode(mode, true, true) != 3)
+    for (mode in listOf(SEND, LOW_BATTERY, RETRY)) {
+        check(prepareMode(mode, false) == 2)
+        check(prepareMode(mode, true) != 3)
     }
-    check(prepareMode(READ, false, true) == 1)
-    println("Manual lookup, duplicate identities, non-streak receipts and fast-mode boundaries passed.")
+    check(prepareMode(RESTORE, false) == 3)
+    check(prepareMode(ACTIVITY, false) == 1)
+    println("Manual lookup, duplicate identities, non-streak receipts and send checks passed.")
     val today = midnight()
     check(parseTime("2026-12-10T17:38:00.1234567+08:00") == parseTime("2026-12-10T09:38:00Z"))
     check(parseTime("2026-12-10T17:38:00+08:00") != null)
@@ -147,25 +148,43 @@ fun main() {
             .put("checked", now()).put("completeDay", true)
             .put("verifiedMine", now()).put("theirs", if (id <= 6) now() else 0L)
     }
-    check(dailyProgress(streaks) == DailyProgress(12, 11, 12, 1, 0))
-    val allFresh = streaks.map { it.id }.toSet()
-    check(streaks.filter { it.needsActivityRead(allFresh, false) } == listOf(streaks.first()))
-    check(streaks.all { it.needsActivityRead(emptySet(), false) })
-    check(streaks.count { it.needsActivityRead(allFresh, true) } == 1)
+    check(dailyProgress(streaks) == DailyProgress(12, 11, 1))
+    val restoreOnly = friend("restorable", "", false).put("TikTokId", "13")
+        .put("days", 18).put("end", now() - 60).put("until", now() + 600)
+        .put("remaining", 1).put("mine", now())
+    check(!restoreOnly.inRecipientPicker && restoreOnly.needsChat(SEND, emptySet(), true))
+    check(!restoreOnly.needsChat(SEND, emptySet(), false))
+    val selected = setOf(streaks.last().id)
+    for (mode in listOf(READ, IMPORT, PULL)) {
+        check(streaks.none { it.needsChat(mode, emptySet(), true) || it.needsChat(mode, selected, true) })
+    }
+    check(dailyProgress(listOf(restoreOnly)) == DailyProgress(1, 0, 1))
+    check(streaks.none { it.needsChat(SEND, emptySet(), true) })
+    streaks.first().put("verifiedMine", 0)
+    check(streaks.none { it.needsChat(ACTIVITY, emptySet(), true) })
+    check(streaks.filter { it.needsChat(ACTIVITY, selected, true) } == listOf(streaks.last()))
+    val plain = friend("plain", "", false)
+    for (mode in listOf(SEND, LOW_BATTERY, RETRY)) {
+        check(streaks.filter { it.needsChat(mode, emptySet(), true) } == listOf(streaks.first()))
+        check(streaks.none { it.needsChat(mode, selected, true) })
+        check(plain.needsChat(mode, emptySet(), true))
+        check(!JSONObject(plain.toString()).put("mine", now()).needsChat(mode, emptySet(), true))
+    }
+    streaks.first().put("verifiedMine", now())
     check(streaks.first().todayLabel == "Sent")
+    check(!JSONObject(restoreOnly.toString()).put("mine", 0).put("restored", now()).needsChat(SEND, emptySet(), true))
     check(streaks.drop(1).all { it.todayLabel == null })
     check(JSONObject(streaks.first().toString()).put("IsEnabled", false).todayLabel == null)
     check(friend("new", "", false).put("restored", now()).todayLabel == "Restored")
-    check(streaks.drop(1).none { it.needsActivityRead(allFresh, false) })
-    println("12 refreshed friends, 11 active, 1 fading: exactly one bulk history read.")
+    println("12 refreshed friends, zero history reads. Only the fading chat needs a send check.")
     // After midnight only the restored chat is bright. The other eleven have no messages.
     val afterMidnight = streaks.mapIndexed { i, row ->
         JSONObject(row.toString()).put("active", if (i == 0) now() + 1800 else now() - 1)
             .put("verifiedMine", if (i == 0) now() else today - 1).put("theirs", 0)
     }
-    check(dailyProgress(afterMidnight) == DailyProgress(12, 1, 1, 11, 0))
+    check(dailyProgress(afterMidnight) == DailyProgress(12, 1, 11))
     afterMidnight[1].put("active", now() + 1800)
-    check(dailyProgress(afterMidnight) == DailyProgress(12, 2, 1, 10, 0))
+    check(dailyProgress(afterMidnight) == DailyProgress(12, 2, 10))
     streaks[6].put("completeDay", false)
     streaks[7].put("readIssue", "network")
     streaks[8].put("mine", now()).remove("verifiedMine")
@@ -173,17 +192,17 @@ fun main() {
     streaks[10].put("IsGroup", true)
     streaks[11].put("end", now() - 1)
     // Missing history for a bright flame should not be treated as a failed refresh.
-    check(dailyProgress(streaks) == DailyProgress(10, 9, 8, 1, 0))
+    check(dailyProgress(streaks) == DailyProgress(10, 9, 1))
     val grayChats = (1..5).map { n ->
         friend("test$n", "", false).put("days", 9).put("end", now() + 3600).put("active", now() - 1)
             .put("TikTokId", n.toString()).put("checked", now()).put("verifiedMine", now()).put("completeDay", n <= 3)
     }
     check(grayChats.all { it.live && !it.activeStreak })
-    check(dailyProgress(grayChats) == DailyProgress(5, 0, 5, 5, 2))
-    check(grayChats.filter { it.pendingActivity() }.map { it.peer } == listOf("4", "5"))
+    check(dailyProgress(grayChats) == DailyProgress(5, 0, 5))
+    check(grayChats.none { it.needsChat(SEND, emptySet(), true) })
     val partialRead = "ok|4|test4|${now()}|0|${now()}|9|1|4000000000|0|1||0".split('|')
     val fresh = "ok|4|test4|0|${now()}|${now()}|9|1|4000000000|0|1||1".split('|')
-    check(retryPartialRead(READ, grayChats[3], partialRead, midnight()))
+    check(!retryPartialRead(READ, grayChats[3], partialRead, midnight()))
     check(!retryPartialRead(READ, grayChats[4], partialRead, midnight()))
     for (mode in listOf(SEND, RESTORE, LOW_BATTERY, RETRY))
         check(!retryPartialRead(mode, grayChats[3], partialRead, midnight()))
@@ -193,14 +212,14 @@ fun main() {
     check(combineActivity(partialRead, listOf("membership")) == listOf("membership"))
     grayChats[3].put("theirs", now())
     grayChats[4].put("completeDay", true)
-    check(dailyProgress(grayChats) == DailyProgress(5, 0, 5, 5, 0))
+    check(dailyProgress(grayChats) == DailyProgress(5, 0, 5))
     println("Home counts every gray flame independently of messages and pending checks.")
     checkPublicProfiles()
     checkAddDuringRefresh()
     check(!isRunAlarm("evening") && !isRunAlarm("unknown"))
     check(isRunAlarm(SEND) && isRunAlarm(RETRY))
     check(readOnlyCheck(READ) && readOnlyCheck(IMPORT))
-    for (mode in listOf(READ, IMPORT)) {
+    for (mode in listOf(READ, IMPORT, PULL, ACTIVITY)) {
         check(retryPrivateRead(mode, false, "inbox"))
         check(retryPrivateRead(mode, false, "incomplete"))
         check(!retryPrivateRead(mode, true, "inbox"))
@@ -227,6 +246,11 @@ fun main() {
     val first = 100_000L
     p.edit().putLong("alarm_" + SEND, first).putLong("interval_hours", 1).apply()
     check(!p.claimAlarm(SEND, first))
+    p.initializeSchedule()
+    check(p.flag("is_scheduled"))
+    p.edit().putBoolean("is_scheduled", false).apply()
+    p.initializeSchedule()
+    check(!p.flag("is_scheduled"))
     p.edit().putBoolean("is_scheduled", true).apply()
     p.edit().putLong("alarm_evening", first).apply()
     check(!p.claimAlarm("evening", first))
@@ -360,8 +384,10 @@ fun main() {
     check(listOf(sample, yellow, gray, disabled, group).map { it.friendSection } == listOf(
         FriendSection.OTHER, FriendSection.ACTIVE, FriendSection.FADING, FriendSection.DISABLED, FriendSection.OTHER
     ))
-    check(listOf(disabled, group).none { it.needsActivityRead(emptySet(), false) })
-    check(listOf(disabled, group).all { it.needsActivityRead(emptySet(), true) })
+    for (item in listOf(disabled, group)) {
+        check(!item.needsChat(SEND, emptySet(), true))
+        check(item.needsChat(ACTIVITY, setOf(item.id), true))
+    }
     val paused = JSONObject(gray.toString()).put("IsEnabled", false).put("verifiedMine", now())
     check(paused.friendSection == FriendSection.DISABLED && !paused.inRecipientPicker && paused.todayAction != null)
     paused.put("active", now() + 120)

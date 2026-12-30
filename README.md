@@ -71,9 +71,11 @@ This fork uses `com.samuelnotfound.tiktokstreaksaver` on Android and iOS to avoi
 2. Go to **Friends** — the app can automatically pull in your current streaks
 3. Turn on the friends you want to keep
 4. Set your message (or enable randomized messages)
-5. Turn on scheduled runs in Settings
+5. Android schedules runs by default after login. Change the time or turn them off in Settings. On iPhone, follow **Daily automation** to set up a Shortcut.
 
-That’s it. The app will check who still needs a message and only send when necessary.
+**Send now** starts immediately. **All set for today** means every enabled friend is active, already messaged or restored, with no eligible auto-restore pending. A gray flame can still be waiting for a reply.
+
+Pull down on Home or Friends to refresh streaks. To check message and reply times for one chat, tap a friend and choose **Check activity**.
 
 ---
 
@@ -84,18 +86,15 @@ No website scraping. No hoping the page loaded correctly. Just direct API calls.
 ┌─────────────────────────────────────────────────────┐
 │  Start (alarm / shortcut / manual)                  │
 │        ↓                                            │
-│  Choose which friends to process                    │
+│  Refresh streaks and skip active flames             │
 │        ↓                                            │
-│  For each friend:                                   │
-│        ↓                                            │   
-│    Prepare the chat                                 │
-│    (resolve by permanent ID + read recent history)  │
+│  For gray flames and friends without a streak       │
 │        ↓                                            │
-│    Check if you already sent a message today        │
+│    Verify the friend and check today’s messages     │
 │        ↓                                            │
-│    (Optional) Try auto-restore if streak is faded   │
+│    Try auto-restore if eligible and enabled         │
 │        ↓                                            │
-│    Skip if already covered                          │
+│    Skip if restored or already messaged today       │
 │        ↓                                            │
 │    Send message via TikTok’s messaging API          │
 │        ↓                                            │
@@ -108,6 +107,8 @@ No website scraping. No hoping the page loaded correctly. Just direct API calls.
 
 ## ⚠️ Important Notes
 
+- A flame can stay active overnight. If it turns gray after a run, the app checks it on the next run.
+- If TikTok only loads part of a verified chat, the app may miss a message you sent in TikTok and send again.
 - Your friends still have to reply. The app only handles **your** side of the streak.
 - Automated messaging may violate TikTok’s Terms of Service. Use at your own risk.
 - Everything is stored locally. No data leaves your phone except to TikTok itself.

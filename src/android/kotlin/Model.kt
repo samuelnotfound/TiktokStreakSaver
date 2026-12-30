@@ -11,6 +11,8 @@ import org.json.*
 const val SEND = "daily"
 fun isRunAlarm(mode: String) = mode == SEND || mode == RETRY
 const val READ = "read"
+const val PULL = "pull"
+const val ACTIVITY = "activity"
 const val IMPORT = "import"
 const val RESTORE = "restore"
 const val RETRY = "retry"
@@ -25,16 +27,14 @@ object LoginZoom {
     fun viewport(pixels: Int, percent: Int) = (pixels * 100 + percent - 1) / percent
 }
 
-const val SKIP_HISTORY = "skip_message_history"
-
-fun prepareMode(mode: String, group: Boolean, skip: Boolean): Int = when {
-    skip && !group && mode in listOf(SEND, RETRY, LOW_BATTERY, RESTORE) -> 3
+fun prepareMode(mode: String, group: Boolean): Int = when {
+    mode == RESTORE && !group -> 3
     readOnlyCheck(mode) -> 1
     !group && mode in listOf(SEND, RETRY, LOW_BATTERY) -> 2
     else -> 0
 }
 
-fun readOnlyCheck(mode: String) = mode == READ || mode == IMPORT
+fun readOnlyCheck(mode: String) = mode in listOf(READ, IMPORT, PULL, ACTIVITY)
 
 fun retryPrivateRead(mode: String, group: Boolean, reason: String) =
     !group &&
@@ -74,6 +74,11 @@ fun Context.stamp(time: Long) =
             clock(time)
 
 fun SharedPreferences.number(k: String, d: Long = 0) = (all[k] as? Number)?.toLong() ?: d
+
+// Establish the default only for a signed-in installation. Never override an explicit opt-out.
+fun SharedPreferences.initializeSchedule() {
+    if (!contains("is_scheduled")) edit().putBoolean("is_scheduled", true).apply()
+}
 
 fun SharedPreferences.flag(k: String, d: Boolean = false) = getBoolean(k, d)
 
@@ -202,7 +207,7 @@ fun flameColor(days: Int, fading: Boolean): Int = when {
 fun isToday(value: Long, start: Long = midnight()) = value >= start && value < nextMidnight(start)
 
 val JSONObject.sent
-    get() = isToday(optLong("mine"))
+    get() = isToday(optLong("mine")) || isToday(optLong("verifiedMine")) || isToday(optLong("accepted"))
 val JSONObject.restoredToday
     get() = !group && isToday(optLong("restored"))
 val JSONObject.todayAction: String?
@@ -244,17 +249,14 @@ fun JSONObject.changeTarget(newHandle: String): Boolean {
 }
 
 
-data class DailyProgress(val streaks: Int, val active: Int, val sent: Int, val waiting: Int, val unverified: Int)
+data class DailyProgress(val streaks: Int, val active: Int, val waiting: Int)
 
-// A fresh active flame skips read-only history, never a send-time duplicate check.
-fun JSONObject.needsActivityRead(refreshed: Set<String>, targeted: Boolean): Boolean =
-    (targeted || enabled && !group) && !(id in refreshed && activeStreak)
-
-fun JSONObject.pendingActivity(start: Long = midnight(), tomorrow: Long = nextMidnight(start)): Boolean {
-    if (!enabled || !live || activeStreak) return false
-    val both = optLong("verifiedMine") in start until tomorrow && optLong("theirs") in start until tomorrow
-    return !both && (!optBoolean("completeDay") || optLong("checked") !in start until tomorrow ||
-        str("readIssue").isNotEmpty())
+// Refreshes never open chats. A single explicit activity request can also inspect a paused chat.
+fun JSONObject.needsChat(mode: String, ids: Set<String>, autoRestore: Boolean): Boolean {
+    if (mode == ACTIVITY) return ids.singleOrNull() == id
+    if (mode == RESTORE) return !group && ids.singleOrNull() == id
+    if (mode !in listOf(SEND, RETRY, LOW_BATTERY) || ids.isNotEmpty() && id !in ids) return false
+    return inRecipientPicker || (autoRestore && enabled && !restoredToday && restorable)
 }
 
 fun nextMidnight(start: Long): Long = Calendar.getInstance().apply {
@@ -310,8 +312,7 @@ fun retryPartialRead(mode: String, f: JSONObject, parts: List<String>, day: Long
         parts.size !in 11..14 || parts.getOrNull(12) == "1" || f.peer.isBlank() || f.peer != parts[1]) return false
     val tomorrow = nextMidnight(day)
     val mine = maxOf(f.optLong("verifiedMine"), parts[3].toLongOrNull() ?: 0)
-    val theirs = maxOf(f.optLong("theirs"), parts[4].toLongOrNull() ?: 0)
-    return mine !in day until tomorrow || theirs !in day until tomorrow
+    return mine !in day until tomorrow
 }
 
 fun combineActivity(first: List<String>, retry: List<String>): List<String> {
@@ -328,24 +329,16 @@ fun combineActivity(first: List<String>, retry: List<String>): List<String> {
 }
 
 fun dailyProgress(rows: List<JSONObject>): DailyProgress {
-    val start = midnight()
-    val tomorrow = nextMidnight(start)
-    val live = rows.filter { it.live }
-    val active = live.count { it.activeStreak }
-    return DailyProgress(
-        streaks = live.size,
-        active = active,
-        sent = live.count { it.optLong("verifiedMine") in start until tomorrow },
-        waiting = live.size - active,
-        unverified = live.count { it.pendingActivity(start, tomorrow) },
-    )
+    val streaks = rows.count { it.live || it.restorable }
+    val active = rows.count { it.activeStreak }
+    return DailyProgress(streaks, active, streaks - active)
 }
 
-// Hide yellow streaks from manual sends. Scheduled runs still check daily activity.
+// Re-evaluate this after fetching streaks, including on scheduled runs.
 val JSONObject.inRecipientPicker
-    get() = enabled && !group && !sent && !activeStreak
+    get() = enabled && !group && !sent && !restoredToday && !activeStreak
 val JSONObject.covered
-    get() = sent || group && isToday(optLong("last"))
+    get() = sent || restoredToday || group && isToday(optLong("last"))
 val JSONObject.restorable
     get() =
         !group &&
@@ -520,8 +513,13 @@ class Store(val prefs: SharedPreferences) {
             true
         }
 
+    fun candidates(): List<JSONObject> {
+        val auto = prefs.flag("auto_restore", true)
+        return friends().filter { it.needsChat(SEND, emptySet(), auto) }
+    }
+
     fun pickerIds(selected: Set<String>): Set<String> =
-        friends().filter { it.id in selected && it.inRecipientPicker }.map { it.id }.toSet()
+        candidates().filter { it.id in selected }.map { it.id }.toSet()
 
     fun lowBatteryTargets(day: Long): Set<String> {
         if (
@@ -534,7 +532,7 @@ class Store(val prefs: SharedPreferences) {
         )
             return emptySet()
         return friends()
-            .filter { it.enabled && !it.group && !it.sent && it.id.isNotBlank() }
+            .filter { it.enabled && !it.group && !it.restoredToday && !it.sent && it.id.isNotBlank() }
             .map { it.id }
             .toSet()
     }

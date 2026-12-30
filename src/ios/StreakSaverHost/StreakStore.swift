@@ -26,7 +26,6 @@ final class StreakStore: ObservableObject {
     @Published var accountName = AccountProfile.name
     @Published var displayName = AccountProfile.displayName
     @Published var checking = false
-    @Published var skipHistory = SharedSettings.shared.getBool("skip_message_history")
     var nextProfileCheck: [String: Date] = [:]
     @Published var foregroundCheck: String?
     @Published private(set) var pullStatus: String?
@@ -37,7 +36,7 @@ final class StreakStore: ObservableObject {
         guard signedIn, !pulling, loadingLabel == nil else { return }
         pullStatus = "Checking streaks…"
         defer { pullStatus = nil }
-        await checkActivity(refreshMessages: true, silent: true)
+        await checkActivity(.streaks, silent: true)
     }
 
     func checkStage(_ text: String) {
@@ -122,15 +121,8 @@ final class StreakStore: ObservableObject {
     @Published var progress = ""
     @Published var notice: String?
     @Published var stop = false
-    var sendWarning: String {
-        let warning = skipHistory
-            ? "The app will send without checking whether you’ve already messaged these friends in TikTok today."
-            : "Known sends are skipped. If only part of the chat loads, a message may be repeated."
-        return warning + (autoRestore ? " Eligible streaks may use a restore." : "")
-    }
     var enabled: [FriendConfig] { friends.filter(\.isEnabled) }
-    var due: [FriendConfig] { enabled.filter { !$0.sentToday } }
-    var pickerFriends: [FriendConfig] { friends.filter(\.inRecipientPicker) }
+    var pickerFriends: [FriendConfig] { friends.filter { $0.needsSendCheck(autoRestore: autoRestore) } }
 
     func saveFriends() {
         if !settings.saveFriends(friends) { notice = "Couldn’t save Friends on this device." }
@@ -138,7 +130,6 @@ final class StreakStore: ObservableObject {
     }
 
     func saveOptions() {
-        settings.setBool("skip_message_history", skipHistory)
         settings.setBool("auto_restore", autoRestore)
         settings.setString(SharedConstants.messageTextKey, message)
         settings.setBool(SharedConstants.randomizeMessagesKey, randomize)
@@ -160,46 +151,46 @@ final class StreakStore: ObservableObject {
         else { nextImport = .distantPast; importStatus = ""; unresolved = [] }
     }
 
-    func run(only: Set<String>? = nil, inspect: Bool = false, scheduled: Bool = false) async {
+    func run(only: Set<String>? = nil, scheduled: Bool = false) async {
         guard !running, !startingRun else { return }
-        if skipHistory && inspect {
-            await checkActivity(refreshMessages: true)
-            return
-        }
         startingRun = true
         defer { startingRun = false }
-        let manual = !scheduled && !inspect
-        let selected: Set<String>? = manual ? (only ?? Set(pickerFriends.map(\.id))) : nil
-        if inspect || scheduled { await importStreaks(force: inspect) }
-        else if let current = importTask { await current.value }
-        guard !running else { return }
-        var queue = selected.map { ids in pickerFriends.filter { ids.contains($0.id) } } ?? (inspect ? enabled : (scheduled && autoRestore ? enabled : due).filter { !$0.isGroup })
-        guard !queue.isEmpty else {
-            progress = "No messages due today."
-            return
-        }
         guard signedIn, let cookies = LoginSession.cookies else {
             signedIn = false
             notice = failureMessage("login")
             return
         }
-        if priority != SharedConstants.chatPriorityMixed {
-            let groups = priority == SharedConstants.chatPriorityGroupsFirst
-            queue.sort { $0.isGroup != $1.isGroup && $0.isGroup == groups }
-        }
+        // A fresh streak snapshot may narrow a manual selection, never expand it.
+        let selected: Set<String>? = scheduled ? nil : (only ?? Set(pickerFriends.map(\.id)))
+        let client = NativeSender(cookies: cookies)
+        if scheduled { await importStreaks(using: client) }
+        else if let current = importTask { await current.value }
+        guard !running, !Task.isCancelled, signedIn, LoginSession.cookies == cookies else { return }
         activityTask?.cancel()
         running = true
-        progress = "Checking conversations…"
+        progress = "Checking streaks…"
         stop = false
         defer { running = false; checkDayChange(); WidgetCenter.shared.reloadAllTimelines() }
         let start = Date()
-        let client = NativeSender(cookies: cookies)
-        var retryReader: NativeSender?
+        let pins = friends.filter { $0.isEnabled && !$0.isGroup && (selected?.contains($0.id) ?? true) }
+            .compactMap { $0.tikTokID }
+        let counts = await client.counts(pins)
+        guard !stop, !Task.isCancelled, signedIn, LoginSession.cookies == cookies else {
+            progress = "Run stopped"
+            return
+        }
+        updateCounts(counts)
+        let queue = friends.filter {
+            (selected?.contains($0.id) ?? true) && $0.needsSendCheck(autoRestore: autoRestore)
+        }
+        guard !queue.isEmpty else {
+            progress = ""
+            return
+        }
         var pool = settings.builtInMessages().shuffled()
         var results: [FriendMessageResult] = []
         var reminders: [String] = []
         var checked = 0
-        var failedChecks = 0
         for var f in queue {
             guard !stop, !Task.isCancelled, LoginSession.cookies == cookies else { break }
             progress = "\(checked + 1) of \(queue.count) · \(f.target)"
@@ -209,43 +200,35 @@ final class StreakStore: ObservableObject {
             var pending = false
             var status = "unconfirmed"
             do {
-                let readOnly = inspect
-                let allowPartial = !inspect && !f.isGroup
-                var match = await client.prepare(f, readOnly: readOnly, allowPartial: allowPartial, skipHistory: skipHistory)
-                if readOnly && f.retryActivity(after: match.status, peer: match.id, snapshot: match.activity) {
-                    guard !stop, !Task.isCancelled, LoginSession.cookies == cookies else { break }
-                    if retryReader == nil {
-                        let fresh = NativeSender(cookies: cookies)
-                        if let id = f.tikTokID { _ = await fresh.counts([id]) }
-                        retryReader = fresh
-                    }
-                    guard !stop, !Task.isCancelled, LoginSession.cookies == cookies else { break }
-                    if let retryReader {
-                        var lookup = f
-                        if let partial = match.activity { lookup.activity = partial }
-                        lookup.activity?.savedDM = nil
-                        let retry = await retryReader.prepare(lookup, readOnly: true)
-                        if match.status != "ok" || !["network", "unavailable", "partial", "incomplete", "inbox"].contains(retry.status) {
-                            match = retry
-                        }
-                    }
-                }
+                let restoringFirst = autoRestore && f.canRestore
+                var match = await client.prepare(f, for: restoringFirst ? .restore : .send)
                 guard !stop, !Task.isCancelled, LoginSession.cookies == cookies else { break }
                 status = match.status
                 if status == "ok" {
                     status = f.matchStatus(peer: match.id, name: match.name, friends: friends)
                 }
                 checked += 1
-                if status == "ok", !inspect, autoRestore, !f.isGroup, f.tikTokID == match.id,
+                var needsMessageCheck = restoringFirst
+                if status == "ok", autoRestore, !f.isGroup, f.restoredToday == nil, f.tikTokID == match.id,
                    let snapshot = match.activity, snapshot.restoreDeadline != nil, (snapshot.remaining ?? 0) > 0 {
                     progress = "Restoring streak with \(f.target)…"
-                    let outcome = await attemptRestore(f, snapshot: snapshot, client: client)
+                    let (outcome, restored) = await attemptRestore(f, snapshot: snapshot, client: client)
                     reminders.append("\(f.target) · \(outcome)")
                     progress = "\(f.target) · \(outcome)"
                     guard !stop, !Task.isCancelled, LoginSession.cookies == cookies,
                           let current = friends.first(where: { $0.id == f.id && $0.tikTokID == match.id }) else { break }
+                    if restored {
+                        let latest = await client.counts([match.id])
+                        guard signedIn, LoginSession.cookies == cookies else { break }
+                        updateCounts(latest)
+                        continue
+                    }
                     f = current
-                    match = await client.prepare(f, allowPartial: allowPartial, skipHistory: skipHistory)
+                    needsMessageCheck = true
+                }
+                if status == "ok", needsMessageCheck {
+                    guard f.inRecipientPicker else { continue }
+                    match = await client.prepare(f, for: .send)
                     guard !stop, !Task.isCancelled, LoginSession.cookies == cookies else { break }
                     status = match.status == "ok" ? f.matchStatus(peer: match.id, name: match.name, friends: friends) : match.status
                 }
@@ -271,17 +254,8 @@ final class StreakStore: ObservableObject {
                         friends[i] = f
                         saveFriends()
                     }
-                    if inspect || f.isGroup || snapshot.wroteToday || f.sentToday { continue }
+                    if !f.inRecipientPicker { continue }
                     if pending { status = "unconfirmed" }
-                }
-                if inspect {
-                    failedChecks += 1
-                    if status == "login" { signedIn = false; settings.setBool(SharedConstants.authRequiredKey, true) }
-                    let reason = activityFailure(status)
-                    readIssues[f.id] = reason
-                    reminders.append("\(f.target) · \(reason)")
-                    if status == "login" { break }
-                    continue
                 }
                 if status == "ok" {
                     if pool.isEmpty { pool = settings.builtInMessages().shuffled() }
@@ -328,17 +302,13 @@ final class StreakStore: ObservableObject {
                 break
             }
         }
-        if inspect {
-            progress = "Checked \(checked - failedChecks) of \(queue.count) chats."
-            return
-        }
         let count = results.filter(\.success).count
-        let success = count == results.count && checked == queue.count && !stop && failedChecks == 0
-        let checkSummary = failedChecks == 0 && checked == queue.count
+        let success = count == results.count && checked == queue.count && !stop
+        let checkSummary = checked == queue.count
             ? "Checked \(checked) " + (checked == 1 ? "chat" : "chats")
-            : "Checked \(checked - failedChecks) of \(queue.count) chats"
+            : "Checked \(checked) of \(queue.count) chats"
         progress = results.isEmpty ? checkSummary : DeliveryOutcome.summary(results.compactMap(\.outcome))
-        if !results.isEmpty && (checked < queue.count || failedChecks > 0) {
+        if !results.isEmpty && checked < queue.count {
             progress += " · " + checkSummary
         }
         if !results.isEmpty && results.allSatisfy({ $0.errorMessage == failureMessage("inbox") }) {

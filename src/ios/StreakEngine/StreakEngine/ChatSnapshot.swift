@@ -125,7 +125,7 @@ extension FriendConfig {
     func retryActivity(after status: String, peer: String = "", snapshot: ChatSnapshot? = nil) -> Bool {
         guard !isGroup else { return false }
         if status == "ok", let snapshot {
-            return tikTokID == peer && !peer.isEmpty && !snapshot.dayChecked && !snapshot.bothWroteToday
+            return tikTokID == peer && !peer.isEmpty && !snapshot.dayChecked && !snapshot.wroteToday
         }
         if status == "account" { return tikTokID != nil }
         return ["inbox", "unavailable", "network", "partial", "incomplete"].contains(status)
@@ -139,9 +139,20 @@ extension FriendConfig {
         (lastMessageSent.map { Calendar.current.isDateInToday($0) } ?? false) ||
             (isGroup && activity?.activeToday == true)
     }
-    // Hide yellow streaks from manual sends. Scheduled runs still check daily activity.
+    // Re-evaluated after fetching streaks for both manual and scheduled sends.
     var inRecipientPicker: Bool {
-        isEnabled && !isGroup && !sentToday && activity?.wroteToday != true && (!live || fading)
+        isEnabled && !isGroup && restoredToday == nil && !activeStreak &&
+            !sentToday && activity?.wroteToday != true && activity?.verifiedToday != true &&
+            activity?.accepted.map { Calendar.current.isDateInToday($0) } != true
+    }
+}
+
+enum RefreshScope: Equatable {
+    case automatic, streaks, importStreaks, activity(String)
+
+    var activityID: String? {
+        if case let .activity(id) = self { return id }
+        return nil
     }
 }
 
@@ -153,9 +164,14 @@ enum FriendSection: String, CaseIterable {
 }
 
 extension FriendConfig {
-    // A colored flame can skip a bulk history read only if TikTok just confirmed it.
-    func needsActivityRead(refreshed: Set<String>, targeted: Bool) -> Bool {
-        (targeted || (isEnabled && !isGroup)) && !(refreshed.contains(id) && activeStreak)
+    var restorable: Bool {
+        !isGroup && tikTokID != nil && activity?.restoreDeadline != nil && (activity?.remaining ?? 0) > 0
+    }
+
+    var canRestore: Bool { isEnabled && restoredToday == nil && restorable }
+
+    func needsSendCheck(autoRestore: Bool) -> Bool {
+        inRecipientPicker || (autoRestore && canRestore)
     }
 
     var friendSection: FriendSection {
@@ -168,26 +184,11 @@ extension FriendConfig {
 struct DailyProgress {
     let streaks: Int
     let active: Int
-    let sent: Int
     var waiting: Int { streaks - active }
-    let pending: [FriendConfig]
-    var unverified: Int { pending.count }
 
-    var pendingActivity: String? {
-        guard unverified > 0 else { return nil }
-        return unverified == 1 ? "1 chat hasn’t updated yet" : "\(unverified) chats haven’t updated yet"
-    }
-
-    init(_ friends: [FriendConfig], issues: [String: String] = [:]) {
-        let live = friends.filter(\.live)
-        streaks = live.count
-        active = live.filter { !$0.fading }.count
-        sent = live.filter { $0.activity?.verifiedToday == true }.count
-        pending = live.filter { friend in
-            guard friend.isEnabled, friend.fading, let a = friend.activity else { return false }
-            return !a.bothWroteToday &&
-                (issues[friend.id] != nil || !a.dayChecked)
-        }
+    init(_ friends: [FriendConfig]) {
+        streaks = friends.filter { $0.live || $0.restorable }.count
+        active = friends.filter(\.activeStreak).count
     }
 }
 

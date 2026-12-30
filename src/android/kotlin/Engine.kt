@@ -76,14 +76,14 @@ object Engine {
         foreground: Boolean = false,
         complete: (Run) -> Unit = {},
     ) {
-        if (Preview.enabled || (busy && mode in listOf(READ, IMPORT))) return
+        if (Preview.enabled || (busy && readOnlyCheck(mode))) return
         val app = ctx.applicationContext
         jobs.incrementAndGet()
         if (foreground) {
             stop = false
             foregroundMode = mode
         }
-        if (mode == READ || mode == IMPORT) {
+        if (readOnlyCheck(mode)) {
             refreshing = true
             refreshingAll = ids.isEmpty()
         }
@@ -97,11 +97,11 @@ object Engine {
                     Run("Couldn’t complete the check. See TikTok before retrying.", true)
                 }
             main.post {
-                if (mode == READ || mode == IMPORT) {
+                if (readOnlyCheck(mode)) {
                     refreshing = false
                     refreshingAll = false
                 }
-                if (foreground) foregroundMode = null
+                if (foreground && foregroundMode == mode) foregroundMode = null
                 jobs.decrementAndGet()
                 main.removeCallbacks(publish)
                 pendingUpdate.set(false)
@@ -121,8 +121,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
     val db = Store(ctx)
     val p = db.prefs
     val rows = db.friends()
-    val skipHistory = p.flag(SKIP_HISTORY)
-    val read = mode == READ || mode == IMPORT
+    val read = readOnlyCheck(mode)
     val results = mutableListOf<String>()
     private var restoreResult: String? = null
     var retry = false
@@ -149,7 +148,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
             var status = ""
             if (
                 ids.isEmpty() &&
-                    mode != RESTORE &&
+                    mode !in listOf(RESTORE, PULL, ACTIVITY) &&
                     (mode == IMPORT || now() >= p.number("next_import"))
             ) {
                 Engine.progress = "Finding streaks on TikTok…"
@@ -167,8 +166,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                 if (read) Engine.directoryReady(db)
             }
             // Import first so counts include new friends. Both calls share one Rust streak snapshot.
-            var refreshed = emptySet<String>()
-            if (read) {
+            if (mode != RESTORE) {
                 Engine.progress = "Checking streaks…"
                 Engine.showPartialResults()
                 val pins =
@@ -182,31 +180,17 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                     val fresh = Native.counts(ptr, pins.toByteArray())?.decodeToString()
                     if (!valid()) return Run("Session changed")
                     if (fresh?.startsWith("[") == true) {
-                        refreshed = db.applyCounts(rows, JSONArray(fresh))
+                        db.applyCounts(rows, JSONArray(fresh))
                         Engine.showPartialResults()
                     }
                 }
             }
-            if (skipHistory && read) return Run(status)
-            val queue =
-                rows.filter {
-                    (ids.isEmpty() || it.id in ids) &&
-                        (if (read) it.needsActivityRead(refreshed, ids.isNotEmpty())
-                         else !it.group && (it.enabled || mode == RESTORE)) &&
-                        (read ||
-                            mode == RESTORE ||
-                            !it.sent ||
-                            ids.isEmpty() && p.flag("auto_restore", true))
-                }
-            val ordered =
-                when (p.getString("chat_priority", "mixed")) {
-                    "groups_first" -> queue.sortedByDescending { it.group }
-                    "friends_first" -> queue.sortedBy { it.group }
-                    else -> queue
-                }
-            for ((index, f) in ordered.withIndex()) {
+            if (read && mode != ACTIVITY) return Run(status)
+            val autoRestore = p.flag("auto_restore", true)
+            val queue = rows.filter { it.needsChat(mode, ids, autoRestore) }
+            for ((index, f) in queue.withIndex()) {
                 if (!valid()) break
-                Engine.progress = if (read) "Checking messages · ${index+1} of ${queue.size}"
+                Engine.progress = if (read) "Checking activity…"
                                   else "Checking ${index+1} of ${queue.size}"
                 if (!read) Engine.showPartialResults()
                 // A failed chat is recorded separately. valid() still stops the run on sign-out or cancellation.
@@ -217,7 +201,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                 return Run(
                     if (Engine.stop) "Check stopped" else if (!valid()) "Session ended" else status
                 )
-            val summary = DeliveryOutcome.summary(outcomes)
+            val summary = if (queue.isEmpty()) "All set for today" else DeliveryOutcome.summary(outcomes)
             val label =
                 when {
                     Engine.stop -> "Stopped"
@@ -234,7 +218,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
 
     // Rust resumes incomplete pagination. Only read-only checks get another
     // independent inbox here, so a retry cannot resubmit a message.
-    private fun prepare(f: JSONObject): List<String>? {
+    private fun prepare(f: JSONObject, restoreCheck: Boolean): List<String>? {
         val day = midnight()
         fun lookup(handle: Long, saved: String) =
             Native.prepare(
@@ -243,7 +227,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                     f.peer.toByteArray(),
                     if (f.group) 1 else 0,
                     day,
-                    prepareMode(mode, f.group, skipHistory),
+                    prepareMode(if (restoreCheck) RESTORE else mode, f.group),
                     saved.toByteArray(),
                 )
                 ?.decodeToString()
@@ -338,7 +322,9 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
         val priorEnd = f.optLong("end")
         val marker = "hold_" + f.id
         for (pass in 0..1) {
-            val parts = prepare(f) ?: return failed("incomplete")
+            val restoreCheck = mode == RESTORE ||
+                (!read && pass == 0 && p.flag("auto_restore", true) && f.restorable)
+            val parts = prepare(f, restoreCheck) ?: return failed("incomplete")
             if (!valid()) return false
             if (parts[0] != "ok") return failed(parts[0])
             if (parts.size !in 11..14) return failed("incomplete")
@@ -368,7 +354,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
             f.recordRestore(restored, parts.getOrNull(12) == "1", activity[0])
             if (!f.group && parts.size >= 12 && parts[11].isNotEmpty()) f.put("SavedDm", parts[11])
             f.put("verifiedMine", maxOf(f.optLong("verifiedMine"), activity[0]))
-            if (!skipHistory) f.put("completeDay", parts.getOrNull(12) == "1")
+            if (!restoreCheck) f.put("completeDay", parts.getOrNull(12) == "1")
             for ((i, key) in
                 listOf("mine", "theirs", "last", "days", "active", "end", "until", "remaining")
                     .withIndex()) {
@@ -378,7 +364,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                 f.put(key, activity[i])
             }
             if (activity[3] <= 0) f.remove("remaining")
-            if (!skipHistory) {
+            if (!restoreCheck) {
                 f.remove("readIssue")
                 f.put("checked", now())
             }
@@ -390,7 +376,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
             if (
                 pass == 0 &&
                     (mode == RESTORE || p.flag("auto_restore", true)) &&
-                    f.restorable
+                    !f.restoredToday && f.restorable
             ) {
                 val key = "restore_" + f.peer
                 val end = f.optLong("end")
@@ -410,16 +396,25 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                         restoreResult = result
                         Engine.restoring(true, "Updating the streak and remaining restores for ${f.title}…")
                     }
-                    continue
+                    if (reply == "ok" && valid()) {
+                        // Rust has already refreshed the streak. Do not open history or send after a restore.
+                        val counts = Native.counts(ptr, f.peer.toByteArray())?.decodeToString()
+                        if (valid() && counts?.startsWith("[") == true) db.applyCounts(rows, JSONArray(counts))
+                        if (mode != RESTORE) outcomes.add(DeliveryOutcome.SKIPPED)
+                        return true
+                    }
+                    if (mode == RESTORE || !f.covered) continue
                 }
                 if (mode == RESTORE && p.number(key) >= end)
                     results.add(f.title + " · Already attempted. Check TikTok.")
             }
             if (mode == RESTORE) return true
-            if (f.covered) {
+            if (f.activeStreak || f.covered) {
                 outcomes.add(DeliveryOutcome.SKIPPED)
                 return true
             }
+            // Restore-only preparation cannot authorize a message. Check history on the next pass.
+            if (restoreCheck) continue
             if (
                 p.number(marker) >= midnight() ||
                     p.number(peerHold) >= midnight() ||
@@ -441,17 +436,16 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
             )
                 return failed("incomplete")
             val reply = Native.send(ptr, text.toByteArray())?.decodeToString() ?: "unconfirmed"
-            val accepted = reply == "accepted" && skipHistory
-            if (!accepted && reply != "ok") {
+            if (reply != "ok") {
                 if (reply == "rejected") p.edit().remove(marker).remove(peerHold).commit()
                 return failed(reply, submitted = true)
             }
             val confirmed = now()
-            f.put("mine", confirmed).put("last", confirmed).put(if (accepted) "accepted" else "verifiedMine", confirmed)
+            f.put("mine", confirmed).put("last", confirmed).put("verifiedMine", confirmed)
             db.saveCheck(rows)
             p.edit().remove(marker).remove(peerHold).commit()
-            results.add(f.title + if (accepted) " · Accepted by TikTok. History check skipped." else " · Confirmed")
-            outcomes.add(if (accepted) DeliveryOutcome.ACCEPTED else DeliveryOutcome.CONFIRMED)
+            results.add(f.title + " · Confirmed")
+            outcomes.add(DeliveryOutcome.CONFIRMED)
             return true
         }
         return true
