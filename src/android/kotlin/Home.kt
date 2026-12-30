@@ -13,12 +13,46 @@ fun MainActivity.home() {
     val streaks = label("", 21, fg, true)
     val active = label("", 21, fg, true)
     val waiting = label("", 21, fg, true)
+    val unknown = label("", 14, muted).apply {
+        minimumHeight = dp(44)
+        gravity = Gravity.CENTER_VERTICAL
+        setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, symbol(R.drawable.ic_chevron, muted, 16).drawable, null)
+        press {
+            val pending = store.friends().filter { it.pendingActivity() }
+            if (pending.isEmpty() || Engine.busy) return@press
+            val details = pending.joinToString("\n\n") { f ->
+                val flame = if (f.activeStreak) "Active" else "Fading"
+                val reason = f.str("readIssue").ifEmpty {
+                    if (isToday(f.optLong("verifiedMine"))) "Sent today. Reply history is incomplete."
+                    else "Today’s messages haven’t fully loaded."
+                }
+                "${f.listName} · $flame\n$reason"
+            }
+            alert().setTitle("Pending activity").setMessage(details)
+                .setNegativeButton("Close", null)
+                .setPositiveButton("Retry checks") { _, _ ->
+                    if (!Engine.busy && loggedIn()) {
+                        Engine.progress = "Checking conversations…"
+                        Engine.submit(this@home, READ, pending.map { it.id }.toSet(), foreground = true)
+                        showLoading()
+                        updateCheck?.invoke()
+                    }
+                }.show()
+        }
+    }
     val status = label("", 13, muted)
     fun updateProgress(rows: List<JSONObject>) {
         val progress = dailyProgress(rows)
         streaks.showValue(progress.streaks.toString())
         active.showValue(progress.active.toString())
         waiting.showValue(progress.waiting.toString())
+        unknown.showValue(
+            when {
+                p.flag(SKIP_HISTORY) || Engine.busy || progress.unverified == 0 -> ""
+                progress.unverified == 1 -> "1 chat hasn’t updated yet"
+                else -> "${progress.unverified} chats haven’t updated yet"
+            }
+        )
         status.showValue(if (Engine.refreshing || Engine.foregroundMode != null) "" else Engine.progress.lineSequence().first())
     }
     body.put(profileRow(true))
@@ -46,6 +80,7 @@ fun MainActivity.home() {
             },
             gap = 18,
         )
+        put(unknown, gap = 8)
         fun info(title: String, value: String, tap: (() -> Unit)? = null) {
             put(
                 box(true).apply {
@@ -58,18 +93,6 @@ fun MainActivity.home() {
                     }
                 }
             )
-        }
-        val totals = dailyProgress(contacts)
-        if (totals.streaks > 0) {
-            val confirmed = totals.sent.toString() + " confirmed"
-            if (totals.sent == totals.streaks) info("Sent today", confirmed)
-            else info("Check sent today", confirmed) {
-                if (ready() && loggedIn()) {
-                    Engine.progress = "Checking streaks…"
-                    Engine.submit(this@home, CHECK_SENT, foreground = true)
-                    showLoading()
-                }
-            }
         }
         val last = store.history().firstOrNull()?.runTime() ?: p.legacyTime("last_run")
         info("Last run", stamp(last)) { runResults() }
@@ -87,7 +110,7 @@ fun MainActivity.home() {
         body.button("Stop after this chat") { if (Engine.busy) Engine.stop = true else draw() }
     else if (enabledFriends.isEmpty()) body.button("Add a friend", true) { go(1) }
     else if (due.isEmpty()) {
-        body.put(label("No messages due right now", 16, muted, true).apply {
+        body.put(label("All set for today", 16, muted, true).apply {
             gravity = Gravity.CENTER
             pad(0, 12)
         }, gap = 8)
@@ -103,8 +126,9 @@ fun MainActivity.home() {
                 if (p.flag("auto_restore", true)) " Eligible streaks may use a restore." else ""
             confirm(
                 if (fromPicker) "Send to selected chats (${ids.size})?"
-                else "Check chats and send?",
-                "Active streaks and known sends are skipped. If TikTok only loads part of a chat, you may send a duplicate.$restore",
+                else if (p.flag(SKIP_HISTORY)) "Send now?" else "Check chats and send?",
+                if (p.flag(SKIP_HISTORY)) "The app will send without checking whether you’ve already messaged these friends in TikTok today.$restore"
+                else "Known sends are skipped. If TikTok only loads part of a chat, you may send a duplicate.$restore",
                 "Send now",
             ) {
                 val targets = store.pickerIds(ids)

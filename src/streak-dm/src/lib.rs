@@ -123,8 +123,8 @@ unsafe extern "C" fn streak_prepare(
         let (name, pin) = (input(name)?, input(pin)?);
         let read_only = mode == 1;
         let allow_partial = mode == 2 && group == 0;
-        let restore_only = mode == 3;
-        if !(0..=3).contains(&mode) || (restore_only && group != 0) {
+        let skip_history = mode == 3;
+        if !(0..=3).contains(&mode) || (skip_history && group != 0) {
             return Err("invalid");
         }
         s.rt.block_on(async {
@@ -160,7 +160,7 @@ unsafe extern "C" fn streak_prepare(
                     // The pinned numeric ID and current inbox membership verify the peer.
                     // Refresh cosmetic handle changes on import, outside the fast send path.
                     s.api
-                        .resolve_with_names(name, pin, group != 0, !restore_only)
+                        .resolve_with_names(name, pin, group != 0, !skip_history)
                         .await
                 }
                 .await;
@@ -177,8 +177,9 @@ unsafe extern "C" fn streak_prepare(
                     }
                     Err(err) => return Err(err),
                 };
-                if restore_only {
-                    // Restore requires current inbox membership and never authorizes a message.
+                if skip_history {
+                    // Resolve membership against the current signed-in inbox. Never use a cached
+                    // address or partial history fallback as permission to send in this mode.
                     let dm = s.api.saved_dm(&chat, &id).ok_or("account")?;
                     let activity = s.api.activity(&chat, &[]);
                     s.prepared = Some((chat, Vec::new(), true));
@@ -226,17 +227,17 @@ unsafe extern "C" fn streak_prepare(
 #[no_mangle]
 unsafe extern "C" fn streak_send(handle: *mut Session, message: *const c_char) -> *const c_char {
     call(handle, |s| {
-        let (chat, before, restore_only) = s.prepared.take().ok_or("missing")?;
-        if restore_only {
-            return Err("invalid");
-        }
+        let (chat, before, skip_history) = s.prepared.take().ok_or("missing")?;
         let text = input(message)?;
         s.rt.block_on(async {
-            timeout(Duration::from_secs(36), s.api.send(chat, before, text))
-                .await
-                .map_err(|_| "unconfirmed")?
+            timeout(
+                Duration::from_secs(36),
+                s.api.send(chat, before, text, skip_history),
+            )
+            .await
+            .map_err(|_| "unconfirmed")?
         })?;
-        Ok("ok".into())
+        Ok(if skip_history { "accepted" } else { "ok" }.into())
     })
 }
 

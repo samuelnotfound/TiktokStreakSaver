@@ -163,12 +163,24 @@ struct SettingsView: View {
                     Text("Groups first").tag(SharedConstants.chatPriorityGroupsFirst)
                 } label: { Label("Chat order", systemImage: "arrow.up.arrow.down") }
                 .settingsRow()
+                    .settingsRow()
+                VStack(alignment: .leading, spacing: 6) {
+                    Toggle(isOn: $store.skipHistory) { Label("Skip message history", systemImage: "bolt") }
+                    Text("By default, the app skips friends you’ve already messaged today. With this setting on, the app skips that check and sends the message anyway.")
+                        .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        .padding(.leading, 34)
+                }.settingsRow()
                 Toggle(isOn: $store.autoRestore) { Label("Auto-restore streaks", systemImage: "arrow.counterclockwise") }
                     .settingsRow()
             } header: { Text("Sending") } footer: {
                 Text("Auto-restore can use a limited TikTok restore for a friend during a send.")
             }
             .disabled(store.running)
+            .onChange(of: store.skipHistory) { _, enabled in
+                store.saveOptions()
+                if enabled { store.activityTask?.cancel() }
+                else { Task { await store.checkActivity(refreshMessages: true) } }
+            }
             .onChange(of: store.priority) { _, _ in store.saveOptions() }
             .onChange(of: store.autoRestore) { _, _ in store.saveOptions() }
             Section("About") {

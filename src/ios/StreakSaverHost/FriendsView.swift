@@ -133,7 +133,7 @@ struct FriendsView: View {
                     Button("Add friend", systemImage: "person.badge.plus") { editing = FriendConfig(group: false) }
                     Button("Add group", systemImage: "person.2") { editing = FriendConfig(group: true) }
                     Button("Import from TikTok", systemImage: "arrow.down.circle") {
-                        Task { await store.checkActivity(.importStreaks) }
+                        Task { await store.checkActivity(force: true) }
                     }.disabled(store.importing || store.checking)
                     if !store.importStatus.isEmpty || !store.unresolved.isEmpty {
                         Button("Review missing streaks", systemImage: "info.circle") { reviewImport = true }
@@ -166,13 +166,21 @@ private struct EditFriend: View {
     @Environment(\.dismiss) private var dismiss
     @State var friend: FriendConfig
     @State private var restoring = false
-    @State private var requestedActivity = false
     @State private var readingActivity = false
     @State private var lookingUp = false
     @State private var lookupError: String?
     @State private var canSaveWithoutProfile = false
     @State private var restoreResult: String?
     private var saved: FriendConfig? { store.friends.first { $0.id == friend.id } }
+    private func onDemand(_ value: FriendConfig) -> Bool {
+        !store.skipHistory && !value.activeStreak && (!value.isEnabled || value.isGroup)
+    }
+    private func hasActivity(_ value: FriendConfig) -> Bool {
+        if value.restoredToday != nil { return true }
+        guard !value.activeStreak else { return false }
+        return onDemand(value) || value.lastOutgoing != nil || value.activity?.restoreDeadline != nil ||
+            (!store.skipHistory && (!value.detailStatus.isEmpty || store.readIssues[value.id] != nil))
+    }
     private var addingFriend: Bool { !friend.isGroup && saved == nil }
     private var name: String {
         friend.username.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -223,7 +231,7 @@ private struct EditFriend: View {
         store.saveFriends()
         dismiss()
         if adding {
-            await store.checkActivity(.streaks, silent: true)
+            await store.checkActivity(refreshMessages: true, only: [value.id], silent: true)
         }
     }
 
@@ -252,9 +260,9 @@ private struct EditFriend: View {
                 if lookingUp {
                     HStack(spacing: 10) { ProgressView(); Text("Looking up @\(name)…") }
                 }
-                if let saved {
+                if let saved, hasActivity(saved) {
                     Section("Activity") {
-                        let showHistory = !saved.activeStreak || requestedActivity
+                        let showHistory = !store.skipHistory && !saved.activeStreak
                         let issue = showHistory ? store.readIssues[saved.id] : nil
                         let status = showHistory ? saved.detailStatus : ""
                         if showHistory, let reply = saved.replyToday {
@@ -265,18 +273,19 @@ private struct EditFriend: View {
                         if let date = saved.restoredToday {
                             LabeledContent("Streak restored", value: date.activityTime)
                         }
-                        if showHistory, let last = saved.lastOutgoing {
+                        if !saved.activeStreak, let last = saved.lastOutgoing {
                             LabeledContent("Last from you", value: last.activityTime)
                         }
                         if let issue { Text(issue).font(.footnote).foregroundStyle(.secondary) }
-                        Button(readingActivity ? "Checking activity…" : "Check activity") {
-                            readingActivity = true
-                            requestedActivity = true
-                            Task {
-                                defer { readingActivity = false }
-                                await store.checkActivity(.activity(saved.id), silent: true)
-                            }
-                        }.disabled(readingActivity || store.checking || store.running || store.importing)
+                        if onDemand(saved) {
+                            Button(readingActivity ? "Checking activity…" : "Refresh activity") {
+                                readingActivity = true
+                                Task {
+                                    defer { readingActivity = false }
+                                    await store.checkActivity(refreshMessages: true, only: [saved.id], silent: true)
+                                }
+                            }.disabled(readingActivity || store.checking || store.running || store.importing)
+                        }
                         if !saved.isGroup, saved.activity?.restoreDeadline != nil,
                            (saved.activity?.remaining ?? 0) > 0, saved.tikTokID != nil {
                             Button("Restore streak") { restoring = true }

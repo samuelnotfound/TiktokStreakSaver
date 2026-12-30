@@ -7,8 +7,8 @@ const char *streak_directory(StreakSession *session);
 // Profile uses the exact public handle, with optional inbox resolution if unavailable.
 const char *streak_profile(StreakSession *session, const char *name, int32_t fallback);
 // mode: 0 strict, 1 read-only, 2 private send with possibly incomplete daily history,
-// 3 restore only, using current membership without history. A restore cannot authorize a send.
-// Successful sends require readback and return "ok".
+// 3 private send using fresh inbox membership and a server receipt without reading history.
+// A successful mode 3 send returns "accepted". Other sends require readback and return "ok".
 // saved_dm is empty until an inbox lookup verifies membership. The optional
 // 12th field is a login-bound conversation reference. Field 13 indicates
 // whether history covered today's activity or confirmed both sides. Field 14 is an optional restore timestamp.

@@ -183,15 +183,11 @@ var progressFriends = (1...12).map { n -> FriendConfig in
 let daily = DailyProgress(progressFriends)
 precondition(daily.streaks == 12 && daily.sent == 12 && daily.waiting == 0 && daily.unverified == 0)
 precondition(daily.active == 12)
-for scope in [RefreshScope.automatic, .importStreaks, .streaks] {
-    precondition(scope.activityID == nil)
-}
-precondition(choices.filter { RefreshScope.sentToday.needsHistory($0) }.map(\.id) == [yellow.id, gray.id])
-precondition(!progressFriends.contains { RefreshScope.sentToday.needsHistory($0) })
-precondition(!choices.contains { RefreshScope.streaks.needsHistory($0) })
-let explicitActivity = RefreshScope.activity(progressFriends[0].id)
-precondition(progressFriends.filter { $0.id == explicitActivity.activityID }.count == 1)
-precondition(choices.filter { $0.needsSendCheck(autoRestore: true) }.map(\.id) == [plain.id, gray.id])
+let allFresh = Set(progressFriends.map(\.id))
+precondition(progressFriends.allSatisfy { !$0.needsActivityRead(refreshed: allFresh, targeted: false) })
+precondition(progressFriends.allSatisfy { $0.needsActivityRead(refreshed: [], targeted: false) })
+precondition(choices.allSatisfy { $0.needsActivityRead(refreshed: [], targeted: true) })
+precondition(progressFriends.allSatisfy { !$0.needsActivityRead(refreshed: allFresh, targeted: true) })
 precondition(progressFriends.allSatisfy { $0.todayLabel == nil })
 var statusRow = choices[2]
 statusRow.activity?.verifiedMine = Date()
@@ -202,17 +198,12 @@ statusRow.activity?.verifiedMine = nil
 precondition(statusRow.todayLabel == "Restored")
 statusRow.isEnabled = false
 precondition(statusRow.todayLabel == nil)
-var restoreOnly = sent
-restoreOnly.tikTokID = "13"
-restoreOnly.activity = ChatSnapshot(["ok", "13", "avery", "0", "0", "0", "18", "1", "2", "4000000000", "1"])
-precondition(restoreOnly.canRestore && !restoreOnly.inRecipientPicker)
-precondition(restoreOnly.needsSendCheck(autoRestore: true) && !restoreOnly.needsSendCheck(autoRestore: false))
+precondition(!disabled.needsActivityRead(refreshed: [], targeted: false))
+precondition(!FriendConfig(group: true).needsActivityRead(refreshed: [], targeted: false))
 var oneFading = progressFriends
 oneFading[0].activity = choices[2].activity
-precondition(oneFading.filter { $0.needsSendCheck(autoRestore: true) }.map(\.id) == [oneFading[0].id])
-oneFading[0].activity?.mine = Date()
-precondition(!oneFading[0].needsSendCheck(autoRestore: true))
-print("12 refreshed friends, zero history reads. Only a fading friend without an outgoing message needs a send check.")
+precondition(oneFading.filter { $0.needsActivityRead(refreshed: allFresh, targeted: false) }.map(\.id) == [oneFading[0].id])
+print("12 refreshed friends, 11 active, 1 fading: exactly one bulk history read.")
 // The restored friend still owes a reply. Home only counts the eleven gray flames.
 var afterMidnight = progressFriends
 afterMidnight[0].activity = progressFriends[6].activity

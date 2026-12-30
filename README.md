@@ -73,7 +73,7 @@ This fork uses `com.samuelnotfound.tiktokstreaksaver` on Android and iOS to avoi
 4. Set your message (or enable randomized messages)
 5. Turn on scheduled runs in Settings
 
-Pull down on Home or Friends to refresh streaks. Tap **Check sent today** on Home to verify outgoing messages across your streaks, including active ones. This check never sends anything. To check message and reply times for one chat, tap a friend and choose **Check activity**.
+That’s it. The app will check who still needs a message and only send when necessary.
 
 ---
 
@@ -84,15 +84,18 @@ No website scraping. No hoping the page loaded correctly. Just direct API calls.
 ┌─────────────────────────────────────────────────────┐
 │  Start (alarm / shortcut / manual)                  │
 │        ↓                                            │
-│  Refresh streaks and skip active flames             │
+│  Choose which friends to process                    │
 │        ↓                                            │
-│  For gray flames and friends without a streak       │
+│  For each friend:                                   │
+│        ↓                                            │   
+│    Prepare the chat                                 │
+│    (resolve by permanent ID + read recent history)  │
 │        ↓                                            │
-│    Verify the friend and check today’s messages     │
+│    Check if you already sent a message today        │
 │        ↓                                            │
-│    Try auto-restore if eligible and enabled         │
+│    (Optional) Try auto-restore if streak is faded   │
 │        ↓                                            │
-│    Skip if restored or already messaged today       │
+│    Skip if already covered                          │
 │        ↓                                            │
 │    Send message via TikTok’s messaging API          │
 │        ↓                                            │
@@ -105,8 +108,6 @@ No website scraping. No hoping the page loaded correctly. Just direct API calls.
 
 ## ⚠️ Important Notes
 
-- A flame can stay active overnight. If it turns gray after a run, the app checks it on the next run.
-- If TikTok only loads part of a verified chat, the app may miss a message you sent in TikTok and send again.
 - Your friends still have to reply. The app only handles **your** side of the streak.
 - Automated messaging may violate TikTok’s Terms of Service. Use at your own risk.
 - Everything is stored locally. No data leaves your phone except to TikTok itself.

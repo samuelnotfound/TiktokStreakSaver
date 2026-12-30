@@ -11,9 +11,6 @@ import org.json.*
 const val SEND = "daily"
 fun isRunAlarm(mode: String) = mode == SEND || mode == RETRY
 const val READ = "read"
-const val PULL = "pull"
-const val CHECK_SENT = "check_sent"
-const val ACTIVITY = "activity"
 const val IMPORT = "import"
 const val RESTORE = "restore"
 const val RETRY = "retry"
@@ -28,14 +25,16 @@ object LoginZoom {
     fun viewport(pixels: Int, percent: Int) = (pixels * 100 + percent - 1) / percent
 }
 
-fun prepareMode(mode: String, group: Boolean): Int = when {
-    mode == RESTORE && !group -> 3
+const val SKIP_HISTORY = "skip_message_history"
+
+fun prepareMode(mode: String, group: Boolean, skip: Boolean): Int = when {
+    skip && !group && mode in listOf(SEND, RETRY, LOW_BATTERY, RESTORE) -> 3
     readOnlyCheck(mode) -> 1
     !group && mode in listOf(SEND, RETRY, LOW_BATTERY) -> 2
     else -> 0
 }
 
-fun readOnlyCheck(mode: String) = mode in listOf(READ, IMPORT, PULL, ACTIVITY, CHECK_SENT)
+fun readOnlyCheck(mode: String) = mode == READ || mode == IMPORT
 
 fun retryPrivateRead(mode: String, group: Boolean, reason: String) =
     !group &&
@@ -247,14 +246,9 @@ fun JSONObject.changeTarget(newHandle: String): Boolean {
 
 data class DailyProgress(val streaks: Int, val active: Int, val sent: Int, val waiting: Int, val unverified: Int)
 
-// Refreshes never open chats. A single explicit activity request can also inspect a paused chat.
-fun JSONObject.needsChat(mode: String, ids: Set<String>, autoRestore: Boolean): Boolean {
-    if (mode == CHECK_SENT) return live && !isToday(optLong("verifiedMine"))
-    if (mode == ACTIVITY) return ids.singleOrNull() == id
-    if (mode == RESTORE) return !group && ids.singleOrNull() == id
-    if (mode !in listOf(SEND, RETRY, LOW_BATTERY) || ids.isNotEmpty() && id !in ids) return false
-    return inRecipientPicker || (autoRestore && enabled && restorable)
-}
+// A fresh active flame skips read-only history, never a send-time duplicate check.
+fun JSONObject.needsActivityRead(refreshed: Set<String>, targeted: Boolean): Boolean =
+    (targeted || enabled && !group) && !(id in refreshed && activeStreak)
 
 fun JSONObject.pendingActivity(start: Long = midnight(), tomorrow: Long = nextMidnight(start)): Boolean {
     if (!enabled || !live || activeStreak) return false
@@ -347,7 +341,7 @@ fun dailyProgress(rows: List<JSONObject>): DailyProgress {
     )
 }
 
-// Re-evaluate this after fetching streaks, including on scheduled runs.
+// Hide yellow streaks from manual sends. Scheduled runs still check daily activity.
 val JSONObject.inRecipientPicker
     get() = enabled && !group && !sent && !activeStreak
 val JSONObject.covered

@@ -1152,7 +1152,13 @@ impl Inbox {
         }
     }
 
-    pub async fn send(&mut self, c: Chat, before: Vec<MessageBody>, text: &str) -> Result<()> {
+    pub async fn send(
+        &mut self,
+        c: Chat,
+        before: Vec<MessageBody>,
+        text: &str,
+        skip_history: bool,
+    ) -> Result<()> {
         if text.trim().is_empty() {
             return Err("empty");
         }
@@ -1194,6 +1200,9 @@ impl Inbox {
             .send_message_body
             .ok_or(UNCERTAIN)?;
         let id = receipt(&ack, &uuid, &before)?;
+        if skip_history {
+            return Ok(());
+        }
         for delay in [500, 1200, 2400] {
             tokio::time::sleep(Duration::from_millis(delay)).await;
             if let Ok(page) = self.read_messages(&c, 20).await {
@@ -2251,23 +2260,26 @@ mod tests {
     }
 
     #[test]
-    fn restore_checks_membership_without_history_and_cannot_send() {
+    fn no_history_mode_checks_membership_and_returns_only_the_receipt() {
         let mut s = dm_session();
         s.api
             .replies
             .get_mut()
             .unwrap()
             .push_back((INIT, Ok(batch(0, vec![target_dm()], vec![]))));
+        mock_delivery(&mut s.api);
         let prepared = prepare_dm(&mut s, 3, &learn_dm());
         assert!(prepared.starts_with("ok|22|friend|0|0|0|"), "{prepared}");
         let out = unsafe { crate::streak_send(&mut s, c"test".as_ptr()) };
         assert!(!out.is_null());
         assert_eq!(
             unsafe { std::ffi::CStr::from_ptr(out) }.to_str().unwrap(),
-            "invalid"
+            "accepted"
         );
-        assert!(s.prepared.is_none() && s.api.attempted.is_empty());
-        assert!(s.api.replies.get_mut().unwrap().is_empty());
+        assert!(s.prepared.is_none());
+        let queue = s.api.replies.get_mut().unwrap();
+        assert_eq!(queue.len(), 1);
+        assert_eq!(queue[0].0, HISTORY);
         let mut denied = dm_session();
         let mut other = target_dm();
         other.is_participant = false;
@@ -2282,15 +2294,14 @@ mod tests {
     }
 
     #[test]
-    fn checked_send_never_retries_a_lost_receipt() {
+    fn no_history_mode_never_retries_a_lost_receipt() {
         let mut s = dm_session();
         s.api.handles.clear();
         s.api.replies.get_mut().unwrap().extend([
             (INIT, Ok(batch(0, vec![target_dm()], vec![]))),
-            (HISTORY, Ok(dm_page(vec![reply()]))),
             ("v1/message/send", Err("network")),
         ]);
-        assert!(prepare_dm(&mut s, 2, "").starts_with("ok|22|friend|"));
+        assert!(prepare_dm(&mut s, 3, "").starts_with("ok|22|friend|"));
         for expected in ["unconfirmed", "missing"] {
             let result = unsafe { crate::streak_send(&mut s, c"test".as_ptr()) };
             assert!(!result.is_null());
@@ -2335,10 +2346,10 @@ mod tests {
         mock_delivery(&mut api);
         let (chat, before) = run(api.recover_friend("friend", "22", "inbox", 100)).unwrap();
         assert_eq!(
-            run(api.send(chat.clone(), before.clone(), "test")),
+            run(api.send(chat.clone(), before.clone(), "test", false)),
             Ok(())
         );
-        assert_eq!(run(api.send(chat, before, "test")), Err("duplicate"));
+        assert_eq!(run(api.send(chat, before, "test", false)), Err("duplicate"));
         assert!(api.replies.lock().unwrap().is_empty());
     }
 
