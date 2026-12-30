@@ -135,9 +135,6 @@ class LoginActivity : Surface() {
                         pad(2, 5)
                         put(loginAction("Cancel") { finish() }, 1f)
                         put(zoomControls())
-                        put(loginAction("QR code") {
-                            web.loadUrl("https://www.tiktok.com/login/qrcode")
-                        }, 1f)
                         put(
                             loginAction("Done") {
                                 if (!completeLogin())

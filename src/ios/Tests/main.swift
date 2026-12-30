@@ -183,6 +183,27 @@ var progressFriends = (1...12).map { n -> FriendConfig in
 let daily = DailyProgress(progressFriends)
 precondition(daily.streaks == 12 && daily.sent == 12 && daily.waiting == 0 && daily.unverified == 0)
 precondition(daily.active == 12)
+let allFresh = Set(progressFriends.map(\.id))
+precondition(progressFriends.allSatisfy { !$0.needsActivityRead(refreshed: allFresh, targeted: false) })
+precondition(progressFriends.allSatisfy { $0.needsActivityRead(refreshed: [], targeted: false) })
+precondition(choices.allSatisfy { $0.needsActivityRead(refreshed: [], targeted: true) })
+precondition(progressFriends.allSatisfy { !$0.needsActivityRead(refreshed: allFresh, targeted: true) })
+precondition(progressFriends.allSatisfy { $0.todayLabel == nil })
+var statusRow = choices[2]
+statusRow.activity?.verifiedMine = Date()
+precondition(statusRow.todayLabel == "Sent")
+statusRow.activity?.restored = Date()
+precondition(statusRow.todayLabel == "Sent · Restored")
+statusRow.activity?.verifiedMine = nil
+precondition(statusRow.todayLabel == "Restored")
+statusRow.isEnabled = false
+precondition(statusRow.todayLabel == nil)
+precondition(!disabled.needsActivityRead(refreshed: [], targeted: false))
+precondition(!FriendConfig(group: true).needsActivityRead(refreshed: [], targeted: false))
+var oneFading = progressFriends
+oneFading[0].activity = choices[2].activity
+precondition(oneFading.filter { $0.needsActivityRead(refreshed: allFresh, targeted: false) }.map(\.id) == [oneFading[0].id])
+print("12 refreshed friends, 11 active, 1 fading: exactly one bulk history read.")
 // The restored friend still owes a reply. Home only counts the eleven gray flames.
 var afterMidnight = progressFriends
 afterMidnight[0].activity = progressFriends[6].activity
@@ -201,9 +222,8 @@ progressFriends[9].activity?.verifiedMine = .distantPast
 progressFriends[10].isGroup = true
 progressFriends[11].activity = nil
 let partialDay = DailyProgress(progressFriends, issues: [progressFriends[7].id: "network"])
-precondition(partialDay.streaks == 10 && partialDay.active == 10 && partialDay.sent == 8 && partialDay.waiting == 0 && partialDay.unverified == 2)
-precondition(partialDay.pendingActivity == "2 chats haven’t updated yet" && daily.pendingActivity == nil)
-precondition(partialDay.pending.map(\.id) == [progressFriends[6].id, progressFriends[7].id])
+precondition(partialDay.streaks == 10 && partialDay.active == 10 && partialDay.sent == 8 && partialDay.waiting == 0 && partialDay.unverified == 0)
+precondition(partialDay.pendingActivity == nil && daily.pendingActivity == nil)
 var activityFriend = FriendConfig(group: false)
 activityFriend.activity = ChatSnapshot(answered)
 activityFriend.lastMessageSent = .distantPast
@@ -256,7 +276,9 @@ let oldName = saved[0].username
 saved[0].activity = waiting
 let changed = StreakDirectory.Entry(id: "12", username: "", name: "", remaining: 1,
     avatar: nil, reason: nil, days: 44, active: 3_999_000_000, end: 4_000_000_000, until: 4_000_003_600)
-StreakDirectory.refreshCounts([changed], in: &saved)
+let refreshedIDs = StreakDirectory.refreshCounts([changed], in: &saved)
+precondition(refreshedIDs == [saved[0].id])
+precondition(StreakDirectory.refreshCounts([changed, changed], in: &saved).isEmpty)
 precondition(saved[0].activity?.days == 44 && saved[0].username == oldName)
 precondition(saved[0].activity?.mine == waiting.mine && saved[1].activity?.days == 18)
 print("Saved streaks refresh independently of profile and inbox lookups.")

@@ -34,13 +34,6 @@ fun MainActivity.settings() {
                 }
                 .show()
         }
-        option(
-            "Continue after a failed chat",
-            p.flag("skip_unreachable_users", true),
-            icon = R.drawable.ic_skip,
-        ) {
-            p.edit().putBoolean("skip_unreachable_users", it).apply()
-        }
         option("Skip message history", p.flag(SKIP_HISTORY), icon = R.drawable.ic_send) { on ->
             p.edit().putBoolean(SKIP_HISTORY, on).apply()
             Schedule.arm(this@settings)

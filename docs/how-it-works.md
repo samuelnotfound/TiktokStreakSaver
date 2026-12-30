@@ -26,7 +26,7 @@ Streak Saver uses two independent sources of information. TikTok’s **streak re
 
 ## Sign-in and storage
 
-TikTok handles login in an [Android WebView](../src/android/kotlin/LoginActivity.kt) or [iPhone WKWebView](../src/ios/StreakSaverHost/SettingsView.swift). The phone checks for a usable session cookie, closes the sign-in screen and begins a refresh. An existing iPhone session can satisfy the check as soon as the browser opens. A cookie can still expire or be revoked later. When TikTok rejects the session, the app can ask you to sign in again. Android starts on TikTok’s login menu. The **QR code** button opens TikTok’s own QR sign-in page in the same browser.
+TikTok handles login in an [Android WebView](../src/android/kotlin/LoginActivity.kt) or [iPhone WKWebView](../src/ios/StreakSaverHost/SettingsView.swift). The phone checks for a usable session cookie, closes the sign-in screen and begins a refresh. An existing iPhone session can satisfy the check as soon as the browser opens. A cookie can still expire or be revoked later. When TikTok rejects the session, the app can ask you to sign in again. Android opens TikTok’s login menu and shows the sign-in methods TikTok offers.
 
 | Destination | Data sent | Purpose |
 | --- | --- | --- |
@@ -45,6 +45,10 @@ Each saved friend has a local row ID, a username and, when verified, a numeric T
 ### Refreshing an existing friend
 
 First, [the directory client](../src/streak-dm/src/directory.rs) compares the saved numeric IDs with the participants in TikTok’s private streak records. A saved ID must match a single valid record to update its count this way. This works even when profile lookup fails or the inbox stops loading. Missing or ambiguous records leave the previous count in place. This step cannot add a friend or authorize a send.
+
+When TikTok confirms that a streak is active, refreshing Home or Friends skips that chat’s message history. A refresh with 11 active streaks and one fading streak can therefore check just one conversation. A cached flame alone cannot skip a check. If TikTok leaves a friend out of the batch, the app still tries that conversation. Groups and disabled chats can be checked individually in **Friends → Refresh activity** when history is enabled and the streak is not active.
+
+Scheduled sends still check for messages you sent today, including for active streaks, unless you enabled **Skip message history**. A failure in one chat does not stop the remaining chats. Signing out or losing the session stops the run.
 
 ### Importing new streaks
 
@@ -150,7 +154,9 @@ The [Android engine](../src/android/kotlin/Engine.kt) and [iPhone store](../src/
 
 **Home** counts each live private streak once. **Active** counts bright flames. **Waiting** counts gray flames, including friends you haven’t messaged today. With 12 streaks and 1 bright flame, 11 are waiting. When TikTok confirms a flame is bright again, it moves from **Waiting** to **Active**.
 
-In **Friends**, a green check beside a friend’s name means the app found an outgoing message, received a valid send receipt or confirmed a restore since local midnight. Tap the friend to see the time of each action. Outgoing messages include those sent in TikTok. A restore earns a check when TikTok confirms it in Streak Saver or when the chat includes a recognized restore notice. Other languages or notice formats may be missed. Restoring alone does not count as sending a message. Reply times come from chat history. A failed or partial check can leave a chat unverified without erasing a confirmed send. **Last run** shows the results of a single run. Both apps retain up to 50 run records. Pending markers are local to each installation, so two phones cannot coordinate simultaneous runs.
+In **Friends**, active streaks show the flame, day count and any remaining restores. They omit message times and daily status labels. For other enabled friends, **Sent** means the app saw an outgoing message or received a send receipt today. **Restored** means TikTok confirmed a restore or the app recognized a restore notice. A restore alone does not count as a sent message. A yellow warning marks a disabled chat.
+
+**Last run** shows the results of a single run. Both apps retain up to 50 run records. Pending markers are local to each installation, so two phones cannot coordinate simultaneous runs.
 
 ## Restoring a streak
 

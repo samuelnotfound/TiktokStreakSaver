@@ -79,6 +79,14 @@ extension FriendConfig {
         }
         return restoredToday == nil ? nil : "Streak restored today"
     }
+    var activeStreak: Bool { live && !fading }
+    var todayLabel: String? {
+        guard !isGroup, isEnabled, !activeStreak else { return nil }
+        let accepted = activity?.accepted.map { Calendar.current.isDateInToday($0) } ?? false
+        let sent = activity?.verifiedToday == true || accepted
+        if restoredToday != nil { return sent ? "Sent · Restored" : "Restored" }
+        return sent ? "Sent" : nil
+    }
     mutating func applyActivity(_ snapshot: ChatSnapshot) {
         if snapshot.wroteToday { lastMessageSent = snapshot.mine }
         else if snapshot.dayChecked, let event = snapshot.restored,
@@ -145,6 +153,11 @@ enum FriendSection: String, CaseIterable {
 }
 
 extension FriendConfig {
+    // A colored flame can skip a bulk history read only if TikTok just confirmed it.
+    func needsActivityRead(refreshed: Set<String>, targeted: Bool) -> Bool {
+        (targeted || (isEnabled && !isGroup)) && !(refreshed.contains(id) && activeStreak)
+    }
+
     var friendSection: FriendSection {
         guard isEnabled else { return .disabled }
         guard live else { return .other }
@@ -171,7 +184,7 @@ struct DailyProgress {
         active = live.filter { !$0.fading }.count
         sent = live.filter { $0.activity?.verifiedToday == true }.count
         pending = live.filter { friend in
-            guard let a = friend.activity else { return true }
+            guard friend.isEnabled, friend.fading, let a = friend.activity else { return false }
             return !a.bothWroteToday &&
                 (issues[friend.id] != nil || !a.dayChecked)
         }

@@ -163,7 +163,6 @@ struct SettingsView: View {
                     Text("Groups first").tag(SharedConstants.chatPriorityGroupsFirst)
                 } label: { Label("Chat order", systemImage: "arrow.up.arrow.down") }
                 .settingsRow()
-                Toggle(isOn: $store.skipFailures) { Label("Continue after errors", systemImage: "forward.end") }
                     .settingsRow()
                 VStack(alignment: .leading, spacing: 6) {
                     Toggle(isOn: $store.skipHistory) { Label("Skip message history", systemImage: "bolt") }
@@ -182,7 +181,6 @@ struct SettingsView: View {
                 if enabled { store.activityTask?.cancel() }
                 else { Task { await store.checkActivity(refreshMessages: true) } }
             }
-            .onChange(of: store.skipFailures) { _, _ in store.saveOptions() }
             .onChange(of: store.priority) { _, _ in store.saveOptions() }
             .onChange(of: store.autoRestore) { _, _ in store.saveOptions() }
             Section("About") {

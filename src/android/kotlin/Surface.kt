@@ -23,9 +23,11 @@ private data class Photo(val url: String, val bitmap: Bitmap)
 
 private class Fetch(val url: String) {
     var onExpired: (() -> Unit)? = null
-    val targets = java.util.WeakHashMap<ImageView, Boolean>()
 }
 
+// Rows subscribe to the account, not a particular download. A fresh CDN URL
+// can replace an in-flight request while the same ImageView stays on screen.
+private val photoViews = java.util.WeakHashMap<ImageView, String>()
 private val photos = LruCache<String, Photo>(80)
 private val loading = mutableMapOf<String, Fetch>()
 
@@ -40,11 +42,13 @@ fun forgetPhoto(id: String) {
     if (id.isEmpty()) return
     photos.remove("id:$id")
     loading.remove("id:$id")
+    photoViews.entries.removeAll { it.value == "id:$id" }
     photoQueue.execute { photoFiles?.remove(id) }
 }
 
 fun clearPhotos() {
     photos.evictAll()
+    photoViews.clear()
     loading.clear()
     photoQueue.execute { photoFiles?.clear() }
 }
@@ -78,23 +82,24 @@ private fun loadPhoto(address: String, peerId: String, view: ImageView? = null,
     if (Preview.enabled || (peerId.isEmpty() && address.isEmpty())) return
     // A new CDN URL can still identify the same person. Keep their last decoded image visible.
     val key = if (peerId.isNotEmpty()) "id:$peerId" else "url:$address"
+    if (view != null) photoViews[view] = key
     val cached = photos.get(key)
     if (cached != null) view?.setImageBitmap(cached.bitmap)
     if (cached != null && (address.isBlank() || cached.url == address)) return
     val pending = loading[key]
-    if (pending?.url == address) {
+    if (pending != null && (pending.url == address || address.isBlank())) {
         if (onExpired != null) pending.onExpired = onExpired
-        if (view != null) pending.targets[view] = true
         return
     }
     val fetch = Fetch(address).also { it.onExpired = onExpired }
-    if (view != null) fetch.targets[view] = true
     loading[key] = fetch
     val main = Handler(Looper.getMainLooper())
 
     fun display(bitmap: Bitmap, source: String) {
         photos.put(key, Photo(source, bitmap))
-        fetch.targets.keys.forEach { it.setImageBitmap(bitmap) }
+        photoViews.forEach { (target, account) ->
+            if (account == key) target.setImageBitmap(bitmap)
+        }
     }
 
     fun refresh() {

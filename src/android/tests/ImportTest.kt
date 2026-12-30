@@ -148,6 +148,16 @@ fun main() {
             .put("verifiedMine", now()).put("theirs", if (id <= 6) now() else 0L)
     }
     check(dailyProgress(streaks) == DailyProgress(12, 11, 12, 1, 0))
+    val allFresh = streaks.map { it.id }.toSet()
+    check(streaks.filter { it.needsActivityRead(allFresh, false) } == listOf(streaks.first()))
+    check(streaks.all { it.needsActivityRead(emptySet(), false) })
+    check(streaks.count { it.needsActivityRead(allFresh, true) } == 1)
+    check(streaks.first().todayLabel == "Sent")
+    check(streaks.drop(1).all { it.todayLabel == null })
+    check(JSONObject(streaks.first().toString()).put("IsEnabled", false).todayLabel == null)
+    check(friend("new", "", false).put("restored", now()).todayLabel == "Restored")
+    check(streaks.drop(1).none { it.needsActivityRead(allFresh, false) })
+    println("12 refreshed friends, 11 active, 1 fading: exactly one bulk history read.")
     // After midnight only the restored chat is bright. The other eleven have no messages.
     val afterMidnight = streaks.mapIndexed { i, row ->
         JSONObject(row.toString()).put("active", if (i == 0) now() + 1800 else now() - 1)
@@ -162,7 +172,8 @@ fun main() {
     streaks[9].put("verifiedMine", midnight() - 1)
     streaks[10].put("IsGroup", true)
     streaks[11].put("end", now() - 1)
-    check(dailyProgress(streaks) == DailyProgress(10, 9, 8, 1, 2))
+    // Missing history for a bright flame should not be treated as a failed refresh.
+    check(dailyProgress(streaks) == DailyProgress(10, 9, 8, 1, 0))
     val grayChats = (1..5).map { n ->
         friend("test$n", "", false).put("days", 9).put("end", now() + 3600).put("active", now() - 1)
             .put("TikTokId", n.toString()).put("checked", now()).put("verifiedMine", now()).put("completeDay", n <= 3)
@@ -349,6 +360,8 @@ fun main() {
     check(listOf(sample, yellow, gray, disabled, group).map { it.friendSection } == listOf(
         FriendSection.OTHER, FriendSection.ACTIVE, FriendSection.FADING, FriendSection.DISABLED, FriendSection.OTHER
     ))
+    check(listOf(disabled, group).none { it.needsActivityRead(emptySet(), false) })
+    check(listOf(disabled, group).all { it.needsActivityRead(emptySet(), true) })
     val paused = JSONObject(gray.toString()).put("IsEnabled", false).put("verifiedMine", now())
     check(paused.friendSection == FriendSection.DISABLED && !paused.inRecipientPicker && paused.todayAction != null)
     paused.put("active", now() + 120)
@@ -391,13 +404,13 @@ fun main() {
     val reply = kept.optLong("theirs")
     val untouched = friend("other", "Other", false).put("TikTokId", "19").put("days", 8)
     val contacts = listOf(kept, untouched)
-    db.applyCounts(contacts, JSONArray(listOf(entry(12, "").put("days", 44))))
+    check(db.applyCounts(contacts, JSONArray(listOf(entry(12, "").put("days", 44)))) == setOf(kept.id))
     check(kept.optInt("days") == 44 && kept.optLong("theirs") == reply && !kept.enabled)
     check(untouched.optInt("days") == 8 && kept.handle == "river")
-    db.applyCounts(contacts, JSONArray(listOf(entry(12, ""), entry(12, "").put("days", 99))))
+    check(db.applyCounts(contacts, JSONArray(listOf(entry(12, ""), entry(12, "").put("days", 99)))).isEmpty())
     db.applyCounts(contacts, JSONArray(listOf(JSONObject().put("id", "12").put("days", 1))))
     check(kept.optInt("days") == 44 && kept.optLong("theirs") == reply)
-    println("Saved IDs refresh before profile resolution and preserve replies.")
+    println("Saved ID checks preserve replies and reject ambiguous counts.")
     println("Missing profile preserves the linked streak and settings.")
     println("Reply labels passed.")
     println("Re-import, saved settings, account checks, daily skips and restore limits passed.")

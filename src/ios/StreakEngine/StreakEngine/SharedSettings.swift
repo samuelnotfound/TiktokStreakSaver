@@ -344,10 +344,6 @@ public final class SharedSettings {
         return getBool(SharedConstants.randomizeMessagesKey)
     }
 
-    public func getSkipUnreachable() -> Bool {
-        getBool(SharedConstants.skipUnreachableKey, default: true)
-    }
-
     public func getLoginUserAgent() -> String {
         let ua = getString(SharedConstants.loginUserAgentKey)
         if !ua.isEmpty { return ua }

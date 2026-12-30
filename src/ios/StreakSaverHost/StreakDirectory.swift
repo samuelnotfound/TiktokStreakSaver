@@ -96,9 +96,9 @@ extension StreakStore {
             if skipped == 0 && unresolved.isEmpty && !directory.missingPhoto(in: friends) {
                 nextImport = Date().addingTimeInterval(6 * 3600)
             }
-            if existing != nil {
-                await loadImportedPhotos(directory)
-            }
+            // Images should neither block the first chat check nor keep the spinner up.
+            photoPreload?.cancel()
+            photoPreload = Task { await loadImportedPhotos(directory) }
             importStatus = ""
             if skipped > 0 { unresolved.append("\(skipped) conflicting or invalid account records. Check saved usernames.") }
         }
@@ -110,31 +110,34 @@ extension StreakStore {
         let targets = directory.photoTargets(in: friends)
         guard !targets.isEmpty else { return }
         let revision = photoRevision
-        checkStage("Loading profile pictures · 0 of \(targets.count)")
         await withTaskGroup(of: Void.self) { group in
-            var count = 0
-            for row in targets {
-                if count >= 4 {
-                    _ = await group.next()
-                    checkStage("Loading profile pictures · \(count - 3) of \(targets.count)")
-                }
+            for (index, row) in targets.enumerated() {
+                if index >= 4 { _ = await group.next() }
                 guard signedIn, revision == photoRevision, !Task.isCancelled else {
                     group.cancelAll()
                     return
                 }
                 group.addTask { await self.loadFriendPhoto(row) }
-                count += 1
-            }
-            var completed = max(0, count - 4)
-            for await _ in group {
-                completed += 1
-                checkStage("Loading profile pictures · \(completed) of \(targets.count)")
             }
         }
     }
 
+    // An on-screen row can join a preload or start fetching immediately.
     func loadFriendPhoto(_ row: FriendConfig) async {
         guard !row.isGroup, signedIn, !Task.isCancelled else { return }
+        let key = [row.id, row.tikTokID ?? "", row.username, row.avatar ?? "", String(photoRevision)]
+        if let task = photoLoads[key] {
+            await task.value
+            return
+        }
+        let task = Task { await fetchFriendPhoto(row) }
+        photoLoads[key] = task
+        await task.value
+        photoLoads[key] = nil
+    }
+
+    private func fetchFriendPhoto(_ row: FriendConfig) async {
+        guard signedIn, !Task.isCancelled else { return }
         let revision = photoRevision
         if row.tikTokID == nil {
             await completeProfile(row)
@@ -152,12 +155,15 @@ extension StreakStore {
             if self.friendPhotos.object(forKey: key) == nil {
                 let saved = FriendPhoto(image: image, id: id, url: nil, revision: revision)
                 self.friendPhotos.setObject(saved, forKey: key, cost: Int(image.size.width * image.size.height) * 4)
-                objectWillChange.send()
+                photoUpdates.send(saved)
             }
         }
         guard stillCurrent() else { return }
-        if friend.displayName.isEmpty || AccountProfile.photoURL(friend.avatar ?? "") == nil {
+        if AccountProfile.photoURL(friend.avatar ?? "") == nil {
             await completeProfile(friend)
+        } else if friend.displayName.isEmpty {
+            // The profile name can arrive separately from an already usable photo URL.
+            Task { await completeProfile(friend) }
         }
         guard let current = friends.first(where: { $0.id == friend.id && $0.tikTokID == id }),
               let url = AccountProfile.photoURL(current.avatar ?? ""), !Task.isCancelled,
@@ -182,7 +188,7 @@ extension StreakStore {
             }
             let fresh = FriendPhoto(image: thumbnail, id: id, url: url, revision: revision)
             self.friendPhotos.setObject(fresh, forKey: key, cost: Int(thumbnail.size.width * thumbnail.size.height) * 4)
-            objectWillChange.send()
+            photoUpdates.send(fresh)
             return
         }
         if !Task.isCancelled, self.signedIn, revision == photoRevision {

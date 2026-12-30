@@ -4,9 +4,11 @@ struct FriendLabel: View {
     @EnvironmentObject private var store: StreakStore
     let friend: FriendConfig
     var showUsername = false
+    @State private var displayedPhoto: FriendPhoto?
     private var image: UIImage? {
         guard !friend.isGroup, let id = friend.tikTokID, !id.isEmpty else { return nil }
-        // SwiftUI recreates rows on tab changes. Read the cache in the first frame.
+        if let displayedPhoto, displayedPhoto.id == id { return displayedPhoto.image }
+        // Use the memory cache on the first frame after changing tabs.
         return store.friendPhotos.object(forKey: id as NSString)?.image
     }
     var body: some View {
@@ -18,9 +20,17 @@ struct FriendLabel: View {
                 else if friend.isGroup { Image(systemName: "person.2.fill").foregroundStyle(Color.streak) }
                 else { Text(friend.photoInitial).font(.headline).foregroundStyle(Color.streak) }
             }.frame(width: 44, height: 44).clipShape(Circle())
+                .onReceive(store.photoUpdates) { photo in
+                    if photo.id == friend.tikTokID && photo.revision == store.photoRevision {
+                        displayedPhoto = photo
+                    }
+                }
                 .task(id: [friend.id, friend.tikTokID ?? "", friend.avatar ?? "", friend.username,
-                           String(store.photoRevision), String(store.importing)]) {
-                    if !store.importing { await store.loadFriendPhoto(friend) }
+                           String(store.photoRevision)]) {
+                    await store.loadFriendPhoto(friend)
+                    guard !Task.isCancelled, let id = friend.tikTokID,
+                          let photo = store.friendPhotos.object(forKey: id as NSString) else { return }
+                    displayedPhoto = photo
                 }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
@@ -28,17 +38,17 @@ struct FriendLabel: View {
                     if !friend.isEnabled {
                         Image(systemName: "exclamationmark.circle.fill").font(.subheadline)
                             .foregroundStyle(.yellow).fixedSize().accessibilityLabel("Disabled for runs")
-                    } else if let action = friend.todayAction {
-                        Image(systemName: "checkmark.circle.fill").font(.subheadline)
-                            .foregroundStyle(.green).fixedSize().accessibilityLabel(Text(action))
                     }
                 }
                 if showUsername {
                     if !friend.isGroup && !friend.displayName.isEmpty {
                         Text(friend.target).font(.subheadline).foregroundStyle(.secondary)
                     }
-                } else if let label = friend.restoreLabel {
-                    Text(label).font(.subheadline).foregroundStyle(.secondary)
+                } else {
+                    let labels = [friend.todayLabel, friend.restoreLabel].compactMap { $0 }
+                    if !labels.isEmpty {
+                        Text(labels.joined(separator: " · ")).font(.footnote).foregroundStyle(.secondary)
+                    }
                 }
             }
             if friend.live, let a = friend.activity {
@@ -69,7 +79,7 @@ struct FriendsView: View {
             if store.friends.isEmpty {
                 ContentUnavailableView("Add a chat", systemImage: "person.badge.plus", description: Text("Tap + to add a friend or group, or import from TikTok."))
                     .opacity(store.importing ? 0 : 1)
-                    .background(RefreshCaption(status: store.pullStatus))
+                    .background(RefreshCaption(status: store.pullStatus, bottomGap: 14))
             }
             ForEach(FriendSection.allCases, id: \.self) { section in
                 if let rows = sections[section] {
@@ -91,7 +101,7 @@ struct FriendsView: View {
                         }
                     } header: {
                         Text(section.rawValue).textCase(nil)
-                            .background(RefreshCaption(status: store.pullStatus))
+                            .background(RefreshCaption(status: store.pullStatus, bottomGap: 14))
                     }
                 }
             }
@@ -156,11 +166,21 @@ private struct EditFriend: View {
     @Environment(\.dismiss) private var dismiss
     @State var friend: FriendConfig
     @State private var restoring = false
+    @State private var readingActivity = false
     @State private var lookingUp = false
     @State private var lookupError: String?
     @State private var canSaveWithoutProfile = false
     @State private var restoreResult: String?
     private var saved: FriendConfig? { store.friends.first { $0.id == friend.id } }
+    private func onDemand(_ value: FriendConfig) -> Bool {
+        !store.skipHistory && !value.activeStreak && (!value.isEnabled || value.isGroup)
+    }
+    private func hasActivity(_ value: FriendConfig) -> Bool {
+        if value.restoredToday != nil { return true }
+        guard !value.activeStreak else { return false }
+        return onDemand(value) || value.lastOutgoing != nil || value.activity?.restoreDeadline != nil ||
+            (!store.skipHistory && (!value.detailStatus.isEmpty || store.readIssues[value.id] != nil))
+    }
     private var addingFriend: Bool { !friend.isGroup && saved == nil }
     private var name: String {
         friend.username.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -240,11 +260,12 @@ private struct EditFriend: View {
                 if lookingUp {
                     HStack(spacing: 10) { ProgressView(); Text("Looking up @\(name)…") }
                 }
-                if let saved, (!store.skipHistory && (!saved.detailStatus.isEmpty || store.readIssues[saved.id] != nil)) || saved.lastOutgoing != nil || saved.restoredToday != nil || saved.activity?.restoreDeadline != nil {
+                if let saved, hasActivity(saved) {
                     Section("Activity") {
-                        let issue = store.skipHistory ? nil : store.readIssues[saved.id]
-                        let status = store.skipHistory ? "" : saved.detailStatus
-                        if !store.skipHistory, let reply = saved.replyToday {
+                        let showHistory = !store.skipHistory && !saved.activeStreak
+                        let issue = showHistory ? store.readIssues[saved.id] : nil
+                        let status = showHistory ? saved.detailStatus : ""
+                        if showHistory, let reply = saved.replyToday {
                             LabeledContent("Last from them", value: reply.activityTime)
                         } else if !status.isEmpty && (issue == nil || saved.sentToday || saved.activity?.activeToday == true || saved.activity?.restoreDeadline != nil) {
                             Text(status)
@@ -252,10 +273,19 @@ private struct EditFriend: View {
                         if let date = saved.restoredToday {
                             LabeledContent("Streak restored", value: date.activityTime)
                         }
-                        if let last = saved.lastOutgoing {
+                        if !saved.activeStreak, let last = saved.lastOutgoing {
                             LabeledContent("Last from you", value: last.activityTime)
                         }
                         if let issue { Text(issue).font(.footnote).foregroundStyle(.secondary) }
+                        if onDemand(saved) {
+                            Button(readingActivity ? "Checking activity…" : "Refresh activity") {
+                                readingActivity = true
+                                Task {
+                                    defer { readingActivity = false }
+                                    await store.checkActivity(refreshMessages: true, only: [saved.id], silent: true)
+                                }
+                            }.disabled(readingActivity || store.checking || store.running || store.importing)
+                        }
                         if !saved.isGroup, saved.activity?.restoreDeadline != nil,
                            (saved.activity?.remaining ?? 0) > 0, saved.tikTokID != nil {
                             Button("Restore streak") { restoring = true }

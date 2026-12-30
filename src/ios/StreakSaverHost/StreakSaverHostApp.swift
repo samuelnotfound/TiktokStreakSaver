@@ -113,8 +113,10 @@ struct StreakSaverApp: App {
 // to the native spinner, above the large navigation title, never to a list row.
 struct RefreshCaption: UIViewRepresentable {
     let status: String?
+    var bottomGap: CGFloat = 0
 
     final class Anchor: UIView {
+        var bottomGap: CGFloat = 0
         var status: String? { didSet { updateTitle() } }
         override func didMoveToWindow() {
             super.didMoveToWindow()
@@ -128,13 +130,17 @@ struct RefreshCaption: UIViewRepresentable {
             var ancestor = superview
             while let view = ancestor {
                 if let control = (view as? UIScrollView)?.refreshControl {
-                    guard control.attributedTitle?.string != status else { return }
-                    control.attributedTitle = status.map {
-                        NSAttributedString(string: $0, attributes: [
-                            .font: UIFont.preferredFont(forTextStyle: .footnote),
-                            .foregroundColor: UIColor.secondaryLabel
-                        ])
+                    // Reserve caption space before the pull starts. Move the whole control
+                    // together so the gap between its spinner and title stays unchanged.
+                    let title = status ?? "Checking streaks…"
+                    if bottomGap > 0, control.transform.isIdentity {
+                        control.transform = CGAffineTransform(translationX: 0, y: -bottomGap)
                     }
+                    guard control.attributedTitle?.string != title else { return }
+                    control.attributedTitle = NSAttributedString(string: title, attributes: [
+                        .font: UIFont.preferredFont(forTextStyle: .footnote),
+                        .foregroundColor: UIColor.secondaryLabel
+                    ])
                     return
                 }
                 ancestor = view.superview
@@ -148,7 +154,10 @@ struct RefreshCaption: UIViewRepresentable {
         return anchor
     }
 
-    func updateUIView(_ view: Anchor, context: Context) { view.status = status }
+    func updateUIView(_ view: Anchor, context: Context) {
+        view.bottomGap = bottomGap
+        view.status = status
+    }
 }
 
 struct Metric: View {

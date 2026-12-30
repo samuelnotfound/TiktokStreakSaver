@@ -218,6 +218,18 @@ val JSONObject.todayAction: String?
         }
     }
 
+val JSONObject.todayLabel: String?
+    get() {
+        if (group || !enabled || activeStreak) return null
+        val sentToday = isToday(optLong("verifiedMine")) || isToday(optLong("accepted"))
+        return when {
+            restoredToday && sentToday -> "Sent · Restored"
+            restoredToday -> "Restored"
+            sentToday -> "Sent"
+            else -> null
+        }
+    }
+
 // A changed handle is a different target until a TikTok ID is pinned.
 fun JSONObject.changeTarget(newHandle: String): Boolean {
     if (peer.isNotEmpty()) return false
@@ -234,8 +246,12 @@ fun JSONObject.changeTarget(newHandle: String): Boolean {
 
 data class DailyProgress(val streaks: Int, val active: Int, val sent: Int, val waiting: Int, val unverified: Int)
 
+// A fresh active flame skips read-only history, never a send-time duplicate check.
+fun JSONObject.needsActivityRead(refreshed: Set<String>, targeted: Boolean): Boolean =
+    (targeted || enabled && !group) && !(id in refreshed && activeStreak)
+
 fun JSONObject.pendingActivity(start: Long = midnight(), tomorrow: Long = nextMidnight(start)): Boolean {
-    if (!live) return false
+    if (!enabled || !live || activeStreak) return false
     val both = optLong("verifiedMine") in start until tomorrow && optLong("theirs") in start until tomorrow
     return !both && (!optBoolean("completeDay") || optLong("checked") !in start until tomorrow ||
         str("readIssue").isNotEmpty())
@@ -539,18 +555,21 @@ class Store(val prefs: SharedPreferences) {
 
     // An absent ID is not evidence of an ended streak. Only refresh the metrics
     // of a uniquely pinned friend, without touching the chat's reply status.
-    fun applyCounts(rows: List<JSONObject>, counts: JSONArray) {
+    fun applyCounts(rows: List<JSONObject>, counts: JSONArray): Set<String> {
+        val refreshed = mutableSetOf<String>()
         val byId = counts.rows().groupBy { it.str("id") }
         for (f in rows) {
             if (f.group || f.peer.isEmpty()) continue
             val fresh = byId[f.peer]?.singleOrNull() ?: continue
             if (fresh.optInt("days", -1) < 0 || fresh.optLong("end", -1) < 0 ||
                 fresh.optLong("active", -1) < 0) continue
+            refreshed.add(f.id)
             for (key in listOf("days", "active", "end", "until", "remaining")) {
                 if (fresh.has(key)) f.put(key, fresh.opt(key))
             }
         }
         saveCheck(rows)
+        return refreshed
     }
 
     fun merge(

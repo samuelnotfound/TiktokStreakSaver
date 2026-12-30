@@ -23,6 +23,9 @@ object Engine {
     var refreshing = false
         private set
 
+    var refreshingAll = false
+        private set
+
     @Volatile var progress = ""
     @Volatile var stop = false
     var updated: (() -> Unit)? = null
@@ -80,7 +83,10 @@ object Engine {
             stop = false
             foregroundMode = mode
         }
-        if (mode == READ || mode == IMPORT) refreshing = true
+        if (mode == READ || mode == IMPORT) {
+            refreshing = true
+            refreshingAll = ids.isEmpty()
+        }
         if (mode == RESTORE) restoreProgress = "Checking eligibility with TikTok…"
         worker.execute {
             if (!foreground) stop = false
@@ -91,7 +97,10 @@ object Engine {
                     Run("Couldn’t complete the check. See TikTok before retrying.", true)
                 }
             main.post {
-                if (mode == READ || mode == IMPORT) refreshing = false
+                if (mode == READ || mode == IMPORT) {
+                    refreshing = false
+                    refreshingAll = false
+                }
                 if (foreground) foregroundMode = null
                 jobs.decrementAndGet()
                 main.removeCallbacks(publish)
@@ -138,25 +147,6 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
         if (ptr == 0L) return Run("Log in to TikTok")
         try {
             var status = ""
-            if (read) {
-                Engine.progress = "Checking streaks…"
-                Engine.showPartialResults()
-                val pins =
-                    rows
-                        .filterNot { it.group }
-                        .map { it.peer }
-                        .filter { it.toLongOrNull() != null }
-                        .distinct()
-                        .joinToString(",")
-                if (pins.isNotEmpty()) {
-                    val fresh = Native.counts(ptr, pins.toByteArray())?.decodeToString()
-                    if (!valid()) return Run("Session changed")
-                    if (fresh?.startsWith("[") == true) {
-                        db.applyCounts(rows, JSONArray(fresh))
-                        if (read) Engine.showPartialResults()
-                    }
-                }
-            }
             if (
                 ids.isEmpty() &&
                     mode != RESTORE &&
@@ -176,12 +166,33 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                     else "Couldn’t refresh streaks. Saved friends kept."
                 if (read) Engine.directoryReady(db)
             }
+            // Import first so counts include new friends. Both calls share one Rust streak snapshot.
+            var refreshed = emptySet<String>()
+            if (read) {
+                Engine.progress = "Checking streaks…"
+                Engine.showPartialResults()
+                val pins =
+                    rows
+                        .filter { !it.group && (ids.isEmpty() || it.id in ids) }
+                        .map { it.peer }
+                        .filter { it.toLongOrNull() != null }
+                        .distinct()
+                        .joinToString(",")
+                if (pins.isNotEmpty()) {
+                    val fresh = Native.counts(ptr, pins.toByteArray())?.decodeToString()
+                    if (!valid()) return Run("Session changed")
+                    if (fresh?.startsWith("[") == true) {
+                        refreshed = db.applyCounts(rows, JSONArray(fresh))
+                        Engine.showPartialResults()
+                    }
+                }
+            }
             if (skipHistory && read) return Run(status)
             val queue =
                 rows.filter {
                     (ids.isEmpty() || it.id in ids) &&
-                        (read || it.enabled || mode == RESTORE) &&
-                        (read || !it.group) &&
+                        (if (read) it.needsActivityRead(refreshed, ids.isNotEmpty())
+                         else !it.group && (it.enabled || mode == RESTORE)) &&
                         (read ||
                             mode == RESTORE ||
                             !it.sent ||
@@ -198,9 +209,9 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                 Engine.progress = if (read) "Checking messages · ${index+1} of ${queue.size}"
                                   else "Checking ${index+1} of ${queue.size}"
                 if (!read) Engine.showPartialResults()
-                val ok = process(f)
+                // A failed chat is recorded separately. valid() still stops the run on sign-out or cancellation.
+                process(f)
                 if (read) Engine.showPartialResults()
-                if (!ok && !read && !p.flag("skip_unreachable_users", true)) break
             }
             if (read)
                 return Run(

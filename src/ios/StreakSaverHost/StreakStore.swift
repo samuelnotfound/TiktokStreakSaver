@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import WidgetKit
 
 extension FriendConfig: Identifiable {
@@ -57,6 +58,7 @@ final class StreakStore: ObservableObject {
         return foregroundCheck
     }
     var activityTask: Task<Void, Never>?
+    var checkingAll = false
     var activityDay = Calendar.current.startOfDay(for: Date())
     @Published var restoreProgress: String?
     @Published var readIssues: [String: String] = [:]
@@ -69,6 +71,9 @@ final class StreakStore: ObservableObject {
     var photoTask: Task<Void, Never>?
     @Published var photo = AccountProfile.photo
     // Only reuse a photo for the same TikTok ID within this login.
+    let photoUpdates = PassthroughSubject<FriendPhoto, Never>()
+    var photoPreload: Task<Void, Never>?
+    var photoLoads: [[String]: Task<Void, Never>] = [:]
     let friendPhotos: NSCache<NSString, FriendPhoto> = {
         let cache = NSCache<NSString, FriendPhoto>()
         cache.totalCostLimit = 8 * 1024 * 1024
@@ -100,6 +105,9 @@ final class StreakStore: ObservableObject {
                 firstLoad = true
                 pullStatus = nil
                 photoTask?.cancel()
+                photoPreload?.cancel()
+                for task in photoLoads.values { task.cancel() }
+                photoLoads.removeAll()
                 nextProfileCheck.removeAll()
                 photoRevision += 1
                 friendPhotos.removeAllObjects()
@@ -109,7 +117,6 @@ final class StreakStore: ObservableObject {
     }
     @Published var message = SharedSettings.shared.getMessageText()
     @Published var randomize = SharedSettings.shared.getRandomizeMessages()
-    @Published var skipFailures = SharedSettings.shared.getSkipUnreachable()
     @Published var priority = SharedSettings.shared.getString(SharedConstants.chatPriorityKey, default: SharedConstants.chatPriorityMixed)
     @Published var running = false
     @Published var progress = ""
@@ -135,7 +142,6 @@ final class StreakStore: ObservableObject {
         settings.setBool("auto_restore", autoRestore)
         settings.setString(SharedConstants.messageTextKey, message)
         settings.setBool(SharedConstants.randomizeMessagesKey, randomize)
-        settings.setBool(SharedConstants.skipUnreachableKey, skipFailures)
         settings.setString(SharedConstants.chatPriorityKey, priority)
         do {
             try message.write(to: settings.containerURL.appendingPathComponent(SharedConstants.messageTextFileName), atomically: true, encoding: .utf8)
@@ -274,7 +280,7 @@ final class StreakStore: ObservableObject {
                     let reason = activityFailure(status)
                     readIssues[f.id] = reason
                     reminders.append("\(f.target) · \(reason)")
-                    if status == "login" || !skipFailures { break }
+                    if status == "login" { break }
                     continue
                 }
                 if status == "ok" {
@@ -321,7 +327,6 @@ final class StreakStore: ObservableObject {
                 signedIn = false
                 break
             }
-            if !ok && !skipFailures { break }
         }
         if inspect {
             progress = "Checked \(checked - failedChecks) of \(queue.count) chats."

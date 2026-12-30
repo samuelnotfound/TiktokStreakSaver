@@ -22,7 +22,9 @@ extension StreakStore {
         defer { if foreground { foregroundCheck = nil } }
         if let current = activityTask {
             guard refreshMessages || force else { return }
+            let coversPull = pulling && !force && only == nil && checkingAll && Calendar.current.isDateInToday(activityDay)
             await current.value
+            if coversPull { return }
             if let next = activityTask {
                 await next.value
                 if !force { return }
@@ -34,9 +36,11 @@ extension StreakStore {
         activityDay = today
         if newDay { progress = "" }
         checking = true
+        checkingAll = only == nil || newDay
         let task = Task {
-            await readActivity(force: force, refreshMessages: refreshMessages || newDay, only: newDay ? nil : only)
+            await readActivity(force: force, refreshMessages: refreshMessages || newDay, only: only, newDay: newDay)
             activityTask = nil
+            checkingAll = false
             checking = false
             checkDayChange()
         }
@@ -44,29 +48,42 @@ extension StreakStore {
         await task.value
     }
 
-    private func readActivity(force: Bool, refreshMessages: Bool, only: Set<String>?) async {
+    private func readActivity(force: Bool, refreshMessages: Bool, only: Set<String>?, newDay: Bool) async {
+        let scope = newDay ? nil : only
         guard let session = LoginSession.cookies else { return }
         let client = NativeSender(cookies: session)
-        let pins = friends.filter { !$0.isGroup }.compactMap { $0.tikTokID }
+        // Discovery and counts use the same Rust snapshot. Include newly imported IDs.
+        if scope == nil { await importStreaks(force: force, includeRemoved: force, using: client) }
+        guard !running, !Task.isCancelled, signedIn, LoginSession.cookies == session else { return }
+        let pins = friends.filter { !$0.isGroup && (scope?.contains($0.id) ?? true) }.compactMap { $0.tikTokID }
         checkStage("Checking streaks…")
         let counts = await client.counts(pins)
         guard !running, !Task.isCancelled, signedIn, LoginSession.cookies == session else { return }
+        var refreshed = Set<String>()
         if !counts.isEmpty {
             var updated = friends
-            StreakDirectory.refreshCounts(counts, in: &updated)
+            refreshed = StreakDirectory.refreshCounts(counts, in: &updated)
             friends = updated
             saveFriends()
         }
-        if only == nil { await importStreaks(force: force, includeRemoved: force, using: client) }
         guard !skipHistory else { return }
         var retryReader: NativeSender?
-        let targets = friends.filter { only?.contains($0.id) ?? true }
+        let targets = friends.filter { f in
+            guard scope?.contains(f.id) ?? true,
+                  f.needsActivityRead(refreshed: refreshed, targeted: only?.contains(f.id) == true) else { return false }
+            if !force, !refreshMessages, only == nil, readIssues[f.id] == nil, let a = f.activity,
+               a.dayChecked || a.bothWroteToday,
+               Calendar.current.isDateInToday(a.checked), Date().timeIntervalSince(a.checked) < 90 { return false }
+            return true
+        }
+        // Publish changed rows as they arrive, but persist the list and update the widget once.
+        var changed = false
+        defer {
+            if changed && signedIn && LoginSession.cookies == session { saveFriends() }
+        }
         for (index, f) in targets.enumerated() {
             guard !running, !Task.isCancelled, signedIn, LoginSession.cookies == session,
                   Calendar.current.isDateInToday(activityDay) else { return }
-            if !force, !refreshMessages, readIssues[f.id] == nil, let a = f.activity,
-               f.isGroup || a.dayChecked || a.bothWroteToday,
-               Calendar.current.isDateInToday(a.checked), Date().timeIntervalSince(a.checked) < 90 { continue }
             checkStage("Checking messages · \(index + 1) of \(targets.count)")
             var match = await client.prepare(f, readOnly: true)
             // Try a fresh inbox once before publishing a transient lookup failure.
@@ -90,7 +107,7 @@ extension StreakStore {
             guard let i = friends.firstIndex(where: { $0.id == f.id && $0.username == f.username && $0.displayName == f.displayName && $0.tikTokID == f.tikTokID }) else { continue }
             guard match.status == "ok", let snapshot = match.activity else {
                 readIssues[f.id] = activityFailure(match.status)
-                if friends[i].discardInvalidDM(after: match.status) { saveFriends() }
+                if friends[i].discardInvalidDM(after: match.status) { changed = true }
                 continue
             }
             if !f.isGroup {
@@ -103,9 +120,8 @@ extension StreakStore {
             }
             readIssues.removeValue(forKey: f.id)
             friends[i].applyActivity(snapshot)
-            saveFriends()
+            changed = true
         }
-        WidgetCenter.shared.reloadAllTimelines()
     }
 
     func attemptRestore(_ f: FriendConfig, snapshot: ChatSnapshot, client: NativeSender) async -> String {

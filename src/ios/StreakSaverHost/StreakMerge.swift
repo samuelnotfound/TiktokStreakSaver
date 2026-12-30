@@ -29,13 +29,18 @@ extension StreakDirectory {
         return friends.contains { ids.contains($0.id) && ($0.avatar ?? "").isEmpty }
     }
 
-    static func refreshCounts(_ entries: [Entry], in friends: inout [FriendConfig]) {
+    @discardableResult
+    static func refreshCounts(_ entries: [Entry], in friends: inout [FriendConfig]) -> Set<String> {
+        var refreshed = Set<String>()
         let byID = Dictionary(grouping: entries, by: { $0.id })
         for i in friends.indices where !friends[i].isGroup {
             guard let id = friends[i].tikTokID, let rows = byID[id], rows.count == 1 else { continue }
-            let old = friends[i].activity
-            friends[i].activity = ChatSnapshot(importing: rows[0], previous: old)
+            let row = rows[0]
+            guard row.days >= 0, row.end >= 0, row.active >= 0 else { continue }
+            friends[i].activity = ChatSnapshot(importing: row, previous: friends[i].activity)
+            refreshed.insert(friends[i].id)
         }
+        return refreshed
     }
 
     func merge(into friends: inout [FriendConfig], skipped: inout Int, includeRemoved: Bool,

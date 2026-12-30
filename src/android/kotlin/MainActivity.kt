@@ -160,7 +160,7 @@ class MainActivity : Surface() {
     }
 
     fun showLoading() {
-        val mode = Engine.foregroundMode ?: if (manualPending && Engine.busy) READ else null
+        val mode = Engine.foregroundMode ?: if (pullInProgress && Engine.refreshingAll || manualPending && Engine.busy) READ else null
         if (pullInProgress) {
             if (mode == READ && active && loggedIn()) {
                 pull.isEnabled = false
@@ -243,7 +243,13 @@ class MainActivity : Surface() {
             pull.isRefreshing = false
             return
         }
-        if (manual) pullInProgress = true
+        if (manual) {
+            pullInProgress = true
+            if (Engine.refreshingAll && lastCheck >= midnight()) {
+                showLoading()
+                return
+            }
+        }
         if (Engine.busy) {
             if (immediate) refreshPending = true
             if (manual) {

@@ -152,9 +152,13 @@ fun MainActivity.friends() {
                     ellipsize = TextUtils.TruncateAt.END
                     compoundDrawablePadding = dp(5)
                 }
-                val badgeIcon = getDrawable(if (f.enabled) R.drawable.ic_check else R.drawable.ic_warning)?.mutate()?.apply {
-                    setTint(if (f.enabled) success else warning)
-                    setBounds(0, 0, dp(17), dp(17))
+                if (!f.enabled) {
+                    val warningIcon = getDrawable(R.drawable.ic_warning)?.mutate()?.apply {
+                        setTint(warning)
+                        setBounds(0, 0, dp(17), dp(17))
+                    }
+                    name.setCompoundDrawablesRelative(null, null, warningIcon, null)
+                    name.contentDescription = "${name.text}, Disabled for runs"
                 }
                 val remaining = label("", 13, muted)
                 fun update(current: JSONObject) {
@@ -166,12 +170,8 @@ fun MainActivity.friends() {
                         icon.contentDescription = if (fading) "Fading streak" else "Active streak"
                     }
                     days.showValue(if (live) current.optInt("days").toString() else "")
-                    remaining.showValue(current.restoreLabel)
-                    val done = if (current.enabled) current.todayAction else "Disabled for runs"
-                    val badge = badgeIcon.takeIf { done != null }
-                    if (name.compoundDrawablesRelative[2] !== badge)
-                        name.setCompoundDrawablesRelative(null, null, badge, null)
-                    name.contentDescription = done?.let { "${name.text}, $it" }
+                    remaining.showValue(listOfNotNull(current.todayLabel, current.restoreLabel.ifBlank { null })
+                        .joinToString(" · "))
                 }
                 updates[f.id] = ::update
                 update(f)
@@ -412,15 +412,17 @@ fun MainActivity.editChat(original: JSONObject?, group: Boolean) {
         put(activity)
     }
 
+    var readingActivity = false
     fun updateDetails(f: JSONObject) {
         title.text = f.listName
         username.text = "@" + f.handle
-        val skip = p.flag(SKIP_HISTORY)
+        val skip = p.flag(SKIP_HISTORY) || f.activeStreak
         val status = if (skip) "" else f.subtitle({ clock(it) }, { stamp(it) })
         val issue = if (skip) "" else f.str("readIssue")
-        val last = f.optLong("mine")
+        val last = if (f.activeStreak) 0L else f.optLong("mine")
         activity.removeAllViews()
-        if (status.isBlank() && issue.isBlank() && last <= 0 && !f.restorable && !f.restoredToday) return
+        val onDemand = !skip && (!f.enabled || group)
+        if (!onDemand && status.isBlank() && issue.isBlank() && last <= 0 && !f.restorable && !f.restoredToday) return
         activity.section("Activity")
         activity.form {
             fun row(labelText: String, time: Long) {
@@ -446,6 +448,15 @@ fun MainActivity.editChat(original: JSONObject?, group: Boolean) {
                 row("Last from you", last)
             }
             if (issue.isNotBlank()) put(label(issue, 14, muted).apply { pad(0, 8) })
+            if (onDemand && !Preview.enabled) {
+                put(textButton(if (readingActivity) "Checking activity…" else "Refresh activity", R.drawable.ic_refresh) {
+                    if (ready() && loggedIn()) {
+                        readingActivity = true
+                        Engine.submit(this@editChat, READ, setOf(f.id)) { readingActivity = false }
+                        updateChatSheet?.invoke()
+                    }
+                }.apply { isEnabled = !Engine.busy })
+            }
             if (f.restorable) {
                 if (childCount > 0) rule()
                 put(textButton("Restore streak", R.drawable.ic_restore) {
