@@ -1,12 +1,9 @@
 # Scheduling on iPhone
 
-Sign in to TikTok in Streak Saver, review **Friends** and write your message on **Home**. Then open **Shortcuts → Automation** on your iPhone.
+Sign in to TikTok in Streak Saver, review **Friends** and write your message under **Settings → Message**. Then open **Shortcuts → Automation** on your iPhone.
 
 1. Create a **Time of Day** automation, choose a time and set it to repeat daily.
 2. Select **Run Immediately** and choose the **Maintain TikTok Streaks** action. Save the automation.
-3. For evening reminders, create a second daily automation at a later time. Choose **Check Streak Replies**. This action checks for missing replies and restore deadlines.
-
-The evening check can also send to groups that were quiet all day. For reminders only, turn off **Settings → Message quiet groups** in Streak Saver. The evening check never sends a second private message.
 
 Choose times when you expect the phone to be unlocked. iOS may prevent an automation from opening the app on a locked device, or suspend a run if the app leaves the foreground. The widget also opens the app. A scheduled trigger alone does not confirm a send.
 

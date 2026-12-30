@@ -15,14 +15,3 @@ public struct MaintainStreakShortcutIntent: AppIntent {
         return .result()
     }
 }
-
-public struct EveningCheckIntent: AppIntent {
-    public static var title: LocalizedStringResource = "Check Streak Replies"
-    public static var description = IntentDescription("Check for missed replies and send to enabled groups with no activity today.")
-    public static var openAppWhenRun: Bool = true
-    public init() {}
-    public func perform() async throws -> some IntentResult {
-        await StreakStore.shared.run(evening: true, scheduled: true)
-        return .result()
-    }
-}

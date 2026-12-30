@@ -58,9 +58,6 @@ fun MainActivity.settings() {
         "Auto-restore can use a limited TikTok restore for a friend during a send."
     )
     dailyAutomation()
-    body.section("Evening check")
-    if (p.flag(SKIP_HISTORY)) body.footer("Turn off Skip message history to check replies and quiet groups.")
-    else eveningOptions()
     backgroundSettings()
     body.section("About")
     body.form {
@@ -73,34 +70,6 @@ fun MainActivity.settings() {
             put(label(packageManager.getPackageInfo(packageName, 0).versionName.orEmpty(), 16, muted))
         })
     }
-}
-
-private fun MainActivity.eveningOptions() {
-    body.form {
-        action("Check time", clock(atMinute(p.eveningMinutes())), icon = R.drawable.ic_clock) {
-            chooseTime(true)
-        }
-        option(
-            "Remind me about missing replies",
-            p.flag("evening_remind", true),
-            icon = R.drawable.ic_moon,
-        ) {
-            p.edit().putBoolean("evening_remind", it).apply()
-        }
-        option("Message quiet groups", p.flag("quiet_groups", true), icon = R.drawable.ic_friends) {
-            p.edit().putBoolean("quiet_groups", it).apply()
-        }
-        action("Check now", color = accent, icon = R.drawable.ic_check_circle) {
-            confirm(
-                "Check now?",
-                "Check replies. Enabled quiet groups may get a message if group sending is on.",
-                "Check now",
-            ) {
-                execute(CHECK)
-            }
-        }
-    }
-    body.footer("Checking now can send to enabled groups with no messages today.")
 }
 
 private fun MainActivity.dailyAutomation() {
@@ -122,7 +91,7 @@ private fun MainActivity.dailyAutomation() {
         }
         if (p.flag("use_fixed_time"))
             action("Send time", clock(atMinute(p.dailyMinutes())), icon = R.drawable.ic_clock) {
-                chooseTime(false)
+                chooseTime()
             }
         else
             action(
@@ -211,16 +180,14 @@ fun MainActivity.rearm() {
     draw()
 }
 
-fun MainActivity.chooseTime(evening: Boolean) {
-    val value = if (evening) p.eveningMinutes() else p.dailyMinutes()
+fun MainActivity.chooseTime() {
+    val value = p.dailyMinutes()
     TimePickerDialog(
             this,
             { _, h, m ->
                 val e = p.edit()
-                if (evening) e.putLong("evening_minutes", h * 60L + m)
-                else
-                    e.putLong("fixed_time_hour", h.toLong())
-                        .putLong("fixed_time_minute", m.toLong())
+                e.putLong("fixed_time_hour", h.toLong())
+                    .putLong("fixed_time_minute", m.toLong())
                 e.apply()
                 rearm()
             },

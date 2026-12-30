@@ -52,7 +52,7 @@ object Engine {
 
     fun directoryReady(store: Store) {
         main.post {
-            if (updated == null || store.prefs.flag("auth_required")) return@post
+            if (store.prefs.flag("auth_required")) return@post
             preloadPhotos(store)
             updated?.invoke()
         }
@@ -60,8 +60,10 @@ object Engine {
 
     // The store merges profile changes with any check already in progress.
     fun applyProfile(store: Store, id: String, username: String, profile: JSONObject?) {
-        if (!store.prefs.flag("auth_required") && store.updatePublicProfile(id, username, profile))
+        if (!store.prefs.flag("auth_required") && store.updatePublicProfile(id, username, profile)) {
+            store.friends().firstOrNull { it.id == id }?.let { preloadFriendPhoto(store, it) }
             updated?.invoke()
+        }
     }
 
     fun submit(
@@ -112,7 +114,6 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
     val rows = db.friends()
     val skipHistory = p.flag(SKIP_HISTORY)
     val read = mode == READ || mode == IMPORT
-    val evening = mode == CHECK
     val results = mutableListOf<String>()
     private var restoreResult: String? = null
     var retry = false
@@ -132,13 +133,14 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                     p.number("low_battery_day") == midnight())
 
     fun execute(): Run {
-        if (skipHistory && evening) return Run("Evening checks are off while message history is skipped.")
         if (!valid()) return Run("Log in to TikTok")
         ptr = Native.open(session!!.toByteArray())
         if (ptr == 0L) return Run("Log in to TikTok")
         try {
             var status = ""
-            if (read || evening) {
+            if (read) {
+                Engine.progress = "Checking streaks…"
+                Engine.showPartialResults()
                 val pins =
                     rows
                         .filterNot { it.group }
@@ -160,7 +162,8 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                     mode != RESTORE &&
                     (mode == IMPORT || now() >= p.number("next_import"))
             ) {
-                Engine.progress = "Looking for new streaks…"
+                Engine.progress = "Finding streaks on TikTok…"
+                if (read) Engine.showPartialResults()
                 val json = Native.directory(ptr)?.decodeToString().orEmpty()
                 if (!valid()) return Run("Session changed")
                 if (json == "login") {
@@ -178,11 +181,8 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                 rows.filter {
                     (ids.isEmpty() || it.id in ids) &&
                         (read || it.enabled || mode == RESTORE) &&
+                        (read || !it.group) &&
                         (read ||
-                            if (evening) !it.group || p.flag("quiet_groups", true)
-                            else !it.group) &&
-                        (read ||
-                            evening ||
                             mode == RESTORE ||
                             !it.sent ||
                             ids.isEmpty() && p.flag("auto_restore", true))
@@ -195,7 +195,8 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                 }
             for ((index, f) in ordered.withIndex()) {
                 if (!valid()) break
-                Engine.progress = "Checking ${index+1} of ${queue.size}"
+                Engine.progress = if (read) "Checking messages · ${index+1} of ${queue.size}"
+                                  else "Checking ${index+1} of ${queue.size}"
                 if (!read) Engine.showPartialResults()
                 val ok = process(f)
                 if (read) Engine.showPartialResults()
@@ -210,12 +211,10 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                 when {
                     Engine.stop -> "Stopped"
                     mode == RESTORE -> restoreResult ?: results.lastOrNull() ?: "No eligible streak"
-                    evening ->
-                        if (outcomes.isEmpty()) "Evening check" else "Evening check \u00b7 $summary"
                     else -> summary
                 }
             db.record(label, results)
-            return Run(if (evening) (listOf(label) + results).joinToString("\n") else label, retry)
+            return Run(label, retry)
         } finally {
             if (retryReader != 0L) Native.close(retryReader)
             Native.close(ptr)
@@ -258,7 +257,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
         fun failed(reason: String, submitted: Boolean = false): Boolean {
             if (reason == "login") p.edit().putBoolean("auth_required", true).apply()
             val invalidated = !submitted && f.discardInvalidDm(reason)
-            if (read || (evening && !f.group)) {
+            if (read) {
                 f.put(
                     "readIssue",
                     when (reason) {
@@ -277,9 +276,9 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
                 db.saveCheck(rows)
             }
             if (!read) {
-                if (invalidated && !(evening && !f.group)) db.saveCheck(rows)
+                if (invalidated) db.saveCheck(rows)
                 val delivery = DeliveryOutcome.failure(reason, submitted)
-                val checking = mode == RESTORE || (evening && !f.group)
+                val checking = mode == RESTORE
                 if (!checking) outcomes.add(delivery)
                 val prefix =
                     if (delivery == DeliveryOutcome.NOT_SENT && !checking) "Not sent. " else ""
@@ -377,19 +376,8 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>) {
             if (f.sent) p.edit().remove(marker).remove(peerHold).apply()
             db.saveCheck(rows)
             if (read) return true
-            if (evening && !f.group) {
-                if (f.restorable)
-                    results.add(f.title + " · Restore before " + ctx.stamp(f.optLong("until")))
-                else if (
-                    f.optBoolean("completeDay") && isToday(f.optLong("verifiedMine")) &&
-                        !isToday(f.optLong("theirs")) && p.flag("evening_remind", true)
-                )
-                    results.add(f.title + " · Waiting for a reply")
-                return true
-            }
             if (
                 pass == 0 &&
-                    !evening &&
                     (mode == RESTORE || p.flag("auto_restore", true)) &&
                     f.restorable
             ) {

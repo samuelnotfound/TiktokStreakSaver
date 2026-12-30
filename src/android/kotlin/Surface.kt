@@ -22,6 +22,7 @@ import org.json.JSONObject
 private data class Photo(val url: String, val bitmap: Bitmap)
 
 private class Fetch(val url: String) {
+    var onExpired: (() -> Unit)? = null
     val targets = java.util.WeakHashMap<ImageView, Boolean>()
 }
 
@@ -56,15 +57,24 @@ fun preloadPhotos(store: Store) {
     if (Preview.enabled || store.prefs.flag("auth_required")) return
     val account = JSONObject(store.prefs.getString("profile", "{}") ?: "{}")
     loadPhoto(account.str("avatar"), account.str("id"))
-    store
-        .friends()
-        .asSequence()
-        .filterNot { it.group }
-        .take(8)
-        .forEach { loadPhoto(it.avatar, it.peer) }
+    for (row in store.friends()) {
+        if (row.group) continue
+        preloadFriendPhoto(store, row)
+    }
 }
 
-private fun loadPhoto(address: String, peerId: String, view: ImageView? = null) {
+fun preloadFriendPhoto(store: Store, row: JSONObject) {
+    if (row.group || Preview.enabled || store.prefs.flag("auth_required")) return
+    val canLookup = now() >= row.optLong("profileNext")
+    if (canLookup && (row.avatar.isBlank() || row.displayName.isBlank())) requestProfile(store, row)
+    loadPhoto(row.avatar, row.peer, onExpired = {
+        if (canLookup && row.avatar.isNotBlank() && !store.prefs.flag("auth_required"))
+            requestProfile(store, row)
+    })
+}
+
+private fun loadPhoto(address: String, peerId: String, view: ImageView? = null,
+                      onExpired: (() -> Unit)? = null) {
     if (Preview.enabled || (peerId.isEmpty() && address.isEmpty())) return
     // A new CDN URL can still identify the same person. Keep their last decoded image visible.
     val key = if (peerId.isNotEmpty()) "id:$peerId" else "url:$address"
@@ -73,10 +83,11 @@ private fun loadPhoto(address: String, peerId: String, view: ImageView? = null) 
     if (cached != null && (address.isBlank() || cached.url == address)) return
     val pending = loading[key]
     if (pending?.url == address) {
+        if (onExpired != null) pending.onExpired = onExpired
         if (view != null) pending.targets[view] = true
         return
     }
-    val fetch = Fetch(address)
+    val fetch = Fetch(address).also { it.onExpired = onExpired }
     if (view != null) fetch.targets[view] = true
     loading[key] = fetch
     val main = Handler(Looper.getMainLooper())
@@ -96,7 +107,10 @@ private fun loadPhoto(address: String, peerId: String, view: ImageView? = null) 
             main.post {
                 if (loading[key] !== fetch) return@post
                 loading.remove(key)
-                if (bitmap == null) return@post
+                if (bitmap == null) {
+                    fetch.onExpired?.invoke()
+                    return@post
+                }
                 display(bitmap, address)
                 if (peerId.isNotEmpty()) photoQueue.execute {
                     val bytes = java.io.ByteArrayOutputStream()

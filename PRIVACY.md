@@ -17,7 +17,7 @@ Streak Saver stores your TikTok session cookies, account details, chat names, us
 
 ## Your choices
 
-Automatic import enables newly discovered active and fading private streaks. You can disable or remove people in Friends. A scheduled run can send messages to enabled chats. An evening check can send to quiet groups. Notifications may show names and results on your lock screen.
+Automatic import enables newly discovered active and fading private streaks. You can disable or remove people in Friends. A scheduled run can send messages to enabled friends. Notifications may show names and results on your lock screen.
 
 Signing out clears the login session, account profile and saved photo thumbnails. Removing a friend deletes their saved thumbnail. Your friend list, message settings and run history remain on the device. Clear app storage or delete the app to remove its local data. A copy shared with a widget or an earlier export may need separate removal. Actions already taken on TikTok remain subject to TikTok’s policies.
 

@@ -9,7 +9,7 @@ import java.util.*
 import org.json.*
 
 const val SEND = "daily"
-const val CHECK = "evening"
+fun isRunAlarm(mode: String) = mode == SEND || mode == RETRY
 const val READ = "read"
 const val IMPORT = "import"
 const val RESTORE = "restore"
@@ -29,17 +29,16 @@ const val SKIP_HISTORY = "skip_message_history"
 
 fun prepareMode(mode: String, group: Boolean, skip: Boolean): Int = when {
     skip && !group && mode in listOf(SEND, RETRY, LOW_BATTERY, RESTORE) -> 3
-    readOnlyCheck(mode, group) -> 1
+    readOnlyCheck(mode) -> 1
     !group && mode in listOf(SEND, RETRY, LOW_BATTERY) -> 2
     else -> 0
 }
 
-fun readOnlyCheck(mode: String, group: Boolean) =
-    mode == READ || mode == IMPORT || (mode == CHECK && !group)
+fun readOnlyCheck(mode: String) = mode == READ || mode == IMPORT
 
 fun retryPrivateRead(mode: String, group: Boolean, reason: String) =
     !group &&
-        readOnlyCheck(mode, group) &&
+        readOnlyCheck(mode) &&
         reason in setOf("inbox", "unavailable", "network", "partial", "incomplete")
 
 fun now() = System.currentTimeMillis() / 1000
@@ -86,6 +85,7 @@ fun SharedPreferences.nextInterval(at: Long): Long {
 // Delivery and re-arming run on the main thread. Advance the interval before
 // starting any network work, even if the process dies before it finishes.
 fun SharedPreferences.claimAlarm(key: String, at: Long): Boolean {
+    if (!isRunAlarm(key)) return false
     if (!flag("is_scheduled") || number("alarm_" + key) !in 1..at + 2) return false
     val edit = edit().remove("alarm_" + key)
     if (key == SEND) edit.putLong("last_daily", at).remove("alarm_" + RETRY)
@@ -258,7 +258,7 @@ fun JSONObject.recordRestore(timestamp: Long, complete: Boolean, outgoing: Long)
 }
 
 fun retryPartialRead(mode: String, f: JSONObject, parts: List<String>, day: Long): Boolean {
-    if (f.group || !readOnlyCheck(mode, false) || parts.firstOrNull() != "ok" ||
+    if (f.group || !readOnlyCheck(mode) || parts.firstOrNull() != "ok" ||
         parts.size !in 11..14 || parts.getOrNull(12) == "1" || f.peer.isBlank() || f.peer != parts[1]) return false
     val tomorrow = nextMidnight(day)
     val mine = maxOf(f.optLong("verifiedMine"), parts[3].toLongOrNull() ?: 0)
@@ -432,7 +432,11 @@ class Store(val prefs: SharedPreferences) {
                                 saved.optLong("profileNext") > current.optLong("profileNext")
                         ) {
                             current.put("profileNext", saved.optLong("profileNext"))
-                            saved.publicProfile?.let { current.put("publicProfile", it) }
+                            saved.publicProfile?.let {
+                                current.put("publicProfile", it)
+                                if (current.peer == it.str("id") && it.str("avatar").isNotBlank())
+                                    current.put("avatar", it.str("avatar"))
+                            }
                         }
                         false
                     }
@@ -460,6 +464,8 @@ class Store(val prefs: SharedPreferences) {
                 for (key in listOf("avatar", "name")) if (profile.str(key).isBlank())
                     profile.put(key, previous.str(key))
             }
+            if (row.peer == profile.str("id") && profile.str("avatar").isNotBlank())
+                row.put("avatar", profile.str("avatar"))
             row.put("publicProfile", profile)
             row.put("profileNext", now() + if (complete) 21600 else 300)
             save(rows)

@@ -63,7 +63,7 @@ struct StreakSaverApp: App {
             }
             .disabled(store.loadingLabel != nil)
             .allowsHitTesting(!store.pulling)
-            .accessibilityHidden(store.loadingLabel != nil || store.pulling)
+            .accessibilityHidden(store.loadingLabel != nil)
             .overlay {
                 if let label = store.loadingLabel {
                     ZStack {
@@ -81,24 +81,6 @@ struct StreakSaverApp: App {
                         .padding()
                     }
                     .accessibilityAddTraits(.isModal)
-                } else if store.pulling {
-                    // The scroll view already owns a spinner. Disabling it mid-pull
-                    // can leave the native refresh control stuck on screen.
-                    Color.black.opacity(0.3).ignoresSafeArea()
-                        .overlay(alignment: .bottom) {
-                            Button("Continue in background") { store.finishPull() }
-                                .buttonStyle(.borderedProminent)
-                                .padding(.bottom, 24)
-                        }
-                        .accessibilityAddTraits(.isModal)
-                }
-            }
-            .sheet(isPresented: $store.showEveningResults) {
-                NavigationStack {
-                    if let report = store.eveningResult {
-                        RunDetails(run: report).navigationTitle("Evening check")
-                            .toolbar { Button("Done") { store.showEveningResults = false } }
-                    }
                 }
             }
             .sheet(isPresented: $login) { LoginView() }
@@ -109,7 +91,6 @@ struct StreakSaverApp: App {
             } message: { Text(store.notice ?? "") }
             .onChange(of: phase, initial: true) { _, phase in
                 if phase == .active { store.refresh() }
-                else if phase == .background { store.finishPull() }
             }
             .task(id: phase) {
                 guard phase == .active else { return }
@@ -125,6 +106,14 @@ struct StreakSaverApp: App {
             }
             .onChange(of: store.signedIn) { _, _ in tab = 0 }
         }
+    }
+}
+
+struct RefreshStatus: View {
+    let status: String
+    var body: some View {
+        Text(status).font(.subheadline).foregroundStyle(.secondary)
+            .multilineTextAlignment(.center).frame(maxWidth: .infinity)
     }
 }
 
@@ -207,6 +196,7 @@ struct TodayView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 18) {
+                if let status = store.pullStatus { RefreshStatus(status: status) }
                 HStack {
                     AccountPhoto()
                     VStack(alignment: .leading) {
@@ -216,7 +206,7 @@ struct TodayView: View {
                     Spacer()
                 }
                 card
-                if !store.running && !store.progress.isEmpty { Text(store.progress).font(.footnote).foregroundStyle(.secondary).lineLimit(2) }
+                if !store.pulling && !store.running && !store.progress.isEmpty { Text(store.progress).font(.footnote).foregroundStyle(.secondary).lineLimit(2) }
                 if !store.running {
                     Button {
                         if dailyCount == 0 || viewStreaks { tab = 1 }

@@ -4,11 +4,9 @@ struct FriendLabel: View {
     @EnvironmentObject private var store: StreakStore
     let friend: FriendConfig
     var showUsername = false
-    @State private var loaded: FriendPhoto?
     private var image: UIImage? {
         guard !friend.isGroup, let id = friend.tikTokID, !id.isEmpty else { return nil }
         // SwiftUI recreates rows on tab changes. Read the cache in the first frame.
-        if let loaded, loaded.id == id { return loaded.image }
         return store.friendPhotos.object(forKey: id as NSString)?.image
     }
     var body: some View {
@@ -18,13 +16,11 @@ struct FriendLabel: View {
                 Circle().fill(Color.streak.opacity(0.12))
                 if let image { Image(uiImage: image).resizable().scaledToFill() }
                 else if friend.isGroup { Image(systemName: "person.2.fill").foregroundStyle(Color.streak) }
-                else { Text(name.prefix(1).uppercased()).font(.headline).foregroundStyle(Color.streak) }
+                else { Text(friend.photoInitial).font(.headline).foregroundStyle(Color.streak) }
             }.frame(width: 44, height: 44).clipShape(Circle())
-                .task(id: [friend.id, friend.tikTokID ?? "", friend.avatar ?? "", friend.username, String(store.photoRevision)]) {
-                    await loadPhoto()
-                }
-                .task(id: [friend.id, friend.username, String(store.photoRevision)]) {
-                    await store.completeProfile(friend)
+                .task(id: [friend.id, friend.tikTokID ?? "", friend.avatar ?? "", friend.username,
+                           String(store.photoRevision), String(store.importing)]) {
+                    if !store.importing { await store.loadFriendPhoto(friend) }
                 }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
@@ -56,58 +52,6 @@ struct FriendLabel: View {
             }
         }
     }
-    @MainActor private func loadPhoto() async {
-        guard !friend.isGroup, let id = friend.tikTokID, !id.isEmpty else { return }
-        let key = id as NSString
-        let revision = store.photoRevision
-        @MainActor func stillCurrent() -> Bool {
-            !Task.isCancelled && store.signedIn && revision == store.photoRevision &&
-            store.friends.contains { $0.id == friend.id && $0.tikTokID == id && $0.avatar == friend.avatar }
-        }
-        if store.friendPhotos.object(forKey: key) == nil, let image = await store.savedPhoto(id) {
-            guard stillCurrent() else { return }
-            if store.friendPhotos.object(forKey: key) == nil {
-                let saved = FriendPhoto(image: image, id: id, url: nil, revision: revision)
-                store.friendPhotos.setObject(saved, forKey: key, cost: Int(image.size.width * image.size.height) * 4)
-                loaded = saved
-            }
-        }
-        guard stillCurrent(), let url = AccountProfile.photoURL(friend.avatar ?? "") else { return }
-        if let cached = store.friendPhotos.object(forKey: key), cached.url == url, cached.revision == revision {
-            loaded = cached
-            return
-        }
-        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
-        for attempt in 0...1 {
-            if attempt == 1 { try? await Task.sleep(for: .milliseconds(500)) }
-            guard !Task.isCancelled, store.signedIn else { return }
-            guard let (bytes, response) = try? await Self.images.data(for: request),
-                  (response as? HTTPURLResponse)?.statusCode == 200,
-                  bytes.count < 4_194_304, let photo = UIImage(data: bytes) else { continue }
-            guard !Task.isCancelled, store.signedIn else { return }
-            let thumbnail = photo.preparingThumbnail(of: CGSize(width: 144, height: 144)) ?? photo
-            guard stillCurrent() else { return }
-            let files = store.photoFiles
-            store.photoQueue.async {
-                if let bytes = thumbnail.jpegData(compressionQuality: 0.88) { files.write(id, data: bytes) }
-            }
-            let fresh = FriendPhoto(image: thumbnail, id: id, url: url, revision: revision)
-            store.friendPhotos.setObject(fresh, forKey: key, cost: Int(thumbnail.size.width * thumbnail.size.height) * 4)
-            loaded = fresh
-            return
-        }
-        if !Task.isCancelled, store.signedIn {
-            store.nextImport = min(store.nextImport, Date().addingTimeInterval(300))
-        }
-    }
-
-    private static let images: URLSession = {
-        let c = URLSessionConfiguration.ephemeral
-        c.httpShouldSetCookies = false
-        c.httpCookieStorage = nil
-        c.timeoutIntervalForRequest = 8
-        return URLSession(configuration: c)
-    }()
 }
 
 struct FriendsView: View {
@@ -117,6 +61,10 @@ struct FriendsView: View {
     @State private var reviewImport = false
     var body: some View {
         List {
+            if let status = store.pullStatus {
+                RefreshStatus(status: status).listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            }
             if store.friends.isEmpty && !store.importing {
                 ContentUnavailableView("Add a chat", systemImage: "person.badge.plus", description: Text("Tap + to add a friend or group, or import from TikTok."))
             }

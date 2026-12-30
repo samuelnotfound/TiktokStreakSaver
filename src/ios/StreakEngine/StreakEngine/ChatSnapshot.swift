@@ -92,6 +92,11 @@ extension FriendConfig {
         if !displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return displayName }
         return isGroup ? username : (username.isEmpty ? "TikTok friend" : "@\(username)")
     }
+    var photoInitial: String {
+        let initial = listName.trimmingCharacters(in: .whitespacesAndNewlines)
+            .drop(while: { $0 == "@" }).prefix(1).uppercased()
+        return initial.isEmpty ? "?" : initial
+    }
     var restoreLabel: String? {
         guard !isGroup, let left = activity?.remaining, left >= 0 else { return nil }
         return left == 1 ? "1 restore left" : "\(left) restores left"

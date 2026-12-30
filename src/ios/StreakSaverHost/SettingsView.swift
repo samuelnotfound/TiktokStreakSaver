@@ -119,7 +119,6 @@ struct SettingsView: View {
     @EnvironmentObject private var store: StreakStore
     @Binding var login: Bool
     @State private var logout = false
-    @State private var confirmEvening = false
     var body: some View {
         Form {
             Section("TikTok account") {
@@ -186,25 +185,6 @@ struct SettingsView: View {
             .onChange(of: store.skipFailures) { _, _ in store.saveOptions() }
             .onChange(of: store.priority) { _, _ in store.saveOptions() }
             .onChange(of: store.autoRestore) { _, _ in store.saveOptions() }
-            Section {
-                Toggle(isOn: $store.remind) { Label("Reply reminders", systemImage: "moon") }
-                    .settingsRow()
-                Toggle(isOn: $store.quietGroups) { Label("Message quiet groups", systemImage: "person.2") }
-                    .settingsRow()
-                Button { confirmEvening = true } label: { Label("Check now", systemImage: "checkmark.circle") }
-                    .disabled(store.running).settingsRow()
-            } header: { Text("Evening check") } footer: {
-                Text(store.skipHistory ? "Turn off Skip message history to check replies and quiet groups." : "When enabled, quiet groups get a message if nobody has written today.")
-            }
-            .disabled(store.running || store.skipHistory)
-            .alert("Check now?", isPresented: $confirmEvening) {
-                Button("Cancel", role: .cancel) {}
-                Button("Check now") { Task { await store.run(evening: true) } }
-            } message: {
-                Text(store.quietGroups ? "Check replies and send a message to enabled groups that have been quiet all day." : "Check today’s replies without messaging groups.")
-            }
-            .onChange(of: store.remind) { _, _ in store.saveOptions() }
-            .onChange(of: store.quietGroups) { _, _ in store.saveOptions() }
             Section("About") {
                 Link(destination: URL(string: "https://github.com/samuelnotfound/TiktokStreakSaver/blob/main/PRIVACY.md")!) {
                     Label("Privacy policy", systemImage: "hand.raised")
@@ -243,9 +223,6 @@ struct ShortcutGuide: View {
                 Label("Add the Maintain TikTok Streaks action from Streak Saver.", systemImage: "3.circle")
             } header: { Text("Daily automation") } footer: {
                 Text("The shortcut opens Streak Saver and skips chats already confirmed today. Your iPhone may need to be unlocked.")
-            }
-            Section("Evening check") {
-                Text("Create a second daily automation for the evening, for example at 8 PM. Choose Check Streak Replies. It reminds you who has not replied and sends only to enabled groups that were quiet all day.")
             }
             Link("Open Shortcuts", destination: URL(string: "shortcuts://")!)
             Button("Enable run notifications") { StreakNotifications.requestAuthorizationIfNeeded() }

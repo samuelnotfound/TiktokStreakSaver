@@ -26,35 +26,22 @@ final class StreakStore: ObservableObject {
     @Published var displayName = AccountProfile.displayName
     @Published var checking = false
     @Published var skipHistory = SharedSettings.shared.getBool("skip_message_history")
-    @Published var showEveningResults = false
-    @Published var eveningResult: StreakRunResult?
     var nextProfileCheck: [String: Date] = [:]
     @Published var foregroundCheck: String?
-    @Published private(set) var pulling = false
-    private var pullWaiter: CheckedContinuation<Void, Never>?
-    private var pullTask: Task<Void, Never>?
+    @Published private(set) var pullStatus: String?
+    var pulling: Bool { pullStatus != nil }
 
-    // Keep the native refresh control attached to the real operation. Pulling again
-    // after choosing Background rejoins the same work instead of queueing another scan.
+    // The native control owns the only spinner and stops when this async call returns.
     func refreshFromPull() async {
         guard signedIn, !pulling, loadingLabel == nil else { return }
-        await withCheckedContinuation { waiter in
-            pullWaiter = waiter
-            pulling = true
-            if pullTask == nil {
-                pullTask = Task {
-                    defer { pullTask = nil; finishPull() }
-                    await checkActivity(refreshMessages: true, silent: true)
-                }
-            }
-        }
+        pullStatus = "Checking streaks…"
+        defer { pullStatus = nil }
+        await checkActivity(refreshMessages: true, silent: true)
     }
 
-    func finishPull() {
-        guard let waiter = pullWaiter else { return }
-        pullWaiter = nil
-        pulling = false
-        waiter.resume()
+    func checkStage(_ text: String) {
+        if pulling { pullStatus = text }
+        else if foregroundCheck != nil { foregroundCheck = text }
     }
 
     var firstLoad = true
@@ -75,8 +62,6 @@ final class StreakStore: ObservableObject {
     @Published var readIssues: [String: String] = [:]
     @Published var unresolved: [String] = []
     @Published var autoRestore = SharedSettings.shared.getBool("auto_restore", default: true)
-    @Published var remind = SharedSettings.shared.getBool("evening_remind", default: true)
-    @Published var quietGroups = SharedSettings.shared.getBool("quiet_groups", default: true)
     @Published var importing = false
     @Published var importStatus = ""
     var importTask: Task<Void, Never>?
@@ -113,7 +98,7 @@ final class StreakStore: ObservableObject {
         didSet {
             if !signedIn {
                 firstLoad = true
-                finishPull()
+                pullStatus = nil
                 photoTask?.cancel()
                 nextProfileCheck.removeAll()
                 photoRevision += 1
@@ -148,8 +133,6 @@ final class StreakStore: ObservableObject {
     func saveOptions() {
         settings.setBool("skip_message_history", skipHistory)
         settings.setBool("auto_restore", autoRestore)
-        settings.setBool("evening_remind", remind)
-        settings.setBool("quiet_groups", quietGroups)
         settings.setString(SharedConstants.messageTextKey, message)
         settings.setBool(SharedConstants.randomizeMessagesKey, randomize)
         settings.setBool(SharedConstants.skipUnreachableKey, skipFailures)
@@ -171,25 +154,22 @@ final class StreakStore: ObservableObject {
         else { nextImport = .distantPast; importStatus = ""; unresolved = [] }
     }
 
-    func run(only: Set<String>? = nil, evening: Bool = false, inspect: Bool = false, scheduled: Bool = false) async {
+    func run(only: Set<String>? = nil, inspect: Bool = false, scheduled: Bool = false) async {
         guard !running, !startingRun else { return }
-        if skipHistory && (evening || inspect) {
-            if inspect { await checkActivity(force: false, refreshMessages: true) }
-            else { progress = "Evening checks are off while message history is skipped." }
+        if skipHistory && inspect {
+            await checkActivity(refreshMessages: true)
             return
         }
         startingRun = true
         defer { startingRun = false }
-        let manual = !scheduled && !inspect && !evening
+        let manual = !scheduled && !inspect
         let selected: Set<String>? = manual ? (only ?? Set(pickerFriends.map(\.id))) : nil
         if inspect || scheduled { await importStreaks(force: inspect) }
         else if let current = importTask { await current.value }
         guard !running else { return }
-        var queue = selected.map { ids in pickerFriends.filter { ids.contains($0.id) } } ?? (evening || inspect ? enabled : (scheduled && autoRestore ? enabled : due).filter { !$0.isGroup })
-        if evening && !quietGroups { queue.removeAll { $0.isGroup } }
+        var queue = selected.map { ids in pickerFriends.filter { ids.contains($0.id) } } ?? (inspect ? enabled : (scheduled && autoRestore ? enabled : due).filter { !$0.isGroup })
         guard !queue.isEmpty else {
-            progress = evening ? "No enabled chats to check." : "No messages due today."
-            if evening && !scheduled { notice = progress }
+            progress = "No messages due today."
             return
         }
         guard signedIn, let cookies = LoginSession.cookies else {
@@ -223,8 +203,8 @@ final class StreakStore: ObservableObject {
             var pending = false
             var status = "unconfirmed"
             do {
-                let readOnly = inspect || (evening && !f.isGroup)
-                let allowPartial = !inspect && !evening && !f.isGroup
+                let readOnly = inspect
+                let allowPartial = !inspect && !f.isGroup
                 var match = await client.prepare(f, readOnly: readOnly, allowPartial: allowPartial, skipHistory: skipHistory)
                 if readOnly && f.retryActivity(after: match.status, peer: match.id, snapshot: match.activity) {
                     guard !stop, !Task.isCancelled, LoginSession.cookies == cookies else { break }
@@ -250,7 +230,7 @@ final class StreakStore: ObservableObject {
                     status = f.matchStatus(peer: match.id, name: match.name, friends: friends)
                 }
                 checked += 1
-                if status == "ok", !inspect, !evening, autoRestore, !f.isGroup, f.tikTokID == match.id,
+                if status == "ok", !inspect, autoRestore, !f.isGroup, f.tikTokID == match.id,
                    let snapshot = match.activity, snapshot.restoreDeadline != nil, (snapshot.remaining ?? 0) > 0 {
                     progress = "Restoring streak with \(f.target)…"
                     let outcome = await attemptRestore(f, snapshot: snapshot, client: client)
@@ -285,15 +265,10 @@ final class StreakStore: ObservableObject {
                         friends[i] = f
                         saveFriends()
                     }
-                    if !f.isGroup && evening {
-                        if let deadline = snapshot.restoreDeadline {
-                            reminders.append("\(f.target) · Restore by \(deadline.formatted(date: .abbreviated, time: .shortened))")
-                        } else if remind && snapshot.waiting { reminders.append("\(f.target) has not replied") }
-                    }
-                    if inspect || (f.isGroup ? (!evening || snapshot.activeToday || f.sentToday) : (evening || snapshot.wroteToday || f.sentToday)) { continue }
+                    if inspect || f.isGroup || snapshot.wroteToday || f.sentToday { continue }
                     if pending { status = "unconfirmed" }
                 }
-                if inspect || (evening && !f.isGroup) {
+                if inspect {
                     failedChecks += 1
                     if status == "login" { signedIn = false; settings.setBool(SharedConstants.authRequiredKey, true) }
                     let reason = activityFailure(status)
@@ -365,15 +340,10 @@ final class StreakStore: ObservableObject {
             progress += ". " + failureMessage("inbox")
         }
         if stop { progress = "Run stopped" }
-        let summary = evening ? "Evening check · " + progress : progress
-        progress = summary
+        let summary = progress
         let result = StreakRunResult(runTime: start, duration: String(format: "%.1fs", Date().timeIntervalSince(start)),
             success: success, errorMessage: success ? nil : summary, friendResults: results,
             headline: summary, notes: reminders.isEmpty ? nil : reminders)
-        if evening && !scheduled {
-            eveningResult = result
-            showEveningResults = true
-        }
         if !settings.addRunResult(result) { notice = "Couldn’t save this run on this device." }
         settings.setLastRun(Date())
         history = settings.getRunHistory()

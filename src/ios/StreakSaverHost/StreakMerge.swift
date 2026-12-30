@@ -19,6 +19,11 @@ struct StreakDirectory: Decodable {
 }
 
 extension StreakDirectory {
+    func photoTargets(in saved: [FriendConfig]) -> [FriendConfig] {
+        let ids = Set(friends.map(\.id))
+        return saved.filter { !$0.isGroup && ids.contains($0.tikTokID ?? "") }
+    }
+
     func missingPhoto(in saved: [FriendConfig]) -> Bool {
         let ids = Set(saved.filter { !$0.isGroup }.compactMap { $0.tikTokID })
         return friends.contains { ids.contains($0.id) && ($0.avatar ?? "").isEmpty }

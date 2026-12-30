@@ -48,6 +48,7 @@ extension StreakStore {
         guard let session = LoginSession.cookies else { return }
         let client = NativeSender(cookies: session)
         let pins = friends.filter { !$0.isGroup }.compactMap { $0.tikTokID }
+        checkStage("Checking streaks…")
         let counts = await client.counts(pins)
         guard !running, !Task.isCancelled, signedIn, LoginSession.cookies == session else { return }
         if !counts.isEmpty {
@@ -66,9 +67,7 @@ extension StreakStore {
             if !force, !refreshMessages, readIssues[f.id] == nil, let a = f.activity,
                f.isGroup || a.dayChecked || a.bothWroteToday,
                Calendar.current.isDateInToday(a.checked), Date().timeIntervalSince(a.checked) < 90 { continue }
-            if foregroundCheck != nil {
-                foregroundCheck = "Checking chat \(index + 1) of \(targets.count)…"
-            }
+            checkStage("Checking messages · \(index + 1) of \(targets.count)")
             var match = await client.prepare(f, readOnly: true)
             // Try a fresh inbox once before publishing a transient lookup failure.
             // Keep the pinned friend ID and drop only the saved chat address.

@@ -307,7 +307,7 @@ fun MainActivity.deleteChat(f: JSONObject) {
 
 private val pendingProfiles = mutableSetOf<Pair<String, String>>()
 
-private fun requestProfile(store: Store, row: JSONObject) {
+internal fun requestProfile(store: Store, row: JSONObject) {
     val key = row.id to row.handle
     if (!pendingProfiles.add(key)) return
     fetchPublicProfile(row.handle) { profile ->

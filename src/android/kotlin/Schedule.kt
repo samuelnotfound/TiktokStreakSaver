@@ -9,7 +9,6 @@ import java.util.Calendar
 fun SharedPreferences.dailyMinutes() =
     (number("fixed_time_hour", 9) * 60 + number("fixed_time_minute")).toInt().coerceIn(0, 1439)
 
-fun SharedPreferences.eveningMinutes() = number("evening_minutes", 1200).toInt().coerceIn(0, 1439)
 
 fun atMinute(minutes: Int, next: Boolean = false): Long {
     val c = Calendar.getInstance()
@@ -23,7 +22,9 @@ fun atMinute(minutes: Int, next: Boolean = false): Long {
 
 object Schedule {
     const val CHANNEL = "streak_runs"
-    private val kinds = listOf(SEND, CHECK, RETRY)
+    // Keep the old request codes so upgrades can cancel pending alarms without
+    // moving retry jobs into the retired slot.
+    private val kinds = listOf(0 to SEND, 2 to RETRY)
 
     fun arm(ctx: Context, reset: Boolean = false) {
         if (Preview.enabled) return
@@ -33,7 +34,14 @@ object Schedule {
         val jobs = ctx.getSystemService(JobScheduler::class.java)
         if (!enabled || !p.flag("send_on_battery_low", true)) jobs.cancel(LOW_JOB)
         val exact = Build.VERSION.SDK_INT < 31 || alarm.canScheduleExactAlarms()
-        for ((index, key) in kinds.withIndex()) {
+        PendingIntent.getBroadcast(
+            ctx, 1, Intent(ctx, AlarmReceiver::class.java).setAction("evening"),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_NO_CREATE,
+        )?.let { old -> alarm.cancel(old); old.cancel() }
+        jobs.cancel(201)
+        if (p.contains("alarm_evening"))
+            p.edit().remove("alarm_evening").apply()
+        for ((index, key) in kinds) {
             val pi =
                 PendingIntent.getBroadcast(
                     ctx,
@@ -45,16 +53,10 @@ object Schedule {
             var whenAt = p.number("alarm_" + key)
             // An offline job can be overdue when connectivity returns. Keep it
             // through the same local day, even if Home re-arms the alarms first.
-            if (!enabled || key == CHECK && p.flag(SKIP_HISTORY) ||
-                key == RETRY && (reset || whenAt < midnight())) whenAt = 0
-            else if (key != RETRY && (reset || whenAt <= 0)) {
-                whenAt =
-                    when (key) {
-                        CHECK -> atMinute(p.eveningMinutes(), true)
-                        else ->
-                            if (p.flag("use_fixed_time")) atMinute(p.dailyMinutes(), true)
-                            else p.nextInterval(now())
-                    }
+            if (!enabled || key == RETRY && (reset || whenAt < midnight())) whenAt = 0
+            else if (key == SEND && (reset || whenAt <= 0)) {
+                whenAt = if (p.flag("use_fixed_time")) atMinute(p.dailyMinutes(), true)
+                         else p.nextInterval(now())
             }
             p.edit().putLong("alarm_" + key, whenAt).apply()
             alarm.cancel(pi)
@@ -78,7 +80,7 @@ object Schedule {
     }
 
     fun due(ctx: Context, key: String): Boolean {
-        return !Preview.enabled && key in kinds && Store(ctx).prefs.claimAlarm(key, now())
+        return !Preview.enabled && isRunAlarm(key) && Store(ctx).prefs.claimAlarm(key, now())
     }
 
     fun finish(ctx: Context, key: String, run: Run) {
@@ -86,7 +88,7 @@ object Schedule {
         val e = p.edit()
         if (key == SEND)
             e.putLong("last_daily", now()).remove("alarm_" + SEND).remove("alarm_" + RETRY)
-        if (key != CHECK && run.retry && p.flag("is_scheduled")) {
+        if (run.retry && p.flag("is_scheduled")) {
             val count = if (p.number("retry_day") == midnight()) p.number("retry_count") else 0
             if (count < 3 && Calendar.getInstance().get(Calendar.HOUR_OF_DAY) < 23)
                 e.putLong("retry_day", midnight())
@@ -97,7 +99,7 @@ object Schedule {
         arm(ctx)
         val nm = ctx.getSystemService(NotificationManager::class.java)
         if (nm.areNotificationsEnabled())
-            nm.notify(if (key == CHECK) 3 else 2, notice(ctx, run.summary, false))
+            nm.notify(2, notice(ctx, run.summary, false))
     }
 
     @Suppress("DEPRECATION")
@@ -137,7 +139,7 @@ class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         if (Preview.enabled) return
         val key = intent.action ?: return
-        if (key !in listOf(SEND, CHECK, RETRY)) {
+        if (!isRunAlarm(key)) {
             Schedule.arm(
                 ctx,
                 key == Intent.ACTION_TIME_CHANGED ||
@@ -197,7 +199,11 @@ class SyncService : Service() {
     override fun onBind(intent: Intent): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val mode = intent?.action ?: return START_NOT_STICKY
+        val mode = intent?.action
+        if (mode == null || !isRunAlarm(mode)) {
+            stopSelfResult(startId)
+            return START_NOT_STICKY
+        }
         startForeground(1, Schedule.notice(this, "Checking today’s conversations…", true))
         if (lock == null)
             lock =

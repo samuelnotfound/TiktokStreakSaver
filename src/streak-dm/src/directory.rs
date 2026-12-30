@@ -109,11 +109,30 @@ fn profile_fields(user: &Value) -> (String, String) {
         .chars()
         .take(128)
         .collect();
-    let photo = ["avatarLarger", "avatarMedium", "avatarThumb", "avatarUrl"]
-        .iter()
-        .filter_map(|key| user[*key].as_str())
-        .find(|v| v.starts_with("https://") && v.len() <= 4096)
-        .unwrap_or("");
+    // The compact variants are sufficient for a friend row. Some responses wrap
+    // CDN links in a URL list rather than returning a single string.
+    let photo = [
+        "avatarMedium",
+        "avatarThumb",
+        "avatarLarger",
+        "avatarUrl",
+        "avatar_medium",
+        "avatar_thumb",
+        "avatar_larger",
+    ]
+    .iter()
+    .find_map(|key| {
+        let field = &user[*key];
+        let urls = field["url_list"]
+            .as_array()
+            .or_else(|| field["urlList"].as_array());
+        field
+            .as_str()
+            .into_iter()
+            .chain(urls.into_iter().flatten().filter_map(Value::as_str))
+            .find(|v| v.starts_with("https://") && v.len() <= 4096)
+    })
+    .unwrap_or("");
     (name, photo.to_owned())
 }
 
@@ -448,6 +467,16 @@ mod tests {
             ("A".into(), "https://example.test/a".into())
         );
         assert_eq!(user_data(html, "other"), None);
+    }
+
+    #[test]
+    fn photo_variants_prefer_compact_images_and_skip_invalid_urls() {
+        let user = json!({"avatarMedium":"https://example.test/medium", "avatarLarger":"https://example.test/large"});
+        assert_eq!(profile_fields(&user).1, "https://example.test/medium");
+        let nested =
+            json!({"avatar_thumb":{"url_list":["", "http://bad", "https://example.test/small"]}});
+        assert_eq!(profile_fields(&nested).1, "https://example.test/small");
+        assert!(profile_fields(&json!({})).1.is_empty());
     }
 
     #[test]

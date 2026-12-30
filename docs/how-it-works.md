@@ -26,7 +26,7 @@ Streak Saver uses two independent sources of information. TikTok’s **streak re
 
 ## Sign-in and storage
 
-TikTok handles login in an [Android WebView](../src/android/kotlin/LoginActivity.kt) or [iPhone WKWebView](../src/ios/StreakSaverHost/SettingsView.swift). The phone checks for a usable session cookie, closes the sign-in screen and begins a refresh. An existing iPhone session can satisfy the check as soon as the browser opens. A cookie can still expire or be revoked later. When TikTok rejects the session, the app can ask you to sign in again.
+TikTok handles login in an [Android WebView](../src/android/kotlin/LoginActivity.kt) or [iPhone WKWebView](../src/ios/StreakSaverHost/SettingsView.swift). The phone checks for a usable session cookie, closes the sign-in screen and begins a refresh. An existing iPhone session can satisfy the check as soon as the browser opens. A cookie can still expire or be revoked later. When TikTok rejects the session, the app can ask you to sign in again. Android starts on TikTok’s login menu. The **QR code** button opens TikTok’s own QR sign-in page in the same browser.
 
 | Destination | Data sent | Purpose |
 | --- | --- | --- |
@@ -66,7 +66,7 @@ Automatic import normally waits six hours after a complete result. Partial profi
 
 ### Photos
 
-[Android](../src/android/kotlin/Surface.kt) and [iPhone](../src/ios/StreakSaverHost/FriendsView.swift) save a small picture on the device for each friend with a TikTok account ID. When the app reopens, it can show the saved picture while fetching a newer one. If a link expires, the last good picture stays visible. Removing a friend deletes their saved thumbnail. Signing out clears all saved thumbnails.
+[Android](../src/android/kotlin/Surface.kt) and [iPhone](../src/ios/StreakSaverHost/FriendsView.swift) save a small picture on the device for each friend with a TikTok account ID. Imports load pictures for all matched friends, including those outside the visible rows. When the app reopens, it can show the saved picture while fetching a newer one. If a link expires, the last good picture stays visible. Removing a friend deletes their saved thumbnail. Signing out clears all saved thumbnails.
 
 Active flames use the day count from TikTok. They start orange and turn red at 30 days, pink at 100, purple at 200 and blue at 300. Fading flames stay gray at every tier.
 
@@ -128,7 +128,7 @@ By default, manual and scheduled runs check for outgoing messages in both the av
 
 The [Android engine](../src/android/kotlin/Engine.kt) and [iPhone store](../src/ios/StreakSaverHost/StreakStore.swift) choose which friends to process. The shared client checks each conversation separately.
 
-**Settings → Sending → Skip message history** is off by default. Turn it on to send without checking whether you’ve already messaged someone in TikTok today. The app still verifies the signed-in account and friend against the current inbox. It skips known sends and unresolved attempts saved on this device. Streak counts and profiles still refresh. Reply checks and evening messages to quiet groups pause until you turn the setting off.
+**Settings → Sending → Skip message history** is off by default. Turn it on to send without checking whether you’ve already messaged someone in TikTok today. The app still verifies the signed-in account and friend against the current inbox. It skips known sends and unresolved attempts saved on this device. Streak counts and profiles still refresh. Reply checks pause until you turn the setting off.
 
 ### Default send
 
@@ -150,11 +150,11 @@ The [Android engine](../src/android/kotlin/Engine.kt) and [iPhone store](../src/
 
 **Home** counts each live private streak once. **Active** counts bright flames. **Waiting** counts gray flames, including friends you haven’t messaged today. With 12 streaks and 1 bright flame, 11 are waiting. When TikTok confirms a flame is bright again, it moves from **Waiting** to **Active**.
 
-In **Friends**, a green check beside a friend’s name means the app found an outgoing message, received a valid send receipt or confirmed a restore since local midnight. Tap the friend to see the time of each action. Outgoing messages include those sent in TikTok. A restore earns a check when TikTok confirms it in Streak Saver or when the chat includes a recognized restore notice. Other languages or notice formats may be missed. Restoring alone does not count as sending a message. Reply reminders use chat history. A failed or partial check can leave a chat unverified without erasing a confirmed send. **Last run** shows the results of a single run. Both apps retain up to 50 run records. Pending markers are local to each installation, so two phones cannot coordinate simultaneous runs.
+In **Friends**, a green check beside a friend’s name means the app found an outgoing message, received a valid send receipt or confirmed a restore since local midnight. Tap the friend to see the time of each action. Outgoing messages include those sent in TikTok. A restore earns a check when TikTok confirms it in Streak Saver or when the chat includes a recognized restore notice. Other languages or notice formats may be missed. Restoring alone does not count as sending a message. Reply times come from chat history. A failed or partial check can leave a chat unverified without erasing a confirmed send. **Last run** shows the results of a single run. Both apps retain up to 50 run records. Pending markers are local to each installation, so two phones cannot coordinate simultaneous runs.
 
 ## Restoring a streak
 
-**Settings → Auto-restore streaks** defaults to on. The automatic path runs during a send. To restore one eligible streak manually, tap the name in **Friends** and choose **Restore streak**. The evening check can report a deadline without spending a restore.
+**Settings → Auto-restore streaks** defaults to on. The automatic path runs during a send. To restore one eligible streak manually, tap the name in **Friends** and choose **Restore streak**.
 
 1. A verified private conversation must contain the signed-in account and the linked friend. [The restorer](../src/streak-dm/src/restore.rs) requires one matching record, at least three days, the expected loss time, an open recovery window and a positive remaining count.
 2. The app records the peer ID and loss time locally before attempting recovery. This distinguishes a repeat attempt for the same loss from a separate loss in the future.
@@ -164,20 +164,17 @@ In **Friends**, a green check beside a friend’s name means the app found an ou
 
 TikTok decides whether to grant the restore. Group chats are excluded. A successful restore and a confirmed message are separate results.
 
-## Daily runs, groups and reminders
+## Daily runs and groups
 
 | Trigger | Private chats | Groups |
 | --- | --- | --- |
 | Open Friends or import | Refresh account, streak and activity data as available | A refresh can check recent activity |
 | **Send now** or daily automation | Check enabled friends and send only where still due. Auto-restore may run. | Skipped |
-| **Evening check** or **Check now** | Report missing replies and eligible restore deadlines. No follow-up private message. | With **Message quiet groups** on, send to an enabled group only after verifying it was quiet today. |
 | **Restore streak** | Check one selected friend and request recovery if eligible | Skipped |
-
-**Message quiet groups** defaults to on. Turn it off to make the evening check read-only. If any participant wrote today, the group is covered. Rename or remove a saved group if the TikTok group’s name changes.
 
 ### Android
 
-[Schedule.kt](../src/android/kotlin/Schedule.kt) tracks daily sends, evening checks and retries separately. **Scheduled runs** must be enabled. A fixed schedule uses local clock time. An interval schedule uses the last daily run and a configurable interval of 1 to 23 hours.
+[Schedule.kt](../src/android/kotlin/Schedule.kt) tracks daily sends and retries separately. **Scheduled runs** must be enabled. A fixed schedule uses local clock time. An interval schedule uses the last daily run and a configurable interval of 1 to 23 hours.
 
 - The scheduler uses an exact alarm when permitted. Otherwise it queues a network-dependent Android job. It claims a due alarm before starting network work to avoid handling the same alarm twice. Time and time-zone changes can cause the schedule to be recalculated.
 - Certain failures before submission, such as an incomplete inbox or unavailable username, can schedule a fresh check one hour later. The scheduler limits these retries to three per local day and stops scheduling them at 11 PM. Every new run checks activity and pending markers again.
@@ -186,7 +183,7 @@ TikTok decides whether to grant the restore. Group chats are excluded. A success
 
 ### iPhone
 
-[Shortcuts](../src/ios/SharedAppIntents/MaintainStreakShortcutIntent.swift) opens the app for **Maintain TikTok Streaks** or **Check Streak Replies**. The first invokes the scheduled daily run. The second invokes the evening check. A locked device or an interrupted foreground session can prevent completion. See [iPhone scheduling](ios-limitations.md).
+[Shortcuts](../src/ios/SharedAppIntents/MaintainStreakShortcutIntent.swift) opens the app for **Maintain TikTok Streaks** and starts the daily run. A locked device or an interrupted foreground session can prevent completion. See [iPhone scheduling](ios-limitations.md).
 
 The [widget](../src/ios/StreakSaverExtension/StreakSaverExtension/StreakWidget.swift) shows the streak and fading counts. It offers **Send now** only when Home has an eligible recipient. It requests another timeline at the earlier of local midnight and 30 minutes from now. The system chooses the actual refresh time. A [widget send request](../src/ios/SharedAppIntents/MaintainStreakIntent.swift) opens the host app to do the work. Incompatible signing or App Group settings can leave the widget without the app’s data.
 
@@ -208,7 +205,7 @@ The [widget](../src/ios/StreakSaverExtension/StreakSaverExtension/StreakWidget.s
 
 The library adapts the direct-message Protocol Buffers and request format from [etrnkz/tiktok-api-rs at e76afef](https://github.com/etrnkz/tiktok-api-rs/tree/e76afef). See its [MIT license](../src/streak-dm/LICENSE.tiktok-api-rs) and the local [message definitions](../src/streak-dm/src/proto.rs). This project supplies the mobile streak lookups, restore logic, recipient checks and message verification. [RusdiEneri](https://github.com/RusdiEneri/TiktokStreakSaver/commit/cca1651688862e0fbb87eace55b64cc8549b672e) contributed the original login navigation fixes.
 
-[Feener](https://github.com/eulfn/tiktok-streak-saver) inspired the evening check and the option to message quiet groups.
+[Feener](https://github.com/eulfn/tiktok-streak-saver) inspired earlier versions of the scheduling controls.
 
 ### Native interface
 

@@ -63,6 +63,15 @@ func importChats(_ manual: Bool) -> Int {
 precondition(importChats(false) == 0 && saved.isEmpty)
 precondition(importChats(true) == 2 && saved.count == 2)
 precondition(excluded == Set(["excluded_streak_14"]))
+precondition(data.photoTargets(in: saved).map(\.id) == saved.map(\.id))
+let fullList = StreakDirectory(account: nil, available: true,
+    friends: (101...112).map { entry(String($0), "friend\($0)") }, skipped: 0, missing: [])
+var newRows = [FriendConfig]()
+var ignoredRows = 0
+_ = fullList.merge(into: &newRows, skipped: &ignoredRows, includeRemoved: true, excluded: { _ in false },
+                   clear: { _ in }, renamed: { _ in })
+precondition(fullList.photoTargets(in: newRows).count == 12)
+precondition(fullList.photoTargets(in: []).isEmpty)
 saved[0].isEnabled = false
 saved[0].displayName = "Favorite"
 let legacyFields = ["ok", "12", "river", "0", "0", "0", "18", "0", "0", "0", "-1"]
@@ -282,6 +291,7 @@ precondition(DeliveryOutcome.summary([.notSent, .confirmed, .unconfirmed, .confi
 
 var plainReceipt = FriendConfig(group: false)
 plainReceipt.username = "river"
+precondition(plainReceipt.listName == "@river" && plainReceipt.photoInitial == "R")
 plainReceipt.activity = ChatSnapshot(legacyFields)
 plainReceipt.activity?.accepted = Date()
 plainReceipt.activity?.mine = Date()

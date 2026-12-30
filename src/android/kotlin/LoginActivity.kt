@@ -135,6 +135,9 @@ class LoginActivity : Surface() {
                         pad(2, 5)
                         put(loginAction("Cancel") { finish() }, 1f)
                         put(zoomControls())
+                        put(loginAction("QR code") {
+                            web.loadUrl("https://www.tiktok.com/login/qrcode")
+                        }, 1f)
                         put(
                             loginAction("Done") {
                                 if (!completeLogin())
@@ -151,7 +154,8 @@ class LoginActivity : Surface() {
                 addView(viewport, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
             }
         )
-        web.loadUrl("https://www.tiktok.com/login/phone-or-email/email")
+        // Start at TikTok’s method chooser so QR and other available options are visible.
+        web.loadUrl("https://www.tiktok.com/login")
         web.post(check)
     }
 

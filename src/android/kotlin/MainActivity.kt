@@ -160,7 +160,6 @@ class MainActivity : Surface() {
                 IMPORT -> "Importing streaks"
                 RESTORE -> "Restoring streak"
                 SEND -> "Sending messages"
-                CHECK -> "Evening check"
                 else -> "Updating streaks"
             }
             val stage = Engine.restoreProgress ?: Engine.progress.ifBlank { "Checking conversations…" }
@@ -519,22 +518,7 @@ class MainActivity : Surface() {
         Engine.submit(this, mode, ids, foreground = true) { run ->
             if (active && mode != RESTORE) {
                 val dialog = alert().setPositiveButton("Done", null)
-                if (mode == CHECK) {
-                    val lines = run.summary.lines().filter { it.isNotBlank() }
-                    dialog.setTitle(lines.firstOrNull() ?: "Evening check")
-                    if (lines.size > 1) {
-                        val results = box().apply {
-                            pad(24, 8)
-                            for (line in lines.drop(1)) {
-                                if (childCount > 0) rule()
-                                put(label(line, 15).apply { pad(0, 12) })
-                            }
-                        }
-                        dialog.setView(ScrollView(this).apply { addView(results) })
-                    } else if (lines.firstOrNull() == "Evening check") {
-                        dialog.setMessage("No reminders or group messages this time.")
-                    }
-                } else dialog.setTitle("Streak Saver").setMessage(run.summary)
+                dialog.setTitle("Streak Saver").setMessage(run.summary)
                 dialog.show()
             }
         }

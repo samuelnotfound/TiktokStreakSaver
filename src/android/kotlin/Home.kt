@@ -100,7 +100,6 @@ fun MainActivity.home() {
             val next =
                 listOf(SEND, RETRY).map { p.number("alarm_" + it) }.filter { it > 0 }.minOrNull()
             info("Next scheduled run", next?.let { stamp(it) } ?: "Pending")
-            if (!p.flag(SKIP_HISTORY)) info("Evening check", clock(atMinute(p.eveningMinutes())))
         }
     }
     body.put(status, gap = 4)
