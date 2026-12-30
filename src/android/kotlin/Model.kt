@@ -115,6 +115,22 @@ fun JSONObject.discardInvalidDm(status: String): Boolean =
 
 val JSONObject.handle
     get() = str("Username")
+// A successful profile lookup must not delay recovery of a subsequently expired image.
+// Bound repeated failures for the same URL, and forget them when the session ends.
+class PhotoRetries {
+    private val attempts = mutableMapOf<String, Pair<String, Long>>()
+
+    fun claim(id: String, url: String, at: Long): Boolean {
+        val previous = attempts[id]
+        if (previous != null && previous.first == url && at - previous.second in 0L until 300L) return false
+        attempts[id] = url to at
+        return true
+    }
+
+    fun forget(id: String) { attempts.remove(id) }
+    fun clear() { attempts.clear() }
+}
+
 // Public profile data is cosmetic. Only a verified conversation or streak links a peer.
 private val JSONObject.publicProfile
     get() =

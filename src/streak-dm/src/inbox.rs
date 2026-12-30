@@ -599,7 +599,7 @@ impl Inbox {
         let Some(cursor) = self.resume_cursor.take() else {
             return first;
         };
-        let previous = self.owner.take();
+        let previous = self.owner;
         self.read_pages(cursor, true).await?;
         self.identify_owner();
         if previous.is_some() && self.owner != previous {
@@ -751,17 +751,28 @@ impl Inbox {
         let mut anchor = 0;
         let mut seen = HashSet::from([0]);
         let small_first_page = first.is_none();
-        for index in 0..5 {
+        // Use the phone's midnight as the history boundary. Bound slow reads
+        // inside the 12-second direct lookup so an earlier page is still usable.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        for index in 0.. {
+            if tokio::time::Instant::now() >= deadline {
+                break;
+            }
+            let limit = if index == 0 { 20 } else { 100 };
+            let fetch = || async {
+                tokio::time::timeout_at(deadline, self.message_page(c, limit, anchor))
+                    .await
+                    .unwrap_or(Err("network"))
+            };
             let mut result = match first.take() {
                 Some(page) => Ok(page),
-                None => {
-                    self.message_page(c, if index == 0 { 20 } else { 100 }, anchor)
-                        .await
-                }
+                None => fetch().await,
             };
-            if index == 0 && matches!(result, Err("network" | "incomplete")) {
+            if index == 0 && matches!(result, Err("network" | "incomplete"))
+                && tokio::time::Instant::now() + Duration::from_millis(350) < deadline
+            {
                 tokio::time::sleep(Duration::from_millis(350)).await;
-                result = self.message_page(c, 20, anchor).await;
+                result = fetch().await;
             }
             let mut page = match result {
                 Ok(page) => page,
@@ -796,6 +807,11 @@ impl Inbox {
                     }
                 }
             }
+            // Notices have already been processed. Only timestamps, IDs and
+            // status are needed across pages, never the contents of a busy chat.
+            for row in &mut page.messages {
+                row.content = Vec::new();
+            }
             let empty = page.messages.is_empty();
             rows.extend(page.messages);
             if !page.has_more {
@@ -807,6 +823,11 @@ impl Inbox {
             }
             if crate::activity::day_known(c, &rows, owner, midnight) {
                 return Ok((rows, true));
+            }
+            // Only an explicit activity check needs a reply. An outgoing message
+            // already settles the send decision even when more pages exist.
+            if !read_only && crate::activity::covers_today(c, &rows, owner, midnight) {
+                return Ok((rows, false));
             }
             if page.next_cursor > 0 && seen.insert(page.next_cursor) {
                 anchor = page.next_cursor;
@@ -1059,17 +1080,33 @@ impl Inbox {
             conversation_type: 1,
             ..Default::default()
         };
-        let mut rows = match self.read_messages(&chat, 100).await {
-            Ok(page) => page.messages,
-            Err("network" | "incomplete") => vec![],
+        let page = match self.read_messages(&chat, 100).await {
+            Ok(page) => Some(page),
+            Err("network" | "incomplete") => None,
             Err(e) => return Err(e),
         };
-        let first = rows
-            .first()
+        let first = page.as_ref().and_then(|p| p.messages.first())
             .or_else(|| self.recent.get(&chat.conversation_id)?.first())
             .ok_or(error)?;
+        if !same_chat(&first.conversation_id, &chat.conversation_id) || first.conversation_short_id <= 0 {
+            return Err("account");
+        }
         chat.conversation_short_id = first.conversation_short_id;
         self.owner = Some(me);
+        // Inbox discovery may miss this chat. Use the same checked cursor walk as
+        // a normal send instead of treating the first page as the entire day.
+        let mut rows = match page {
+            Some(page) if !page.messages.is_empty() => {
+                let first_rows = page.messages.clone();
+                match self.history_pages(&chat, midnight, false, Some(me), Some(page)).await {
+                    Ok((rows, _)) => rows,
+                    Err("partial" | "network") => first_rows,
+                    Err("stale") => return Err("account"),
+                    Err(e) => return Err(e),
+                }
+            }
+            _ => Vec::new(),
+        };
         self.include_recent(&chat, &mut rows, midnight)?;
         if !rows.iter().any(|r| {
             r.status == 0
@@ -2069,6 +2106,74 @@ mod tests {
             run(api.recover_activity("friend", "22", 100, "inbox")),
             Err("rejected")
         );
+    }
+
+    #[test]
+    fn busy_day_finds_my_midnight_dm_beyond_five_pages_and_stops_at_yesterday() {
+        let midnight = 1_800_000_000;
+        for offset in [0, -1] {
+            let mut api = sample_inbox();
+            api.owner = Some(11);
+            for page in 0..6 {
+                let incoming = (0..100).map(|n| MessageBody {
+                    server_message_id: 3000 - page * 100 - n,
+                    create_time: (midnight + 800 - page * 100 - n) * 1000,
+                    ..reply()
+                }).collect();
+                api.replies.get_mut().unwrap().push_back((
+                    HISTORY, Ok(history_batch(incoming, page + 1, true))
+                ));
+            }
+            let mine = MessageBody {
+                sender: 11,
+                server_message_id: 40,
+                create_time: (midnight + offset) * 1000,
+                ..reply()
+            };
+            api.replies.get_mut().unwrap().push_back((
+                HISTORY, Ok(history_batch(vec![mine], 7, true))
+            ));
+            let chat = target_dm();
+            let (rows, _) = run(api.history(&chat, midnight, false, None)).unwrap();
+            assert_eq!(api.history_anchors.get_mut().unwrap().as_slice(), &[0, 1, 2, 3, 4, 5, 6]);
+            let latest = api.activity(&chat, &rows);
+            assert_eq!(latest.split('|').next().unwrap().parse::<i64>().unwrap(), midnight + offset);
+            assert!(api.attempted.is_empty());
+        }
+    }
+
+    #[test]
+    fn recovered_send_checks_the_next_page_for_my_existing_dm() {
+        let mut api = sample_inbox();
+        let mine = MessageBody {
+            sender: 11,
+            server_message_id: 41,
+            create_time: 105,
+            ..reply()
+        };
+        api.replies.get_mut().unwrap().extend([
+            (HISTORY, Ok(history_batch(vec![reply()], 47, true))),
+            (HISTORY, Ok(dm_page(vec![mine]))),
+        ]);
+        let (_, rows) = run(api.recover_friend("friend", "22", "inbox", 100)).unwrap();
+        assert!(rows.iter().any(|row| row.sender == 11 && row.create_time == 105));
+        assert_eq!(api.history_anchors.get_mut().unwrap().as_slice(), &[0, 47]);
+        assert!(api.attempted.is_empty());
+    }
+
+    #[test]
+    fn send_stops_on_my_first_confirmed_message_without_reading_for_a_reply() {
+        let mut api = sample_inbox();
+        api.owner = Some(11);
+        let mine = MessageBody { sender: 11, ..reply() };
+        api.replies.get_mut().unwrap().extend([
+            (HISTORY, Ok(history_batch(vec![mine], 47, true))),
+            (HISTORY, Err("network")),
+        ]);
+        let (rows, _) = run(api.history(&target_dm(), 100, false, None)).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(api.history_anchors.get_mut().unwrap().as_slice(), &[0]);
+        assert!(api.attempted.is_empty());
     }
 
     #[test]

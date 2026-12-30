@@ -72,6 +72,10 @@ _ = fullList.merge(into: &newRows, skipped: &ignoredRows, includeRemoved: true, 
                    clear: { _ in }, renamed: { _ in })
 precondition(fullList.photoTargets(in: newRows).count == 12)
 precondition(fullList.photoTargets(in: []).isEmpty)
+let omittedFriend = saved[0]
+let warm = fullList.photoTargets(in: [omittedFriend, FriendConfig(group: true)] + newRows)
+precondition(warm.count == 13 && warm.last?.id == omittedFriend.id)
+precondition(warm.prefix(12).map(\.id) == newRows.map(\.id))
 saved[0].isEnabled = false
 saved[0].displayName = "Favorite"
 let legacyFields = ["ok", "12", "river", "0", "0", "0", "18", "0", "0", "0", "-1"]

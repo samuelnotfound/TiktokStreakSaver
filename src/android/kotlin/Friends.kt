@@ -335,11 +335,12 @@ fun MainActivity.deleteChat(f: JSONObject) {
 private val pendingProfiles = mutableSetOf<Pair<String, String>>()
 
 internal fun requestProfile(store: Store, row: JSONObject) {
+    val session = cookies() ?: return
     val key = row.id to row.handle
     if (!pendingProfiles.add(key)) return
     fetchPublicProfile(row.handle) { profile ->
         pendingProfiles.remove(key)
-        Engine.applyProfile(store, key.first, key.second, profile)
+        if (cookies() == session) Engine.applyProfile(store, key.first, key.second, profile)
     }
 }
 

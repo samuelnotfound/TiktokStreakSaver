@@ -11,6 +11,7 @@ extension StreakStore {
             SharedSettings.shared.setBool("excluded_streak_" + key, true)
         }
         nextProfileCheck.removeValue(forKey: friend.id)
+        nextProfileCheck.removeValue(forKey: friend.id + ":expired")
         readIssues.removeValue(forKey: friend.id)
         friends.removeAll { $0.id == friend.id }
         saveFriends()
@@ -19,11 +20,13 @@ extension StreakStore {
 
     // A directory page can have a valid account ID but no display information.
     func completeProfile(_ row: FriendConfig, replaceExpired: Bool = false) async {
+        // A recent name lookup must not postpone the first retry of an expired photo.
+        let key = replaceExpired ? row.id + ":expired" : row.id
         guard !row.isGroup, !row.username.isEmpty, signedIn,
               replaceExpired || row.displayName.isEmpty || AccountProfile.photoURL(row.avatar ?? "") == nil,
-              (nextProfileCheck[row.id] ?? .distantPast) <= Date(),
+              (nextProfileCheck[key] ?? .distantPast) <= Date(),
               let session = LoginSession.cookies else { return }
-        nextProfileCheck[row.id] = Date().addingTimeInterval(300)
+        nextProfileCheck[key] = Date().addingTimeInterval(300)
         guard let profile = await NativeSender(cookies: session).profile(row.username, fallback: false),
               !Task.isCancelled, !running, signedIn, LoginSession.cookies == session,
               let index = friends.firstIndex(where: { $0.id == row.id && $0.username == row.username }),
@@ -61,12 +64,18 @@ extension StreakStore {
                 photo = AccountProfile.photo
                 photoTask?.cancel()
                 photoTask = Task {
-                    await AccountProfile.updatePhoto(avatar: account.avatar, id: account.id, session: session)
+                    let loaded = await AccountProfile.updatePhoto(avatar: account.avatar, id: account.id, session: session)
+                    if !loaded, !Task.isCancelled, signedIn, LoginSession.cookies == session,
+                       let fresh = await NativeSender(cookies: session).profile(account.username, fallback: false),
+                       fresh.id == account.id {
+                        _ = await AccountProfile.updatePhoto(avatar: fresh.avatar, id: account.id, session: session)
+                    }
                     guard !Task.isCancelled, signedIn, LoginSession.cookies == session else { return }
                     photo = AccountProfile.photo
                 }
             }
             guard let directory, directory.available else {
+                preloadFriendPhotos()
                 importStatus = "Couldn’t check your streaks. Your saved friends are unchanged."
                 return
             }
@@ -97,8 +106,7 @@ extension StreakStore {
                 nextImport = Date().addingTimeInterval(6 * 3600)
             }
             // Images should neither block the first chat check nor keep the spinner up.
-            photoPreload?.cancel()
-            photoPreload = Task { await loadImportedPhotos(directory) }
+            preloadFriendPhotos(directory)
             importStatus = ""
             if skipped > 0 { unresolved.append("\(skipped) conflicting or invalid account records. Check saved usernames.") }
         }
@@ -106,8 +114,13 @@ extension StreakStore {
     }
 
     // Import also runs from Home, where no friend rows exist to start image downloads.
-    private func loadImportedPhotos(_ directory: StreakDirectory) async {
-        let targets = directory.photoTargets(in: friends)
+    func preloadFriendPhotos(_ directory: StreakDirectory? = nil) {
+        let targets = directory?.photoTargets(in: friends) ?? friends.filter { !$0.isGroup }
+        photoPreload?.cancel()
+        photoPreload = Task { await loadImportedPhotos(targets) }
+    }
+
+    private func loadImportedPhotos(_ targets: [FriendConfig]) async {
         guard !targets.isEmpty else { return }
         let revision = photoRevision
         await withTaskGroup(of: Void.self) { group in

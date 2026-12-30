@@ -20,8 +20,11 @@ struct StreakDirectory: Decodable {
 
 extension StreakDirectory {
     func photoTargets(in saved: [FriendConfig]) -> [FriendConfig] {
+        // Import can omit saved contacts. Warm those too, behind the newly imported rows.
         let ids = Set(friends.map(\.id))
-        return saved.filter { !$0.isGroup && ids.contains($0.tikTokID ?? "") }
+        let rows = saved.filter { !$0.isGroup && ($0.tikTokID != nil || !$0.username.isEmpty) }
+        return rows.filter { ids.contains($0.tikTokID ?? "") } +
+            rows.filter { !ids.contains($0.tikTokID ?? "") }
     }
 
     func missingPhoto(in saved: [FriendConfig]) -> Bool {

@@ -256,6 +256,9 @@ struct LoginView: View {
         browser.stopLoading()
         store.nextImport = .distantPast
         store.signedIn = true
+        store.nextProfileCheck.removeAll()
+        store.photoRevision += 1
+        store.preloadFriendPhotos()
         dismiss()
         store.refresh()
         return true

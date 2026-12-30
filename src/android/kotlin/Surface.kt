@@ -38,7 +38,10 @@ fun initializePhotoFiles(root: java.io.File) {
     photoFiles = PhotoFiles(root)
 }
 
+private val photoRetries = PhotoRetries()
+
 fun forgetPhoto(id: String) {
+    photoRetries.forget(id)
     if (id.isEmpty()) return
     photos.remove("id:$id")
     loading.remove("id:$id")
@@ -47,6 +50,7 @@ fun forgetPhoto(id: String) {
 }
 
 fun clearPhotos() {
+    photoRetries.clear()
     photos.evictAll()
     photoViews.clear()
     loading.clear()
@@ -60,7 +64,25 @@ private val profileLookups = Executors.newFixedThreadPool(2)
 fun preloadPhotos(store: Store) {
     if (Preview.enabled || store.prefs.flag("auth_required")) return
     val account = JSONObject(store.prefs.getString("profile", "{}") ?: "{}")
-    loadPhoto(account.str("avatar"), account.str("id"))
+    val accountId = account.str("id")
+    val url = account.str("avatar")
+    val handle = account.str("username").removePrefix("@")
+    fun refreshAccount() {
+        if (accountId.isEmpty() || handle.isBlank() || !photoRetries.claim(accountId, url, now())) return
+        val session = cookies() ?: return
+        fetchPublicProfile(handle) { profile ->
+            if (profile == null || profile.str("id") != accountId || profile.str("avatar").isBlank() ||
+                store.prefs.flag("auth_required") || cookies() != session) return@fetchPublicProfile
+            val current = JSONObject(store.prefs.getString("profile", "{}") ?: "{}")
+            if (current.str("id") != accountId || current.str("avatar") != url) return@fetchPublicProfile
+            current.put("avatar", profile.str("avatar"))
+            store.prefs.edit().putString("profile", current.toString()).apply()
+            loadPhoto(profile.str("avatar"), accountId)
+            Engine.updated?.invoke()
+        }
+    }
+    if (url.isBlank()) refreshAccount()
+    loadPhoto(url, accountId, onExpired = ::refreshAccount)
     for (row in store.friends()) {
         if (row.group) continue
         preloadFriendPhoto(store, row)
@@ -70,9 +92,12 @@ fun preloadPhotos(store: Store) {
 fun preloadFriendPhoto(store: Store, row: JSONObject) {
     if (row.group || Preview.enabled || store.prefs.flag("auth_required")) return
     val canLookup = now() >= row.optLong("profileNext")
-    if (canLookup && (row.avatar.isBlank() || row.displayName.isBlank())) requestProfile(store, row)
+    val key = row.peer.ifBlank { row.id }
+    if ((row.avatar.isBlank() && photoRetries.claim(key, "", now())) ||
+        (canLookup && row.displayName.isBlank())) requestProfile(store, row)
     loadPhoto(row.avatar, row.peer, onExpired = {
-        if (canLookup && row.avatar.isNotBlank() && !store.prefs.flag("auth_required"))
+        if (row.avatar.isNotBlank() && !store.prefs.flag("auth_required") &&
+            photoRetries.claim(key, row.avatar, now()))
             requestProfile(store, row)
     })
 }
@@ -138,10 +163,12 @@ private fun loadPhoto(address: String, peerId: String, view: ImageView? = null,
     } else refresh()
 }
 
-private fun photo(address: String): Bitmap? {
-    val url = URL(address)
+private fun photo(address: String): Bitmap? =
+    publicBytes(URL(address), image = true)?.let { decodePhoto(it) }
+
+private fun trustedImage(url: URL): Boolean {
     if (
-        url.protocol != "https" ||
+        url.protocol != "https" || url.userInfo != null || url.port !in listOf(-1, 443) ||
             listOf(
                     "tiktokcdn.com",
                     "tiktokcdn-us.com",
@@ -154,8 +181,8 @@ private fun photo(address: String): Bitmap? {
                 )
                 .none { url.host == it || url.host.endsWith("." + it) }
     )
-        return null
-    return publicBytes(url)?.let { decodePhoto(it) }
+        return false
+    return true
 }
 
 private fun decodePhoto(bytes: ByteArray): Bitmap? {
@@ -168,13 +195,18 @@ private fun decodePhoto(bytes: ByteArray): Bitmap? {
     return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
 }
 
-private fun publicBytes(url: URL): ByteArray? {
+private fun publicBytes(url: URL, image: Boolean = false, redirects: Int = 2): ByteArray? {
+    if (image && !trustedImage(url)) return null
     val net = url.openConnection() as HttpsURLConnection
     return try {
         net.instanceFollowRedirects = false
         net.readTimeout = 6000
         net.connectTimeout = 6000
         net.useCaches = false
+        if (image && redirects > 0 && net.responseCode in listOf(301, 302, 303, 307, 308)) {
+            val location = net.getHeaderField("Location") ?: return null
+            return publicBytes(URL(url, location), image = true, redirects = redirects - 1)
+        }
         if (net.responseCode != 200 || net.contentLength > 4194304) return null
         net.inputStream.use { input ->
             val stream = java.io.ByteArrayOutputStream()
