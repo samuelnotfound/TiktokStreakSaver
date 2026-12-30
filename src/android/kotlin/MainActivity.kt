@@ -32,7 +32,6 @@ class MainActivity : Surface() {
     var updateCheck: (() -> Unit)? = null
     var updateChatSheet: (() -> Unit)? = null
     var updateImportItem: (() -> Unit)? = null
-    private val pendingFriends = mutableSetOf<String>()
     private var loadingDialog: androidx.appcompat.app.AlertDialog? = null
     private var loadingStage: TextView? = null
     private var visibleProfile: String? = null
@@ -115,10 +114,7 @@ class MainActivity : Surface() {
             showLoading()
             if (!Engine.busy) {
                 if (refreshPending) refresh(immediate = true, manual = manualPending)
-                else {
-                    pull.isRefreshing = false
-                    if (pendingFriends.isNotEmpty()) checkAddedFriend(pendingFriends.first())
-                }
+                else pull.isRefreshing = false
             }
             updateImportItem?.invoke()
             updateChatSheet?.invoke()
@@ -162,7 +158,7 @@ class MainActivity : Surface() {
     fun showLoading() {
         val mode = Engine.foregroundMode ?: if (pullInProgress && Engine.refreshingAll || manualPending && Engine.busy) READ else null
         if (pullInProgress) {
-            if (mode == READ && active && loggedIn()) {
+            if ((mode == READ || mode == PULL) && active && loggedIn()) {
                 pull.isEnabled = false
                 pullHeader.visibility = View.VISIBLE
                 pullStage.text = Engine.progress.ifBlank { "Checking streaks…" }
@@ -228,14 +224,6 @@ class MainActivity : Surface() {
         }
     }
 
-    fun checkAddedFriend(id: String) {
-        pendingFriends.add(id)
-        if (Engine.busy) return
-        val targets = pendingFriends.toSet()
-        pendingFriends.clear()
-        if (loggedIn()) Engine.submit(this, READ, targets)
-    }
-
     fun refresh(includeRemoved: Boolean = false, immediate: Boolean = false, manual: Boolean = false) {
         if (!loggedIn() || Preview.enabled) {
             manualPending = false
@@ -264,7 +252,7 @@ class MainActivity : Surface() {
         refreshPending = false
         lastCheck = now()
         Engine.progress = if (includeRemoved) "Finding streaks…" else ""
-        Engine.submit(this, if (includeRemoved) IMPORT else READ, foreground = block) { run ->
+        Engine.submit(this, if (includeRemoved) IMPORT else if (manual) PULL else READ, foreground = block) { run ->
             if (includeRemoved && active && run.summary.isNotBlank()) tip(run.summary)
         }
         if (block) showLoading()

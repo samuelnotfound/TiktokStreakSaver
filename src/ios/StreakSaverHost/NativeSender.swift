@@ -63,12 +63,15 @@ actor NativeSender {
         return profile
     }
 
-    func prepare(_ friend: FriendConfig, readOnly: Bool = false, allowPartial: Bool = false, skipHistory: Bool = false) -> (status: String, id: String, name: String, activity: ChatSnapshot?) {
+    // Values match streak_prepare. Only a restore can omit the message check.
+    enum Purpose: Int32 { case activity = 1, send = 2, restore = 3 }
+
+    func prepare(_ friend: FriendConfig, for purpose: Purpose) -> (status: String, id: String, name: String, activity: ChatSnapshot?) {
         guard let session else { return ("login", "", "", nil) }
         let name = friend.isGroup ? friend.displayName : friend.username
         guard !name.contains("\0") else { return ("missing", "", "", nil) }
-        guard !skipHistory || !friend.isGroup else { return ("invalid", "", "", nil) }
-        let mode: Int32 = skipHistory ? 3 : (readOnly ? 1 : (allowPartial && !friend.isGroup ? 2 : 0))
+        guard purpose == .activity || !friend.isGroup else { return ("invalid", "", "", nil) }
+        let mode = purpose.rawValue
         let pointer = name.withCString { value in
             (friend.tikTokID ?? "").withCString { peer in
                 (friend.activity?.savedDM ?? "").withCString { saved in
@@ -79,7 +82,7 @@ actor NativeSender {
         }
         guard let pointer else { return ("incomplete", "", "", nil) }
         let fields = String(cString: pointer).components(separatedBy: "|")
-        guard fields[0] == "ok", let snapshot = ChatSnapshot(fields, previous: friend.activity, historyRead: !skipHistory) else {
+        guard fields[0] == "ok", let snapshot = ChatSnapshot(fields, previous: friend.activity, historyRead: purpose != .restore) else {
             return (fields[0] == "ok" ? "incomplete" : fields[0], "", "", nil)
         }
         return ("ok", fields[1], fields[2], snapshot)

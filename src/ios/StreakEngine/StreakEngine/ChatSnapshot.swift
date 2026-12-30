@@ -139,9 +139,18 @@ extension FriendConfig {
         (lastMessageSent.map { Calendar.current.isDateInToday($0) } ?? false) ||
             (isGroup && activity?.activeToday == true)
     }
-    // Hide yellow streaks from manual sends. Scheduled runs still check daily activity.
+    // Re-evaluated after fetching streaks for both manual and scheduled sends.
     var inRecipientPicker: Bool {
         isEnabled && !isGroup && !sentToday && activity?.wroteToday != true && (!live || fading)
+    }
+}
+
+enum RefreshScope: Equatable {
+    case automatic, streaks, importStreaks, activity(String)
+
+    var activityID: String? {
+        if case let .activity(id) = self { return id }
+        return nil
     }
 }
 
@@ -153,9 +162,13 @@ enum FriendSection: String, CaseIterable {
 }
 
 extension FriendConfig {
-    // A colored flame can skip a bulk history read only if TikTok just confirmed it.
-    func needsActivityRead(refreshed: Set<String>, targeted: Bool) -> Bool {
-        (targeted || (isEnabled && !isGroup)) && !(refreshed.contains(id) && activeStreak)
+    var canRestore: Bool {
+        isEnabled && !isGroup && tikTokID != nil &&
+            activity?.restoreDeadline != nil && (activity?.remaining ?? 0) > 0
+    }
+
+    func needsSendCheck(autoRestore: Bool) -> Bool {
+        inRecipientPicker || (autoRestore && canRestore)
     }
 
     var friendSection: FriendSection {

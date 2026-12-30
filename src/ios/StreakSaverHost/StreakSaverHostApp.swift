@@ -182,7 +182,6 @@ struct TodayView: View {
     @State private var selection = false
     @State private var showRuns = false
     @State private var pendingIDs = Set<String>()
-    @State private var showPending = false
     @State private var confirm = false
     private var due: [FriendConfig] { store.pickerFriends }
     private var hasFriends: Bool { store.enabled.contains { !$0.isGroup } }
@@ -195,14 +194,6 @@ struct TodayView: View {
                 Metric(label: "Active", count: "\(progress.active)", icon: "flame.fill", color: .orange)
                 Metric(label: "Waiting", count: "\(progress.waiting)", icon: "clock", color: .secondary)
             }
-            if !store.skipHistory, let pending = progress.pendingActivity, !store.checking, !store.running {
-                Button { showPending = true } label: {
-                    HStack {
-                        Text(pending)
-                        Image(systemName: "chevron.right").font(.caption2)
-                    }.font(.footnote).foregroundStyle(.secondary)
-                }.accessibilityHint("Review chats and retry activity checks")
-            }
             Button { showRuns = true } label: {
                 HStack(spacing: 6) {
                     Text("Last run").foregroundStyle(.secondary)
@@ -214,20 +205,6 @@ struct TodayView: View {
                 }.font(.subheadline).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityHint("Show run results")
         }.padding(20).progressCard()
-        .alert("Pending activity", isPresented: $showPending) {
-            Button("Retry checks") {
-                let ids = Set(progress.pending.map(\.id))
-                Task { await store.checkActivity(refreshMessages: true, only: ids) }
-            }.disabled(store.checking || store.running || progress.pending.isEmpty)
-            Button("Close", role: .cancel) {}
-        } message: {
-            Text(progress.pending.map { f in
-                let reason = store.readIssues[f.id] ?? (f.activity?.verifiedToday == true
-                    ? "Sent today. Reply history is incomplete." : "Today’s messages haven’t fully loaded.")
-                let flame = f.fading ? "Fading" : "Active"
-                return "\(f.listName) · \(flame)\n\(reason)"
-            }.joined(separator: "\n\n"))
-        }
     }
     var body: some View {
         ScrollView {
@@ -280,7 +257,7 @@ struct TodayView: View {
         .navigationDestination(isPresented: $showRuns) { HistoryView() }
         .sheet(isPresented: $selection) { RecipientPicker() }
         .onChange(of: due.map(\.id)) { _, ids in if ids.isEmpty { confirm = false } }
-        .alert(store.skipHistory ? "Send now?" : "Check chats and send?", isPresented: $confirm) {
+        .alert("Check chats and send?", isPresented: $confirm) {
             Button("Cancel", role: .cancel) {}
             Button("Send now") { let chosen = pendingIDs; Task { await store.run(only: chosen) } }
         } message: {

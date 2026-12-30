@@ -34,15 +34,6 @@ fun MainActivity.settings() {
                 }
                 .show()
         }
-        option("Skip message history", p.flag(SKIP_HISTORY), icon = R.drawable.ic_send) { on ->
-            p.edit().putBoolean(SKIP_HISTORY, on).apply()
-            Schedule.arm(this@settings)
-            draw()
-            if (!on) refresh(immediate = true)
-        }
-        put(label("By default, the app skips friends you’ve already messaged today. With this setting on, the app skips that check and sends the message anyway.", 13, muted).apply {
-            setPaddingRelative(dp(35), 0, 0, dp(8))
-        })
         option("Auto-restore streaks", p.flag("auto_restore", true), icon = R.drawable.ic_restore) {
             p.edit().putBoolean("auto_restore", it).apply()
         }
