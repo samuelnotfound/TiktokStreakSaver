@@ -8,7 +8,7 @@ The iOS 17 app uses SwiftUI. The main target handles sign-in, settings, Shortcut
 2. Download **StreakSaver-iOS-unsigned** and unzip it.
 3. Sign the IPA using your own Apple development or distribution setup. The app and widget need compatible signing profiles and the same App Group. An unsigned IPA cannot install directly on an iPhone.
 
-If signing removes the shared group, the app can still use its own storage but the widget cannot share its data. For the daily and evening automations, follow [the setup guide](../../README.md#get-started).
+If signing removes the shared group, the app can still use its own storage but the widget cannot share its data. To schedule daily messages, follow [the Shortcuts setup guide](../../docs/ios-limitations.md).
 
 ## Build on macOS
 

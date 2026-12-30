@@ -9,6 +9,6 @@ Choose times when you expect the phone to be unlocked. iOS may prevent an automa
 
 After setup, tap **Last run** on Home and compare your results with your TikTok inbox. If a send is unconfirmed, check the conversation before you retry. If the session expires, sign in again. Auto-restore is on by default. A daily run can spend a limited restore for an eligible friend. Use Settings to turn it off or Friends to restore manually.
 
-Workflow IPAs require signing. Check that the app still opens after signing or renewing it and that both Shortcuts actions are available. Shared widget data also depends on the App Group entitlement.
+Workflow IPAs require signing. Check that the app still opens after signing or renewing it and that **Maintain TikTok Streaks** appears in Shortcuts. Shared widget data also depends on the App Group entitlement.
 
-[Setup and schedule](../README.md#get-started) · [Build and signing](../src/ios/README.md)
+[Getting started](../README.md#-getting-started) · [Build and signing](../src/ios/README.md)
