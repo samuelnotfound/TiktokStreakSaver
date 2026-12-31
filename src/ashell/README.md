@@ -10,15 +10,32 @@ View your TikTok streaks in a-Shell or a-Shell mini on iPhone. No separate IPA, 
 ## Install
 
 1. Open [a-Shell](https://apps.apple.com/app/a-shell/id1473805438) or [a-Shell mini](https://apps.apple.com/app/a-shell-mini/id1543537943).
-2. Review the [installer](install.py) and run this command in a-Shell.
+2. Start in **Documents**. If the prompt says `[~]$`, run `cd Documents`. If it already says `[Documents]$`, skip this step.
+3. Review the [installer](install.py). Run each command **separately**, pressing Return after each. Stop if a command reports an error.
+
+Download the installer.
 
 ```sh
-curl -fL https://raw.githubusercontent.com/samuelnotfound/TiktokStreakSaver/a-shell/src/ashell/install.py -o "$HOME/Documents/install-streaksaver.py" && python3 "$HOME/Documents/install-streaksaver.py" && streaksaver
+curl -fL -o install-streaksaver.py https://raw.githubusercontent.com/samuelnotfound/TiktokStreakSaver/a-shell/src/ashell/install.py
 ```
 
-3. Tap **Explore sample streaks** to try the interface offline. To open it again, type `streaksaver`. For a Home Screen icon, make an Apple Shortcut with a-Shell’s **Execute Command** action, enter `streaksaver`, choose to open the app and add the shortcut to your Home Screen.
+Install the files.
 
-The installer checks all six app files against their SHA-256 hashes before updating the command. Rerun the same command to update. To uninstall, remove the `streaksaver` launcher in `~/Documents/bin`, its `~/Documents/.streak-saver` folder and the installer you downloaded.
+```sh
+python3 install-streaksaver.py
+```
+
+After you see **Installed**, open Streak Saver.
+
+```sh
+streaksaver
+```
+
+If a-Shell cannot find the new command, run `python3 bin/streaksaver` from Documents. If curl reports that it cannot resolve the host `python3`, check that you ran the commands on separate lines.
+
+Tap **Explore sample streaks** to try the interface offline. To open it again, type `streaksaver`. For a Home Screen icon, make an Apple Shortcut with a-Shell’s **Execute Command** action, enter `streaksaver`, choose to open the app and add the shortcut to your Home Screen.
+
+The installer checks all six app files against their SHA-256 hashes before updating the command. Repeat the download and install steps to update. To uninstall, remove the `streaksaver` launcher in `~/Documents/bin`, its `~/Documents/.streak-saver` folder and the installer you downloaded.
 
 ## Using your own data
 
