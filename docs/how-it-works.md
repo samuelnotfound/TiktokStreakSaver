@@ -13,7 +13,7 @@ The app combines those results with locally saved settings and activity. A strea
 
 ## Architecture at a glance
 
-\`\`\`text
+```text
                          Streak Saver
                                │
                  ┌─────────────┴─────────────┐
@@ -31,7 +31,7 @@ The app combines those results with locally saved settings and activity. A strea
           TikTok messaging               TikTok streak
              service                       service
        inbox / history / send          counts / restore
-\`\`\`
+```
 
 The platform applications handle the interface, login, local settings, notifications, and scheduling. The Rust library handles the shared network and conversation work. Android and iOS therefore use the same core messaging implementation rather than maintaining separate copies of the TikTok protocol.
 
@@ -44,14 +44,14 @@ Sign-in happens in an embedded browser:
 
 After sign-in, the app reads the applicable TikTok cookies and passes them to the native messaging engine. The browser is used to authenticate; normal message sending does not depend on clicking around the TikTok website.
 
-On Android, the app reads cookies from Android's \`CookieManager\`. On iOS, the app exports eligible cookies from the WebKit cookie store, checks their domain, path, and expiry, and requires one unambiguous \`sessionid\` value. The session is checked again during a run so a logout, expiry, or account change can stop further work.
+On Android, the app reads cookies from Android's `CookieManager`. On iOS, the app exports eligible cookies from the WebKit cookie store, checks their domain, path, and expiry, and requires one unambiguous `sessionid` value. The session is checked again during a run so a logout, expiry, or account change can stop further work.
 
 ### Network destinations
 
 | Service | What Streak Saver uses it for |
 |---|---|
-| \`im-api-sg.tiktok.com\` | Resolve conversations, read message history, submit messages, and verify messages. |
-| \`api-va.tiktokv.com\` | Read streak records and request streak restoration. |
+| `im-api-sg.tiktok.com` | Resolve conversations, read message history, submit messages, and verify messages. |
+| `api-va.tiktokv.com` | Read streak records and request streak restoration. |
 | Public TikTok profile pages | Resolve public usernames, display names, and profile pictures. These lookups do not need the authenticated messaging cookie. |
 
 Requests go from the device to TikTok. The project does not operate a server that relays messages, and the app has no analytics, advertising, or third-party tracking SDKs. See [PRIVACY.md](../PRIVACY.md) for the data stored locally and the network connections used by the app.
@@ -92,15 +92,15 @@ The [streak decoder](../src/streak-dm/src/activity.rs) reads TikTok's streak rec
 
 | Record field | Meaning |
 |---|---|
-| \`kind\` | Conversation type. Private streaks use type \`1\`. |
-| \`chat\` | Conversation identifier associated with the streak. |
-| \`days\` | Reported streak day count. |
-| \`active_before\` | Time when the bright/active phase ends and the flame becomes fading. |
-| \`end_at\` | Time when the current streak expires. It also identifies the particular loss being considered for restoration. |
-| \`restore_until\` | Deadline for requesting a restore. |
-| \`remaining\` | Remaining restore count when TikTok supplies it. Missing means unknown; zero means no restore is available. |
+| `kind` | Conversation type. Private streaks use type `1`. |
+| `chat` | Conversation identifier associated with the streak. |
+| `days` | Reported streak day count. |
+| `active_before` | Time when the bright/active phase ends and the flame becomes fading. |
+| `end_at` | Time when the current streak expires. It also identifies the particular loss being considered for restoration. |
+| `restore_until` | Deadline for requesting a restore. |
+| `remaining` | Remaining restore count when TikTok supplies it. Missing means unknown; zero means no restore is available. |
 
-A private streak is treated as live when it has at least three days and its \`end_at\` is still in the future. It is bright while \`active_before\` is also in the future; after that it is shown as fading. The displayed day count and deadline come from TikTok, while the definition of “today” for message checks uses local midnight on the phone.
+A private streak is treated as live when it has at least three days and its `end_at` is still in the future. It is bright while `active_before` is also in the future; after that it is shown as fading. The displayed day count and deadline come from TikTok, while the definition of “today” for message checks uses local midnight on the phone.
 
 A streak can therefore be fading but not yet expired. Those chats may still need a message. A gray flame alone does not establish who last replied or whether a message was already sent today.
 
@@ -181,7 +181,7 @@ Restoration is limited to private chats. Before requesting one, the [restore cli
 
 - The conversation is verified and includes the signed-in account and the saved friend.
 - There is exactly one matching private streak record.
-- The streak has at least three days and the loss time matches the expected \`end_at\`.
+- The streak has at least three days and the loss time matches the expected `end_at`.
 - The streak has expired, the restore deadline is still in the future, and TikTok reports a positive remaining restore count.
 
 The engine then requests current eligibility information and refreshes the streak records. It checks the same conversation, day count, loss time, deadline, and remaining count again before submitting the restore request.
@@ -200,9 +200,9 @@ The app supports a fixed local clock time or an interval of 1–23 hours. Interv
 
 When enhanced scheduling is enabled and Android permits exact alarms, the app tries these routes in order:
 
-1. **Alarm clock alarm.** Uses \`AlarmManager.setAlarmClock()\`.
-2. **Exact alarm.** Falls back to \`setExactAndAllowWhileIdle()\`.
-3. **Network job.** If exact scheduling is unavailable or registration fails, uses \`JobScheduler\` with a minimum delay and a network requirement.
+1. **Alarm clock alarm.** Uses `AlarmManager.setAlarmClock()`.
+2. **Exact alarm.** Falls back to `setExactAndAllowWhileIdle()`.
+3. **Network job.** If exact scheduling is unavailable or registration fails, uses `JobScheduler` with a minimum delay and a network requirement.
 
 The JobScheduler fallback is not an exact-time guarantee. Android can defer it, and the network condition means it waits for connectivity. The app records which route was registered and surfaces a scheduling issue if registration fails.
 
@@ -210,7 +210,7 @@ The alarm receiver re-arms schedules after device boot, app replacement/update, 
 
 ### Per-recipient recovery checkpoints
 
-The foreground service is deliberately \`START_NOT_STICKY\`; it does not rely on Android recreating that service with the original intent. Instead, the app maintains a separate recovery record and a persisted JobScheduler backup.
+The foreground service is deliberately `START_NOT_STICKY`; it does not rely on Android recreating that service with the original intent. Instead, the app maintains a separate recovery record and a persisted JobScheduler backup.
 
 For a scheduled run:
 
@@ -274,43 +274,43 @@ Run history is stored on the device. Pending-send and restore markers are also l
 
 ## 11. Native Rust interface
 
-The Rust library is compiled for each platform and called through a small native interface. Android uses a [JNI bridge](../src/android/bridge.c) and packages Rust shared libraries for \`arm64-v8a\` and \`x86_64\`. iOS links the Rust library as a static library and calls it from [NativeSender.swift](../src/ios/StreakSaverHost/NativeSender.swift).
+The Rust library is compiled for each platform and called through a small native interface. Android uses a [JNI bridge](../src/android/bridge.c) and packages Rust shared libraries for `arm64-v8a` and `x86_64`. iOS links the Rust library as a static library and calls it from [NativeSender.swift](../src/ios/StreakSaverHost/NativeSender.swift).
 
 The C interface exposes eight operations:
 
 | Operation | Purpose |
 |---|---|
-| \`streak_open\` | Creates a session using the TikTok cookies. |
-| \`streak_counts\` | Reads streak records for saved account IDs. |
-| \`streak_directory\` | Discovers eligible streaks and account/profile information. |
-| \`streak_profile\` | Resolves a username to public profile details and an account ID. |
-| \`streak_prepare\` | Verifies a recipient/conversation and prepares activity, send, or restore work. |
-| \`streak_send\` | Sends the message for the currently prepared conversation and verifies it. |
-| \`streak_restore\` | Requests restoration for the currently prepared private conversation. |
-| \`streak_close\` | Releases the session and its resources. |
+| `streak_open` | Creates a session using the TikTok cookies. |
+| `streak_counts` | Reads streak records for saved account IDs. |
+| `streak_directory` | Discovers eligible streaks and account/profile information. |
+| `streak_profile` | Resolves a username to public profile details and an account ID. |
+| `streak_prepare` | Verifies a recipient/conversation and prepares activity, send, or restore work. |
+| `streak_send` | Sends the message for the currently prepared conversation and verifies it. |
+| `streak_restore` | Requests restoration for the currently prepared private conversation. |
+| `streak_close` | Releases the session and its resources. |
 
 Preparation modes distinguish read-only activity, normal sending, private sends that can tolerate incomplete history, and restore-only verification. A restore-only preparation cannot authorize a message send. Each platform serializes access to its native session; a prepared conversation is consumed by a send or restore operation and must be prepared again before another write.
 
-The Rust crate uses \`reqwest\` with Rustls for HTTPS, \`prost\` for Protocol Buffers, \`serde_json\` for JSON, \`tokio\` for asynchronous work, \`ring\` for HMAC operations, and \`uuid\` for outgoing client message IDs. The message request format was adapted from [etrnkz/tiktok-api-rs](https://github.com/etrnkz/tiktok-api-rs) at the referenced upstream revision; see the included [license](../src/streak-dm/LICENSE.tiktok-api-rs).
+The Rust crate uses `reqwest` with Rustls for HTTPS, `prost` for Protocol Buffers, `serde_json` for JSON, `tokio` for asynchronous work, `ring` for HMAC operations, and `uuid` for outgoing client message IDs. The message request format was adapted from [etrnkz/tiktok-api-rs](https://github.com/etrnkz/tiktok-api-rs) at the referenced upstream revision; see the included [license](../src/streak-dm/LICENSE.tiktok-api-rs).
 
 ## 12. Source code map
 
 | File or directory | Responsibility |
 |---|---|
-| [\`src/android/kotlin/Model.kt\`](../src/android/kotlin/Model.kt) | Local models, settings, eligibility helpers, and Android cookie access. |
-| [\`src/android/kotlin/Engine.kt\`](../src/android/kotlin/Engine.kt) | Android run orchestration and recipient processing. |
-| [\`src/android/kotlin/Schedule.kt\`](../src/android/kotlin/Schedule.kt) | Alarms, JobScheduler jobs, foreground service, connectivity, and recovery handoff. |
-| [\`src/android/kotlin/RunRecovery.kt\`](../src/android/kotlin/RunRecovery.kt) | Persisted per-run checkpoints and retry/recovery state. |
-| [\`src/android/kotlin/Background.kt\`](../src/android/kotlin/Background.kt) | Background diagnostics, settings shortcuts, and low-battery scheduling. |
-| [\`src/streak-dm/src/inbox.rs\`](../src/streak-dm/src/inbox.rs) | Inbox discovery, message history, outgoing requests, receipts, and readback. |
-| [\`src/streak-dm/src/direct.rs\`](../src/streak-dm/src/direct.rs) | Reuse of previously verified private conversation references. |
-| [\`src/streak-dm/src/directory.rs\`](../src/streak-dm/src/directory.rs) | Streak directory and account/profile discovery. |
-| [\`src/streak-dm/src/activity.rs\`](../src/streak-dm/src/activity.rs) | Streak record decoding and message activity summaries. |
-| [\`src/streak-dm/src/restore.rs\`](../src/streak-dm/src/restore.rs) | Restore eligibility, requests, and confirmation. |
-| [\`src/streak-dm/src/proto.rs\`](../src/streak-dm/src/proto.rs) | TikTok messaging Protocol Buffer definitions. |
-| [\`src/ios/StreakSaverHost/\`](../src/ios/StreakSaverHost/) | SwiftUI application, login, settings, and native sender. |
-| [\`src/ios/StreakSaverExtension/\`](../src/ios/StreakSaverExtension/) | WidgetKit extension. |
-| [\`src/ios/SharedAppIntents/\`](../src/ios/SharedAppIntents/) | Shortcuts and widget App Intents. |
+| [`src/android/kotlin/Model.kt`](../src/android/kotlin/Model.kt) | Local models, settings, eligibility helpers, and Android cookie access. |
+| [`src/android/kotlin/Engine.kt`](../src/android/kotlin/Engine.kt) | Android run orchestration and recipient processing. |
+| [`src/android/kotlin/Schedule.kt`](../src/android/kotlin/Schedule.kt) | Alarms, JobScheduler jobs, foreground service, connectivity, and recovery handoff. |
+| [`src/android/kotlin/RunRecovery.kt`](../src/android/kotlin/RunRecovery.kt) | Persisted per-run checkpoints and retry/recovery state. |
+| [`src/android/kotlin/Background.kt`](../src/android/kotlin/Background.kt) | Background diagnostics, settings shortcuts, and low-battery scheduling. |
+| [`src/streak-dm/src/inbox.rs`](../src/streak-dm/src/inbox.rs) | Inbox discovery, message history, outgoing requests, receipts, and readback. |
+| [`src/streak-dm/src/direct.rs`](../src/streak-dm/src/direct.rs) | Reuse of previously verified private conversation references. |
+| [`src/streak-dm/src/directory.rs`](../src/streak-dm/src/directory.rs) | Streak directory and account/profile discovery. |
+| [`src/streak-dm/src/activity.rs`](../src/streak-dm/src/activity.rs) | Streak record decoding and message activity summaries. |
+| [`src/streak-dm/src/restore.rs`](../src/streak-dm/src/restore.rs) | Restore eligibility, requests, and confirmation. |
+| [`src/streak-dm/src/proto.rs`](../src/streak-dm/src/proto.rs) | TikTok messaging Protocol Buffer definitions. |
+| [`src/ios/StreakSaverHost/`](../src/ios/StreakSaverHost/) | SwiftUI application, login, settings, and native sender. |
+| [`src/ios/StreakSaverExtension/`](../src/ios/StreakSaverExtension/) | WidgetKit extension. |
+| [`src/ios/SharedAppIntents/`](../src/ios/SharedAppIntents/) | Shortcuts and widget App Intents. |
 
 ## 13. Troubleshooting
 
