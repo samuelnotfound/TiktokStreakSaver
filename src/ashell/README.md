@@ -1,0 +1,53 @@
+# Streak Saver for a-Shell
+
+View your TikTok streaks in a-Shell or a-Shell mini on iPhone. No separate IPA, signing certificate or computer is needed. This first version is **read-only**. It shows private streaks, days, remaining restores and deadlines. It cannot read your messages, send messages, spend a restore or schedule a run.
+
+<p align="center">
+  <img src="screens/Welcome.png" width="260" alt="Launch screen with import and preview choices"/>
+  <img src="screens/Home.png" width="260" alt="Sample dashboard with streak counts and longest streaks"/>
+</p>
+
+## Install
+
+1. Open [a-Shell](https://apps.apple.com/app/a-shell/id1473805438) or [a-Shell mini](https://apps.apple.com/app/a-shell-mini/id1543537943).
+2. Review the [installer](install.py) and run this command in a-Shell.
+
+```sh
+curl -fL https://raw.githubusercontent.com/samuelnotfound/TiktokStreakSaver/a-shell/src/ashell/install.py -o "$HOME/Documents/install-streaksaver.py" && python3 "$HOME/Documents/install-streaksaver.py" && streaksaver
+```
+
+3. Tap **Explore sample streaks** to try the interface offline. To open it again, type `streaksaver`. For a Home Screen icon, make an Apple Shortcut with a-Shell’s **Execute Command** action, enter `streaksaver`, choose to open the app and add the shortcut to your Home Screen.
+
+The installer checks all six app files against their SHA-256 hashes before updating the command. Rerun the same command to update. To uninstall, remove the `streaksaver` launcher in `~/Documents/bin`, its `~/Documents/.streak-saver` folder and the installer you downloaded.
+
+## Using your own data
+
+- **Import from TikTok** accepts the `sessionid` value of an existing TikTok session you own. Enter it only in the masked field on your phone. Keep it private like a password. Never paste it in a command, message, screenshot or bug report. There is no automatic sign-in or transfer from Safari or the native app.
+- **Open a streak file** accepts a raw TikTok streak-list protobuf response up to 4 MB. The file stays in the browser. Refreshing a file recalculates the status from the same data. It cannot fetch newer streaks.
+- **Friends** groups streaks by status. Tap a friend to see dates in local time. A single conversation may appear as **Private chat** if the data doesn’t establish which person is you. If public lookup fails, the last digits of the friend’s ID remain visible. The profile circles show initials.
+- **Settings → Disconnect TikTok** clears the connection. **End session** stops the local server. The server expires after 15 minutes without a refresh. Closing the view alone may leave the process suspended until iOS resumes it.
+
+## Privacy and limitations
+
+The interface runs in a-Shell’s built-in browser. Python listens on the loopback address of this device at a random port with a private path. Keep that address private. The session value is passed locally to Python. Python uses it only for an HTTPS read of the streak list at `api-va.tiktokv.com`. Public username lookups contact `www.tiktok.com` without cookies. The app does not save the session or streaks to disk. The session itself can grant wider account access, so use this only on a device and in an a-Shell environment you trust.
+
+The [Rust reader](reader/src/lib.rs) runs as WebAssembly in the local page. It shares the [protobuf definitions and chat matching](../streak-dm/src/streaks.rs) with the native apps. It skips ambiguous records. TikTok can change the unofficial endpoint, reject a session or return incomplete data.
+
+Automated tests use synthetic responses. The interface has been checked in desktop WebKit and Chromium at phone sizes. Real iPhone execution and import from a live TikTok account still need device verification.
+
+## Development
+
+From the repository root, use Python 3.10+, Node.js, Rust and Python Playwright with WebKit and Chromium installed.
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo test --locked --manifest-path src/streak-dm/Cargo.toml
+cargo test --locked --manifest-path src/ashell/reader/Cargo.toml
+cargo build --locked --release --target wasm32-unknown-unknown --manifest-path src/ashell/reader/Cargo.toml
+cp src/ashell/reader/target/wasm32-unknown-unknown/release/streak_reader.wasm src/ashell/web/reader.wasm
+node src/ashell/tests/reader.mjs
+python3 src/ashell/install.py --update-hashes
+python3 -m unittest discover -s src/ashell/tests
+python3 src/ashell/tests/browser.py
+python3 src/ashell/streaksaver.py
+```

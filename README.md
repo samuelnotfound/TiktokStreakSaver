@@ -1,3 +1,5 @@
+> **a-Shell for iPhone** · [Install the read-only preview](src/ashell/README.md) to view private streaks without a separate IPA. The Android and iOS instructions below cover the native apps.
+
 <p align="center">
   <img src="docs/imgs/icon.png" alt="Streak Saver" width="104" height="104"/>
 </p>

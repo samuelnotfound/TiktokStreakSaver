@@ -1,41 +1,13 @@
 //! Read-only account and private-streak discovery. No send or restore requests.
 use super::{handle, private_ids, Chat, Inbox, Result};
-use crate::activity::{Streak, Streaks};
+#[cfg(test)]
+use crate::activity::Streak;
+use crate::activity::Streaks;
+use crate::streaks::live_pairs;
 use reqwest::Client;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
-
-fn live_pairs(me: i64, stats: &Streaks, now: i64) -> (Vec<(i64, &Streak)>, usize) {
-    // The authenticated streak list covers private chats outside the current inbox page.
-    let mut rows = HashMap::new();
-    let mut skipped = 0;
-    let mut conflicts = HashSet::new();
-    for s in &stats.records {
-        if s.kind != 1
-            || s.days < 3
-            || s.end_at <= now
-            || s.active_before <= 0
-            || s.active_before > s.end_at
-        {
-            continue;
-        }
-        let Some(peer) = private_ids(&s.chat)
-            .filter(|pair| pair.contains(&me))
-            .and_then(|pair| pair.into_iter().find(|id| *id != me))
-        else {
-            skipped += 1;
-            continue;
-        };
-        if rows.insert(peer, s).is_some_and(|old| old != s) {
-            conflicts.insert(peer);
-        }
-    }
-    rows.retain(|id, _| !conflicts.contains(id));
-    let mut rows: Vec<_> = rows.into_iter().collect();
-    rows.sort_by_key(|(_, s)| std::cmp::Reverse(s.days));
-    (rows, skipped + conflicts.len())
-}
 
 fn user_data(html: &str, username: &str) -> Option<Value> {
     for marker in ["__UNIVERSAL_DATA_FOR_REHYDRATION__", "SIGI_STATE"] {

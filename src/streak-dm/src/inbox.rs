@@ -141,17 +141,7 @@ fn old_unrelated_row(c: &Chat, ids: [i64; 2], row: &MessageBody, midnight: i64) 
         && row.conversation_id == c.conversation_id
         && row.conversation_short_id == c.conversation_short_id
 }
-pub(crate) fn private_ids(chat: &str) -> Option<[i64; 2]> {
-    let (a, b) = chat.strip_prefix("0:1:")?.split_once(':')?;
-    if [a, b]
-        .iter()
-        .any(|v| v.starts_with('0') || !v.bytes().all(|b| b.is_ascii_digit()))
-    {
-        return None;
-    }
-    let (a, b) = (a.parse().ok()?, b.parse().ok()?);
-    (a > 0 && b > 0 && a != b).then_some([a, b])
-}
+pub(crate) use crate::streaks::private_ids;
 pub(crate) fn same_chat(a: &str, b: &str) -> bool {
     match (private_ids(a), private_ids(b)) {
         (Some(x), Some(y)) => x == y || x == [y[1], y[0]],
@@ -159,16 +149,7 @@ pub(crate) fn same_chat(a: &str, b: &str) -> bool {
     }
 }
 fn owner(chats: &[Chat]) -> Option<i64> {
-    let mut ids = chats.iter().filter_map(pair);
-    let mut shared = ids.next()?.to_vec();
-    for p in ids {
-        shared.retain(|id| p.contains(id));
-    }
-    if shared.len() == 1 {
-        Some(shared[0])
-    } else {
-        None
-    }
+    crate::streaks::common_owner(chats.iter().filter_map(pair))
 }
 fn valid_handle(name: &str) -> bool {
     !name.is_empty()

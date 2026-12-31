@@ -1,6 +1,7 @@
 mod activity;
 mod inbox;
 mod proto;
+mod streaks;
 
 use inbox::{Chat, Inbox, Result};
 use proto::MessageBody;

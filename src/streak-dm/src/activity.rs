@@ -1,30 +1,8 @@
 use crate::inbox::Chat;
 use crate::proto::MessageBody;
-use prost::Message;
-
-#[derive(Clone, PartialEq, Message)]
-pub struct Streaks {
-    #[prost(message, repeated, tag = "1")]
-    pub records: Vec<Streak>,
-}
-
-#[derive(Clone, PartialEq, Message)]
-pub struct Streak {
-    #[prost(int32, tag = "3")]
-    pub days: i32,
-    #[prost(int64, tag = "5")]
-    pub restore_until: i64,
-    #[prost(int32, optional, tag = "6")]
-    pub remaining: Option<i32>,
-    #[prost(int64, tag = "11")]
-    pub active_before: i64,
-    #[prost(int64, tag = "12")]
-    pub end_at: i64,
-    #[prost(int32, tag = "100")]
-    pub kind: i32,
-    #[prost(string, tag = "101")]
-    pub chat: String,
-}
+#[cfg(test)]
+pub use crate::streaks::Streak;
+pub use crate::streaks::Streaks;
 
 // A missing or mismatched page is not evidence that a group was quiet.
 pub fn can_check_group(chat: &Chat, rows: &[MessageBody]) -> bool {
