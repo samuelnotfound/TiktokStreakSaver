@@ -181,7 +181,7 @@ struct TodayView: View {
     @State private var selection = false
     @State private var showRuns = false
     private var due: [FriendConfig] { store.pickerFriends }
-    private var hasFriends: Bool { store.enabled.contains { !$0.isGroup } }
+    private var hasFriends: Bool { !store.enabled.isEmpty }
     private var card: some View {
         let progress = DailyProgress(store.friends)
         return VStack(alignment: .leading, spacing: 18) {
@@ -246,6 +246,13 @@ struct TodayView: View {
                         } label: {
                             Text("Send now").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 9)
                         }.streakButton().disabled(needsMessage)
+                        if !store.failedIDs.isEmpty {
+                            Button("Retry failed") {
+                                let failed = store.failedIDs
+                                guard !failed.isEmpty else { return }
+                                Task { await store.run(only: failed) }
+                            }.disabled(needsMessage)
+                        }
                         Button("Choose recipients") { selection = true }.disabled(needsMessage)
                     }
                 }

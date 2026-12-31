@@ -101,9 +101,11 @@ object Schedule {
         e.apply()
         arm(ctx)
         val nm = ctx.getSystemService(NotificationManager::class.java)
-        if (nm.areNotificationsEnabled()) {
+        if (run.alert == null) {
+            nm.cancel(2)
+        } else if (nm.areNotificationsEnabled()) {
             val retryScheduled = retryAt != null && p.number("alarm_" + RETRY) == retryAt
-            val text = if (retryScheduled) run.summary + "\nRetrying in 1 hour." else run.summary
+            val text = if (retryScheduled) run.alert + "\nRetrying in 1 hour." else run.alert
             nm.notify(2, notice(ctx, text, false))
         }
     }
@@ -112,16 +114,21 @@ object Schedule {
     fun notice(ctx: Context, text: String, ongoing: Boolean): Notification {
         val builder =
             if (Build.VERSION.SDK_INT >= 26) {
+                val channel = if (ongoing) "run_progress" else CHANNEL
                 ctx.getSystemService(NotificationManager::class.java)
                     .createNotificationChannel(
                         NotificationChannel(
-                            CHANNEL,
-                            "Streak checks",
-                            NotificationManager.IMPORTANCE_DEFAULT,
+                            channel,
+                            if (ongoing) "Run progress" else "Streak checks",
+                            if (ongoing) NotificationManager.IMPORTANCE_LOW else NotificationManager.IMPORTANCE_DEFAULT,
                         )
                     )
-                Notification.Builder(ctx, CHANNEL)
+                Notification.Builder(ctx, channel)
             } else Notification.Builder(ctx)
+        if (ongoing) {
+            builder.setOnlyAlertOnce(true)
+            if (Build.VERSION.SDK_INT < 26) builder.setPriority(Notification.PRIORITY_LOW)
+        }
         return builder
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle("Streak Saver")
@@ -177,10 +184,11 @@ class DelayedRun : JobService() {
             Engine.submit(this, LOW_BATTERY, ids) {
                 jobFinished(params, false)
                 val notifications = getSystemService(NotificationManager::class.java)
-                if (notifications.areNotificationsEnabled())
+                if (it.alert == null) notifications.cancel(4)
+                else if (notifications.areNotificationsEnabled())
                     notifications.notify(
                         4,
-                        Schedule.notice(this, "Low battery · " + it.summary, false),
+                        Schedule.notice(this, "Low battery · " + it.alert, false),
                     )
             }
             return true

@@ -9,7 +9,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.json.JSONArray
 import org.json.JSONObject
 
-class Run(val summary: String, val retry: Boolean = false)
+class Run(val summary: String, val retry: Boolean = false, val alert: String? = summary)
 
 // All syncs are serialized. A read-only refresh can never fall through to a write.
 object Engine {
@@ -126,6 +126,8 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>, val
     val rows = db.friends()
     val read = readOnlyCheck(mode)
     val results = mutableListOf<String>()
+    private val deliveries = JSONObject()
+    private val issues = mutableListOf<String>()
     private var restoreResult: String? = null
     var retry = false
     val outcomes = mutableListOf<DeliveryOutcome>()
@@ -203,7 +205,9 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>, val
                                   else "Checking ${index+1} of ${queue.size}"
                 if (!read) Engine.showPartialResults()
                 // A failed chat is recorded separately. valid() still stops the run on sign-out or cancellation.
+                val prior = outcomes.size
                 process(f)
+                if (outcomes.size > prior) deliveries.recordDelivery(f, outcomes.last())
                 if (read) Engine.showPartialResults()
             }
             if (read)
@@ -222,8 +226,15 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>, val
                     restoreIssues = restoreIssues,
                 )
             }
-            db.record(label, results)
-            return Run(label, retry)
+            db.record(label, results, deliveries)
+            val alert = when {
+                mode == RESTORE -> null
+                Engine.stop || p.flag("auth_required") || outcomes.size - skippedBeforeRun < queue.size ->
+                    (listOf(label.lineSequence().first()) + issues).joinToString("\n")
+                issues.isNotEmpty() -> issues.joinToString("\n")
+                else -> null
+            }
+            return Run(label, retry, alert)
         } finally {
             if (retryReader != 0L) Native.close(retryReader)
             Native.close(ptr)
@@ -318,6 +329,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>, val
                             else -> "Check failed"
                         }
                 )
+                if (!checking) issues.add(results.last())
                 if (
                     !submitted &&
                         reason in
@@ -342,10 +354,10 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>, val
             val parts = prepare(f, restoreCheck) ?: return failed("incomplete")
             if (!valid()) return false
             if (parts[0] != "ok") return failed(parts[0])
-            if (parts.size !in 11..14) return failed("incomplete")
+            if (parts.size !in 11..15) return failed("incomplete")
             val activity = parts.subList(3, 11).map { it.toLongOrNull() ?: return failed("incomplete") }
             if (parts.size >= 13 && parts[12] !in listOf("0", "1")) return failed("incomplete")
-            val restored = if (parts.size == 14) parts[13].toLongOrNull() ?: return failed("incomplete") else 0L
+            val restored = if (parts.size == 14 || (parts.size == 15 && parts[13].isNotEmpty())) parts[13].toLongOrNull() ?: return failed("incomplete") else 0L
             if (!f.group) {
                 val peer = parts[1]
                 val user = parts[2]
@@ -369,7 +381,11 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>, val
             f.recordRestore(restored, parts.getOrNull(12) == "1", activity[0])
             if (!f.group && parts.size >= 12 && parts[11].isNotEmpty()) f.put("SavedDm", parts[11])
             f.put("verifiedMine", maxOf(f.optLong("verifiedMine"), activity[0]))
-            if (!restoreCheck) f.put("completeDay", parts.getOrNull(12) == "1")
+            if (!restoreCheck) {
+                f.put("completeDay", parts.getOrNull(12) == "1")
+                if (!f.group && parts.size == 15 && parts[12] == "1")
+                    f.put("beforeToday", parts[14]).put("historyDay", midnight())
+            }
             for ((i, key) in
                 listOf("mine", "theirs", "last", "days", "active", "end", "until", "remaining")
                     .withIndex()) {
@@ -383,8 +399,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>, val
                 f.remove("readIssue")
                 f.put("checked", now())
             }
-            val peerHold =
-                if (f.group) "group_hold_" + f.title.lowercase() else "peer_hold_" + f.peer
+            val peerHold = f.peerHold
             if (f.sent) p.edit().remove(marker).remove(peerHold).apply()
             db.saveCheck(rows)
             if (read) return true
@@ -418,7 +433,10 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>, val
                         if (mode != RESTORE) outcomes.add(DeliveryOutcome.RESTORED)
                         return true
                     }
-                    if (mode != RESTORE && reply != "ok") restoreIssues++
+                    if (mode != RESTORE && reply != "ok") {
+                        restoreIssues++
+                        issues.add(result)
+                    }
                     if (mode == RESTORE || !f.covered) continue
                 }
                 if (mode == RESTORE && p.number(key) >= end)
@@ -431,12 +449,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>, val
             }
             // Restore-only preparation cannot authorize a message. Check history on the next pass.
             if (restoreCheck) continue
-            if (
-                p.number(marker) >= midnight() ||
-                    p.number(peerHold) >= midnight() ||
-                    p.legacyTime("pending_send_" + f.id) >= midnight()
-            )
-                return failed("unconfirmed")
+            if (f.pendingSend(p)) return failed("unconfirmed")
             val text =
                 if (p.flag("randomize_normal_messages"))
                     listOf("Streak 🔥", "Hey!", "🔥", "Keeping our streak alive!", "Daily streak")

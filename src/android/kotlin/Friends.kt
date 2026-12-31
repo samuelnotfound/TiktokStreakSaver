@@ -170,7 +170,7 @@ fun MainActivity.friends() {
                         icon.contentDescription = if (fading) "Fading streak" else "Active streak"
                     }
                     days.showValue(if (live) current.optInt("days").toString() else "")
-                    remaining.showValue(listOfNotNull(current.todayLabel, current.restoreLabel.ifBlank { null })
+                    remaining.showValue(listOfNotNull(current.todayLabel, current.restoreLabel.ifBlank { null }, current.yesterdayLabel)
                         .joinToString(" · "))
                 }
                 updates[f.id] = ::update

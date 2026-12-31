@@ -20,7 +20,7 @@ Streak Saver uses two independent sources of information. TikTok’s **streak re
 - [Inbox and message history](#inbox-and-message-history)
 - [Sending and confirmation](#sending-and-confirmation)
 - [Restoring a streak](#restoring-a-streak)
-- [Daily runs, groups and reminders](#daily-runs-groups-and-reminders)
+- [Daily runs, groups and reminders](#daily-runs-and-groups)
 - [Troubleshooting](#troubleshooting)
 - [Shared Rust client and project origins](#shared-rust-client-and-project-origins)
 
@@ -107,7 +107,7 @@ For a linked friend, the client searches for the saved ID paired with the signed
 
 The phone passes the start of the local day to Rust. The client requests 20 recent messages. When TikTok indicates older messages exist, the client needs evidence that the page reaches before midnight or that there is enough activity to skip sending. In a private chat, a message from the friend alone cannot rule out an earlier outgoing message.
 
-For busy private chats, Rust follows TikTok’s history cursor past the first page, requesting up to 100 messages at a time. Sending stops searching as soon as it finds your outgoing message since local midnight. **Check activity** can continue to look for the other person’s reply. Both stop when they reach yesterday, exhaust the chat or hit the 10-second history limit. A repeated cursor ends the search. When a later page fails, verified messages from earlier pages still count. If history is incomplete, a manual or scheduled private send can continue for a verified friend. A message sent outside the app can be missed and duplicated. Groups require a nonempty, consistent chat history before they can be classified as quiet.
+For busy private chats, Rust follows TikTok’s history cursor past the first page, requesting up to 100 messages at a time. Sending stops searching as soon as it finds your outgoing message since local midnight. **Check activity** can continue to look for the other person’s reply. Both stop when they reach yesterday, exhaust the chat or hit the 10-second history limit. A repeated cursor ends the search. When a later page fails, verified messages from earlier pages still count. If history is incomplete, a manual or scheduled private send can continue for a verified friend. A message sent outside the app can be missed and duplicated. Group sends require a nonempty history that matches the group. A message from another member does not end the search for your own message.
 
 The activity summary checks the conversation ID, short ID, chat type, sender, server message ID, status and message type. It normalizes timestamps to seconds and keeps the latest outgoing, incoming and overall times. A partial read keeps previously confirmed messages. A complete read can correct an older build's cached outgoing time when it exactly matches a restore notice and there is no outgoing message today.
 
@@ -124,7 +124,7 @@ The activity summary checks the conversation ID, short ID, chat type, sender, se
 
 A read-only check can show a reply from a recent inbox message. For a linked friend, the app can also read the conversation identified by the authenticated streak list. A verified direct history page reaching before local midnight can establish that there are no more messages to check today. A sparse preview cannot establish that.
 
-Some private histories include older records whose sender is neither chat participant. When both conversation IDs match, both the reply and send checks ignore those records from before local midnight. They cannot count as a reply or prove that the check reached yesterday. A conflicting sender today blocks the send. Tap the pending activity notice on Home to review affected friends and retry their checks without sending.
+Some private histories include older records whose sender is neither chat participant. When both conversation IDs match, both the reply and send checks ignore those records from before local midnight. They cannot count as a reply or prove that the check reached yesterday. A conflicting sender today blocks the send. Use **Check activity** on that friend to try again without sending.
 
 For eligible friends, manual and scheduled runs check for outgoing messages in both the available chat history and the inbox preview. A missing inbox row can be recovered only for a saved numeric friend ID with one matching private streak, a known account owner and a server message that identifies the conversation and its short ID. Conflicting IDs, rejected requests and membership failures block the send. This recovery cannot authorize a restore. Read-only checks never submit messages.
 
@@ -175,8 +175,17 @@ TikTok decides whether to grant the restore. Group chats are excluded. A success
 | Pull to refresh | Refresh streak data only | Skipped |
 | Open Friends or import | Update streaks and discover profiles when due | Skipped |
 | **Check activity** | Read the selected conversation | Read the selected group |
-| **Send now** or daily automation | Check enabled friends and send only where still due. Auto-restore may run. | Skipped |
+| **Send now** or daily automation | Check enabled friends and send only where still due. Auto-restore may run. | Check enabled groups for a message from you today. |
+| **Retry failed** | Recheck only eligible failures from today. | Apply the same retry and group checks. |
 | **Restore streak** | Check one selected friend and request recovery if eligible | Skipped |
+
+### What counts as a send
+
+The group name must have exactly one match in the complete inbox. The account must still belong to the group. Streak Saver checks your own messages from local midnight, even if someone else has posted more recently. Missing history, ambiguous names or unknown account ownership block a group send. Existing enabled groups stay enabled after updating. Private flame counts and restore eligibility never include groups.
+
+**Retry failed** works from the latest recorded outcome for each chat today. It accepts a failure before submission or an explicit rejection. Disabled chats, resolved streaks, saved sends, restores and uncertain attempts are excluded. Each retry goes through the normal recipient and message checks. It does not change the daily schedule. A run can finish without a success notification. When alerts are allowed, failures name the affected chats. Android still displays the required foreground notification while working.
+
+**Other chats** can show who missed yesterday. This uses verified private messages from the send check or **Check activity**. The app looks for a message older than yesterday to establish coverage, then compares each side’s last message before local midnight with the start of yesterday. If only you wrote, it shows “Failed to reply yesterday”. If only they wrote, it shows “You didn’t reply yesterday”. Missing evidence, both writing or neither writing leaves the label off. Refreshing streaks alone does not fetch message history.
 
 ### Android
 

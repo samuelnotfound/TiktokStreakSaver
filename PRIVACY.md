@@ -1,6 +1,6 @@
 # Privacy Policy — Streak Saver
 
-**Effective date:** December 28, 2026
+**Effective date:** December 31, 2026
 
 Streak Saver is an unofficial, open-source app for Android and iOS. It has no developer-operated servers, analytics, advertising or third-party tracking SDKs.
 
@@ -17,7 +17,7 @@ Streak Saver stores your TikTok session cookies, account details, chat names, us
 
 ## Your choices
 
-Automatic import enables newly discovered active and fading private streaks. You can disable or remove people in Friends. A scheduled run can send messages to enabled friends. Notifications may show names and results on your lock screen.
+Automatic import enables newly discovered active and fading private streaks. You can disable or remove people in Friends. Scheduled runs can send messages to enabled friends and groups, including groups you enabled before upgrading. The app uses timestamps from recent chat checks to show who wrote yesterday when there is enough history. Failure notifications may show chat names and results on your lock screen.
 
 Signing out clears the login session, account profile and saved photo thumbnails. Removing a friend deletes their saved thumbnail. Your friend list, message settings and run history remain on the device. Clear app storage or delete the app to remove its local data. A copy shared with a widget or an earlier export may need separate removal. Actions already taken on TikTok remain subject to TikTok’s policies.
 

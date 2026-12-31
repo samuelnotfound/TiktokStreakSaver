@@ -2,9 +2,7 @@ import SwiftUI
 import Combine
 import WidgetKit
 
-extension FriendConfig: Identifiable {
-    var target: String { isGroup ? displayName : "@\(username)" }
-}
+extension FriendConfig: Identifiable {}
 
 final class FriendPhoto {
     let image: UIImage
@@ -124,6 +122,17 @@ final class StreakStore: ObservableObject {
     var enabled: [FriendConfig] { friends.filter(\.isEnabled) }
     var pickerFriends: [FriendConfig] { friends.filter { $0.needsSendCheck(autoRestore: autoRestore) } }
 
+    private func hasPendingSend(_ holds: [String]) -> Bool {
+        holds.contains { key in
+            guard let time = Double(settings.getString(key)) else { return false }
+            return Calendar.current.isDateInToday(Date(timeIntervalSince1970: time))
+        }
+    }
+
+    var failedIDs: Set<String> {
+        retryableIDs(friends, history: history) { hasPendingSend($0.holdKeys(peer: $0.tikTokID)) }
+    }
+
     func saveFriends() {
         if !settings.saveFriends(friends) { notice = "Couldn’t save Friends on this device." }
         WidgetCenter.shared.reloadTimelines(ofKind: "StreakSaverWidget")
@@ -193,12 +202,12 @@ final class StreakStore: ObservableObject {
         var pool = settings.builtInMessages().shuffled()
         var results: [FriendMessageResult] = []
         var reminders: [String] = []
+        var restoreFailures: [String] = []
         var checked = 0
         for var f in queue {
             guard !stop, !Task.isCancelled, LoginSession.cookies == cookies else { break }
             progress = "\(checked + 1) of \(queue.count) · \(f.target)"
-            let key = "pending_send_" + f.id
-            var holds = [key]
+            var holds = f.holdKeys(peer: f.tikTokID)
             var submitted = false
             var pending = false
             var status = "unconfirmed"
@@ -227,6 +236,7 @@ final class StreakStore: ObservableObject {
                         updateCounts(latest)
                         continue
                     }
+                    restoreFailures.append("\(f.target) · \(outcome)")
                     report.restoreIssues += 1
                     f = current
                     needsMessageCheck = true
@@ -244,11 +254,8 @@ final class StreakStore: ObservableObject {
                 }
                 if status == "ok", let snapshot = match.activity {
                     // The row ID changes after deleting and re-importing a friend.
-                    holds.append(f.isGroup ? "pending_group_" + f.displayName.lowercased() : "pending_peer_" + match.id)
-                    pending = holds.contains { hold in
-                        guard let time = Double(settings.getString(hold)) else { return false }
-                        return Calendar.current.isDateInToday(Date(timeIntervalSince1970: time))
-                    }
+                    holds = f.holdKeys(peer: match.id)
+                    pending = hasPendingSend(holds)
                     f.applyActivity(snapshot)
                     if !f.isGroup && snapshot.savedDM != nil { f.tikTokID = match.id }
                     readIssues.removeValue(forKey: f.id)
@@ -320,7 +327,9 @@ final class StreakStore: ObservableObject {
         if !settings.addRunResult(result) { notice = "Couldn’t save this run on this device." }
         settings.setLastRun(Date())
         history = settings.getRunHistory()
-        let notification = ([summary] + reminders).joined(separator: "\n")
-        StreakNotifications.notify(title: "Streak Saver", body: notification, isAlert: !success)
+        if let notification = failureNotice(results, restoreFailures: restoreFailures,
+                                            fallback: success || stop ? nil : summary) {
+            StreakNotifications.notify(title: "Streak Saver", body: notification, isAlert: true)
+        }
     }
 }

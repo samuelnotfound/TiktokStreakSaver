@@ -70,7 +70,7 @@ actor NativeSender {
         guard let session else { return ("login", "", "", nil) }
         let name = friend.isGroup ? friend.displayName : friend.username
         guard !name.contains("\0") else { return ("missing", "", "", nil) }
-        guard purpose == .activity || !friend.isGroup else { return ("invalid", "", "", nil) }
+        guard purpose != .restore || !friend.isGroup else { return ("invalid", "", "", nil) }
         let mode = purpose.rawValue
         let pointer = name.withCString { value in
             (friend.tikTokID ?? "").withCString { peer in

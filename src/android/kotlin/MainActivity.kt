@@ -545,9 +545,9 @@ class MainActivity : Surface() {
         }
         Engine.progress = "Checking conversations…"
         Engine.submit(this, mode, ids, foreground = true, includeSkipped = includeSkipped) { run ->
-            if (active && mode != RESTORE) {
+            if (active && mode != RESTORE && run.alert != null) {
                 val dialog = alert().setPositiveButton("Done", null)
-                dialog.setTitle("Streak Saver").setMessage(run.summary)
+                dialog.setTitle("Run details").setMessage(run.alert)
                 dialog.show()
             }
         }

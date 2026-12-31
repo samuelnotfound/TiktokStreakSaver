@@ -98,6 +98,8 @@ extension ChatSnapshot {
         restored = previous?.restored
         verifiedMine = previous?.verifiedMine
         completeDay = previous?.completeDay
+        beforeToday = previous?.beforeToday
+        historyDay = previous?.historyDay
         let epoch = Date(timeIntervalSince1970: 0)
         mine = previous?.mine ?? epoch
         theirs = previous?.theirs ?? epoch

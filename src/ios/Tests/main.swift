@@ -127,7 +127,7 @@ disabled.isEnabled = false
 var sent = FriendConfig(group: false)
 sent.lastMessageSent = Date()
 let choices = [plain, yellow, gray, disabled, FriendConfig(group: true), sent]
-precondition(choices.filter(\.inRecipientPicker).map(\.id) == [plain.id, gray.id])
+precondition(choices.filter(\.inRecipientPicker).map(\.id) == [plain.id, gray.id, choices[4].id])
 precondition(choices.map(\.friendSection) == [.other, .active, .fading, .disabled, .other, .other])
 var paused = gray
 paused.isEnabled = false
@@ -176,6 +176,35 @@ print("A send and a restore have independent daily checks. Editing an unlinked t
 precondition(waiting.subtitle(group: false) == "Waiting for a reply")
 precondition(waiting.days == imported.days && waiting.remaining == nil)
 precondition(waiting.subtitle(group: true) == "Active today")
+let localStart = Calendar.current.startOfDay(for: Date())
+let priorDay = Int64(Calendar.current.date(byAdding: .day, value: -1, to: localStart)!.timeIntervalSince1970)
+var missedDay = FriendConfig(group: false)
+func priorHistory(_ values: String, complete: String = "1") -> ChatSnapshot? {
+    ChatSnapshot(["ok", "13", "user", "0", "0", "0", "-1", "0", "0", "0", "-1", "chat", complete, "", values])
+}
+missedDay.activity = priorHistory("1,\(priorDay),1")
+precondition(missedDay.yesterdayLabel == "Failed to reply yesterday")
+missedDay.activity = priorHistory("1,1,\(priorDay)")
+precondition(missedDay.yesterdayLabel == "You didn’t reply yesterday")
+missedDay.activity = priorHistory("1,\(priorDay),\(priorDay)")
+precondition(missedDay.yesterdayLabel == nil)
+missedDay.activity = priorHistory("\(priorDay),\(priorDay),0")
+precondition(missedDay.yesterdayLabel == nil)
+missedDay.activity = priorHistory("1,1,\(priorDay)", complete: "0")
+precondition(missedDay.yesterdayLabel == nil)
+var groupChat = FriendConfig(group: true)
+let groupNow = String(Int(Date().timeIntervalSince1970))
+groupChat.activity = ChatSnapshot(["ok", "", "", "0", groupNow, groupNow, "-1", "0", "0", "0", "-1"])
+precondition(groupChat.activity?.activeToday == true && groupChat.inRecipientPicker && !groupChat.canRestore)
+groupChat.activity?.mine = Date()
+precondition(!groupChat.inRecipientPicker && RunSummary([groupChat]).alreadySent == 1)
+groupChat.activity = nil
+groupChat.lastMessageSent = Date()
+precondition(!groupChat.needsSendCheck(autoRestore: true))
+groupChat.isEnabled = false
+groupChat.lastMessageSent = nil
+precondition(!groupChat.inRecipientPicker)
+print("Only my outgoing messages skip an enabled group.")
 var answered = fields
 answered[4] = now
 var progressFriends = (1...12).map { n -> FriendConfig in
@@ -192,7 +221,7 @@ for scope in [RefreshScope.automatic, .importStreaks, .streaks] {
 }
 let explicitActivity = RefreshScope.activity(progressFriends[0].id)
 precondition(progressFriends.filter { $0.id == explicitActivity.activityID }.count == 1)
-precondition(choices.filter { $0.needsSendCheck(autoRestore: true) }.map(\.id) == [plain.id, gray.id])
+precondition(choices.filter { $0.needsSendCheck(autoRestore: true) }.map(\.id) == [plain.id, gray.id, choices[4].id])
 precondition(progressFriends.allSatisfy { $0.todayLabel == nil })
 var statusRow = choices[2]
 statusRow.activity?.verifiedMine = Date()
@@ -322,6 +351,26 @@ precondition(DeliveryOutcome(status: "unconfirmed", submitted: true) == .unconfi
 precondition(DeliveryOutcome(status: "unconfirmed", submitted: false) == .held)
 precondition(DeliveryOutcome(status: "ok", submitted: true) == .confirmed)
 precondition(DeliveryOutcome(status: "rejected", submitted: true) == .rejected)
+func retryFixture(_ friend: FriendConfig, _ outcome: DeliveryOutcome, at date: Date = Date()) -> StreakRunResult {
+    let sent = outcome == .confirmed || outcome == .accepted
+    let detail = FriendMessageResult(friendId: friend.id, username: friend.target, success: sent,
+                                    errorMessage: sent ? nil : "Check failed", timestamp: date, outcome: outcome)
+    return StreakRunResult(runTime: date, success: sent, friendResults: [detail])
+}
+let lastFailed = retryFixture(plain, .notSent)
+let lastGroup = retryFixture(choices[4], .rejected)
+let retryList = [lastGroup, lastFailed, retryFixture(disabled, .notSent), retryFixture(sent, .rejected)]
+precondition(retryableIDs(choices, history: retryList, held: { _ in false }) == [plain.id, choices[4].id])
+precondition(retryableIDs(choices, history: retryList, held: { $0.isGroup }) == [plain.id])
+precondition(retryableIDs(choices, history: [retryFixture(plain, .notSent, at: .distantPast)], held: { _ in false }).isEmpty)
+for outcome in [DeliveryOutcome.confirmed, .accepted, .held, .unconfirmed] {
+    let retry = [retryFixture(plain, outcome), lastFailed]
+    precondition(retryableIDs(choices, history: retry, held: { _ in false }).isEmpty)
+}
+let successful = retryFixture(sent, .confirmed)
+precondition(failureNotice(successful.friendResults, restoreFailures: [], fallback: nil) == nil)
+precondition(failureNotice(lastFailed.friendResults, restoreFailures: [], fallback: nil)?.contains(plain.target) == true)
+print("Retry failed excludes covered, unconfirmed, held and out-of-date attempts.")
 var onlyActive = RunSummary()
 onlyActive.active = 12
 precondition(onlyActive.text([]) == "🔥 12 streaks active. Nothing to send.")

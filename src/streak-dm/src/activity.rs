@@ -57,7 +57,7 @@ pub fn covers_today(chat: &Chat, rows: &[MessageBody], owner: Option<i64>, midni
                     && row.server_message_id > 0
                     && row.sender > 0
                     && (1..1000).contains(&row.message_type)
-                    && (chat.conversation_type == 2 || Some(row.sender) == owner)))
+                    && Some(row.sender) == owner))
     })
 }
 
@@ -143,6 +143,25 @@ pub fn observed_today(
     })
 }
 
+// Only messages from this verified pair count. A timestamp from before
+// yesterday is needed to distinguish a missing reply from a truncated page.
+pub fn before_today(chat: &Chat, owner: Option<i64>, rows: &[MessageBody], midnight: i64) -> Option<(i64, i64, i64)> {
+    let ids = crate::inbox::private_ids(&chat.conversation_id)?;
+    let me = owner.filter(|id| ids.contains(id))?;
+    let (mut oldest, mut mine, mut theirs) = (midnight, 0, 0);
+    for row in rows {
+        if row.conversation_id != chat.conversation_id || row.conversation_type != 1
+            || row.conversation_short_id != chat.conversation_short_id || row.status != 0
+            || row.server_message_id <= 0 || !(1..1000).contains(&row.message_type)
+            || !ids.contains(&row.sender) || row.create_time <= 0 { continue; }
+        let t = if row.create_time > 100_000_000_000 { row.create_time / 1000 } else { row.create_time };
+        if t >= midnight { continue; }
+        oldest = oldest.min(t);
+        if row.sender == me { mine = mine.max(t); } else { theirs = theirs.max(t); }
+    }
+    (oldest < midnight).then_some((oldest, mine, theirs))
+}
+
 pub fn summary(
     chat: &Chat,
     owner: Option<i64>,
@@ -210,6 +229,22 @@ pub fn summary(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn previous_day_excludes_today_system_notices_and_other_chats() {
+        let c = Chat { conversation_id: "0:1:11:22".into(), conversation_short_id: 9,
+            conversation_type: 1, ..Default::default() };
+        let row = MessageBody { conversation_type: 1, conversation_id: c.conversation_id.clone(),
+            conversation_short_id: 9, create_time: 1_800_000_000_000, sender: 11,
+            message_type: 7, server_message_id: 1, ..Default::default() };
+        let rows = vec![row.clone(),
+            MessageBody { sender: 22, create_time: 1_800_000_100, ..row.clone() },
+            MessageBody { sender: 22, create_time: 1_799_900_000, ..row.clone() },
+            MessageBody { sender: 22, message_type: 1001, ..row.clone() },
+            MessageBody { sender: 22, conversation_short_id: 10, ..row }];
+        assert_eq!(before_today(&c, Some(11), &rows, 1_800_000_100), Some((1_799_900_000, 1_800_000_000, 1_799_900_000)));
+        assert_eq!(before_today(&c, None, &rows, 1_800_000_100), None);
+    }
+
     #[test]
     fn inbox_activity_requires_matching_chat_sender_and_local_day() {
         let c = Chat {

@@ -10,9 +10,9 @@
   <a href="docs/how-it-works.md">Technical guide</a>
 </p>
 
-Streak Saver is an open-source app that runs in the background and automatically sends messages to your TikTok friends every day so you **never** lose a streak.
+Streak Saver can send a daily TikTok message to the friends and groups you enable. Both people still need to take part to keep a private streak going.
 
-This is a heavily reworked fork. Instead of scraping TikTok’s website, it talks **directly** to TikTok’s messaging API. Faster, more reliable, and way less likely to break when TikTok changes their site.
+This fork uses TikTok’s unofficial messaging and streak APIs. TikTok can change or restrict access at any time.
 
 ---
 
@@ -29,7 +29,8 @@ This is a heavily reworked fork. Instead of scraping TikTok’s website, it talk
 
 ## ✨ Features
 
-- 🕐 Daily automatic messaging (scheduled or on-demand)
+- 🕐 Scheduled and on-demand messages for friends and groups
+- 🔄 **Retry failed** for chats that didn’t receive a send request or whose request TikTok rejected
 - 👥 Automatic import + smart friend management
 - 🔥 Accurate flame tracking and restore counts
 - ✅ Send confirmation so you know it actually went through
@@ -69,11 +70,15 @@ This fork uses `com.samuelnotfound.tiktokstreaksaver` on Android and iOS to avoi
 
 1. Open the app and tap **Log in to TikTok**
 2. Go to **Friends** — the app can automatically pull in your current streaks
-3. Turn on the friends you want to keep
+3. Enable the friends and groups you want to message. **Groups already enabled before upgrading will be included.**
 4. Set your message (or enable randomized messages)
 5. Android schedules runs by default after login. Change the time or turn them off in Settings. On iPhone, follow **Daily automation** to set up a Shortcut.
 
-**Send now** starts immediately. **All set for today** means every enabled friend is active, already messaged or restored, with no eligible auto-restore pending. A gray flame can still be waiting for a reply.
+**Send now** starts immediately. **All set for today** means every enabled private chat is active, already messaged or restored, no eligible auto-restore is pending, and you’ve messaged each enabled group. A gray flame can still be waiting for a reply.
+
+Add a group in **Friends → +** using its exact TikTok name. If someone else wrote in the group today, your message is still due. Streak counts and restores are for private chats.
+
+Open **Last run** to see results. **Retry failed** only appears for eligible failures today. Check TikTok before repeating an unconfirmed send.
 
 Pull down on Home or Friends to refresh streaks. To check message and reply times for one chat, tap a friend and choose **Check activity**.
 
@@ -81,7 +86,7 @@ Pull down on Home or Friends to refresh streaks. To check message and reply time
 
 ## ⚙️ How it works
 
-No website scraping. No hoping the page loaded correctly. Just direct API calls.
+After login, the app uses your TikTok session to check each eligible chat.
 ```text
 ┌─────────────────────────────────────────────────────┐
 │  Start (alarm / shortcut / manual)                  │
@@ -96,7 +101,9 @@ No website scraping. No hoping the page loaded correctly. Just direct API calls.
 │        ↓                                            │
 │    Skip if restored or already messaged today       │
 │        ↓                                            │
-│    Send message via TikTok’s messaging API          │
+│  For enabled groups, check your messages today      │
+│        ↓                                            │
+│  Send to chats still due via TikTok’s API           │
 │        ↓                                            │
 │    Confirm the message actually appeared            │
 │        ↓                                            │

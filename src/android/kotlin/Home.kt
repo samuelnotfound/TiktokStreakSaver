@@ -8,7 +8,7 @@ const val DEFAULT = "Hey! Keeping our streak alive! 🔥"
 
 fun MainActivity.home() {
     val contacts = store.friends()
-    val enabledFriends = contacts.filter { it.enabled && !it.group }
+    val enabledFriends = contacts.filter { it.enabled }
     val due = store.candidates()
     val streaks = label("", 21, fg, true)
     val active = label("", 21, fg, true)
@@ -96,6 +96,12 @@ fun MainActivity.home() {
             else if (fromPicker) tip("Choose at least one friend") else draw()
         }
         body.button("Send now", true) { send(due.map { it.id }.toSet()) }
+        if (store.retryableIds().isNotEmpty()) {
+            body.button("Retry failed") {
+                val failed = store.retryableIds()
+                if (failed.isNotEmpty()) send(failed, fromPicker = true) else draw()
+            }
+        }
         body.put(
             textButton("Choose recipients") {
                 val choices = store.candidates()

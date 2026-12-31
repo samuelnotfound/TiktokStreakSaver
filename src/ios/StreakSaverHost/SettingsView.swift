@@ -211,7 +211,7 @@ struct ShortcutGuide: View {
                 Text("The shortcut opens Streak Saver and skips chats already confirmed today. Your iPhone may need to be unlocked.")
             }
             Link("Open Shortcuts", destination: URL(string: "shortcuts://")!)
-            Button("Enable run notifications") { StreakNotifications.requestAuthorizationIfNeeded() }
+            Button("Enable failure notifications") { StreakNotifications.requestAuthorizationIfNeeded() }
         }.navigationTitle("Shortcuts")
     }
 }

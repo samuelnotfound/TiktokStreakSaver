@@ -318,6 +318,7 @@ impl Inbox {
         output: &mut String,
         chat: &Chat,
         dm: &str,
+        rows: &[MessageBody],
         complete: bool,
         midnight: i64,
     ) {
@@ -326,14 +327,19 @@ impl Inbox {
         output.push('|');
         output.push(if complete { '1' } else { '0' });
         let key = (chat.conversation_id.clone(), chat.conversation_short_id);
-        if let Ok(events) = self.restored.lock() {
-            if let Some(time) = events
-                .get(&key)
-                .filter(|&&t| t >= midnight && t <= now() / 1000)
-            {
-                output.push('|');
-                output.push_str(&time.to_string());
-            }
+        let restore = self.restored.lock().ok().and_then(|events| events.get(&key).copied())
+            .filter(|&t| t >= midnight && t <= now() / 1000);
+        // Reuse only the verified history already fetched for this chat. The
+        // phone applies yesterday's local boundary, including clock changes.
+        let earlier = if complete {
+            crate::activity::before_today(chat, self.owner, rows, midnight)
+        } else { None };
+        if restore.is_some() || earlier.is_some() {
+            output.push('|');
+            if let Some(time) = restore { output.push_str(&time.to_string()); }
+        }
+        if let Some((oldest, mine, theirs)) = earlier {
+            output.push_str(&format!("|{oldest},{mine},{theirs}"));
         }
     }
 
@@ -617,6 +623,8 @@ impl Inbox {
         refresh_name: bool,
     ) -> Result<(Chat, String, String)> {
         if is_group {
+            // Without the signed-in user ID we cannot distinguish our own messages.
+            self.owner.filter(|id| *id > 0).ok_or("account")?;
             let c = group(&self.chats, name, self.complete)?;
             return Ok((c.clone(), String::new(), String::new()));
         }
@@ -1552,7 +1560,7 @@ mod tests {
                 (HISTORY, Ok(history_batch(page, 45, true))),
             ]);
             let result = prepare_dm(&mut s, 1, "");
-            assert!(result.ends_with("|1"), "history must cover local midnight");
+            assert!(result.split('|').nth(12) == Some("1"), "history must cover local midnight");
             let fields: Vec<_> = result.split('|').collect();
             assert_eq!(fields[3], "120");
             assert_eq!(fields[4], if answered { "120" } else { "90" });
@@ -1630,7 +1638,7 @@ mod tests {
                 (HISTORY, Ok(history_batch(vec![first, other], 0, true))),
             ]);
             let result = prepare_dm(&mut s, 1, &learn_dm());
-            assert!(result.ends_with("|1"));
+            assert!(result.split('|').nth(12) == Some("1"));
             assert_eq!(s.api.history_anchors.get_mut().unwrap().as_slice(), &[0, 0]);
             assert!(s.prepared.is_none() && s.api.attempted.is_empty());
         }
@@ -1651,7 +1659,7 @@ mod tests {
         ]);
         let result = prepare_dm(&mut s, 1, &learn_dm());
         assert!(result.starts_with("ok|22|friend|105|120|120|"));
-        assert!(result.ends_with("|1"));
+        assert!(result.split('|').nth(12) == Some("1"));
         assert_eq!(
             s.api.history_anchors.get_mut().unwrap().as_slice(),
             &[0, 1_i64 << 40]
@@ -1775,7 +1783,7 @@ mod tests {
             .unwrap()
             .push_back((HISTORY, Ok(dm_page(vec![reversed]))));
         let result = prepare_dm(&mut s, 1, &learn_dm());
-        assert!(result.starts_with("ok|22|friend|0|120|") && result.ends_with("|1"));
+        assert!(result.starts_with("ok|22|friend|0|120|") && result.split('|').nth(12) == Some("1"));
         assert!(!s.ready && s.prepared.is_none());
     }
 
@@ -1802,7 +1810,7 @@ mod tests {
             ]);
             let result = prepare_dm(&mut s, 1, &learn_dm());
             if second_sender == 22 {
-                assert!(result.starts_with("ok|22|friend|0|120|") && result.ends_with("|1"));
+                assert!(result.starts_with("ok|22|friend|0|120|") && result.split('|').nth(12) == Some("1"));
             } else {
                 assert_eq!(result, "incomplete");
             }
@@ -2106,6 +2114,37 @@ mod tests {
             run(api.recover_activity("friend", "22", 100, "inbox")),
             Err("rejected")
         );
+    }
+
+    #[test]
+    fn group_checks_follow_other_members_until_my_message_or_midnight() {
+        let midnight = 1_800_000_000;
+        let chat = Chat {
+            conversation_id: "90".into(), conversation_short_id: 90,
+            conversation_type: 2, is_participant: true, ..Default::default()
+        };
+        let incoming = MessageBody {
+            conversation_type: 2, conversation_id: chat.conversation_id.clone(),
+            conversation_short_id: 90, sender: 22, create_time: (midnight + 60) * 1000,
+            message_type: 7, server_message_id: 100, ..Default::default()
+        };
+        for offset in [0, -1] {
+            let mut api = sample_inbox();
+            api.owner = Some(11);
+            let mine = MessageBody {
+                sender: 11, create_time: (midnight + offset) * 1000,
+                server_message_id: 99, ..incoming.clone()
+            };
+            for (row, cursor) in [(incoming.clone(), 5), (mine, 6)] {
+                api.replies.get_mut().unwrap().push_back((
+                    HISTORY, Ok(history_batch(vec![row], cursor, true))
+                ));
+            }
+            let (rows, _) = run(api.history(&chat, midnight, false, None)).unwrap();
+            assert_eq!(api.history_anchors.get_mut().unwrap().as_slice(), &[0, 5]);
+            assert!(crate::activity::can_check_group(&chat, &rows));
+            assert_eq!(api.activity(&chat, &rows).split('|').next().unwrap().parse::<i64>().unwrap(), midnight + offset);
+        }
     }
 
     #[test]

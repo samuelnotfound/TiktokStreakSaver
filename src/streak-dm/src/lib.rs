@@ -139,7 +139,7 @@ unsafe extern "C" fn streak_prepare(
                         let activity = s.api.activity(&chat, &rows);
                         let mut output = format!("ok|{pin}|{handle}|{activity}");
                         s.api
-                            .append_dm(&mut output, &chat, saved, complete, midnight);
+                            .append_dm(&mut output, &chat, saved, &rows, complete, midnight);
                         if !read_only {
                             s.prepared = Some((chat, rows, false));
                         }
@@ -204,13 +204,13 @@ unsafe extern "C" fn streak_prepare(
                 if allow_partial {
                     s.api.include_recent(&chat, &mut before, midnight)?;
                 }
-                if group != 0 && !activity::can_check_group(&chat, &before) {
+                if group != 0 && ((!read_only && !complete) || !activity::can_check_group(&chat, &before)) {
                     return Err("incomplete");
                 }
                 let activity = s.api.activity(&chat, &before);
                 let mut output = format!("ok|{id}|{h}|{activity}");
                 if let Some(dm) = s.api.saved_dm(&chat, &id) {
-                    s.api.append_dm(&mut output, &chat, &dm, complete, midnight);
+                    s.api.append_dm(&mut output, &chat, &dm, &before, complete, midnight);
                 }
                 if !read_only {
                     s.prepared = Some((chat, before, false));

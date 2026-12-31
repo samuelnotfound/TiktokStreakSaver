@@ -45,7 +45,7 @@ struct FriendLabel: View {
                         Text(friend.target).font(.subheadline).foregroundStyle(.secondary)
                     }
                 } else {
-                    let labels = [friend.todayLabel, friend.restoreLabel].compactMap { $0 }
+                    let labels = [friend.todayLabel, friend.restoreLabel, friend.yesterdayLabel].compactMap { $0 }
                     if !labels.isEmpty {
                         Text(labels.joined(separator: " · ")).font(.footnote).foregroundStyle(.secondary)
                     }

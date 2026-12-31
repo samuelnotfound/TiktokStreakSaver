@@ -80,6 +80,21 @@ extension FriendConfig {
         return restoredToday == nil ? nil : "Streak restored today"
     }
     var activeStreak: Bool { live && !fading }
+    var yesterdayLabel: String? {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        guard !isGroup, friendSection == .other, let a = activity, a.historyDay == today,
+              let start = calendar.date(byAdding: .day, value: -1, to: today),
+              let times = a.beforeToday, times.count == 3,
+              times[0] > 0, times[0] < Int64(start.timeIntervalSince1970),
+              times.allSatisfy({ $0 >= 0 && $0 < Int64(today.timeIntervalSince1970) }) else { return nil }
+        let mine = times[1] >= Int64(start.timeIntervalSince1970)
+        let theirs = times[2] >= Int64(start.timeIntervalSince1970)
+        if mine && !theirs { return "Failed to reply yesterday" }
+        if theirs && !mine { return "You didn’t reply yesterday" }
+        return nil
+    }
+
     var todayLabel: String? {
         guard !isGroup, isEnabled, !activeStreak else { return nil }
         let accepted = activity?.accepted.map { Calendar.current.isDateInToday($0) } ?? false
@@ -136,12 +151,11 @@ extension FriendConfig {
     }
     var fading: Bool { live && (activity?.activeBefore ?? .distantFuture) <= Date() }
     var sentToday: Bool {
-        (lastMessageSent.map { Calendar.current.isDateInToday($0) } ?? false) ||
-            (isGroup && activity?.activeToday == true)
+        lastMessageSent.map { Calendar.current.isDateInToday($0) } ?? false
     }
     // Re-evaluated after fetching streaks for both manual and scheduled sends.
     var inRecipientPicker: Bool {
-        isEnabled && !isGroup && restoredToday == nil && !activeStreak &&
+        isEnabled && restoredToday == nil && !activeStreak &&
             !sentToday && activity?.wroteToday != true && activity?.verifiedToday != true &&
             activity?.accepted.map { Calendar.current.isDateInToday($0) } != true
     }
@@ -181,6 +195,40 @@ extension FriendConfig {
     }
 }
 
+extension FriendConfig {
+    var target: String { isGroup ? displayName : "@\(username)" }
+
+    func holdKeys(peer: String?) -> [String] {
+        var keys = ["pending_send_" + id]
+        if isGroup { keys.append("pending_group_" + displayName.lowercased()) }
+        else if let peer, !peer.isEmpty { keys.append("pending_peer_" + peer) }
+        return keys
+    }
+}
+
+// History is newest first. A later success or uncertain attempt supersedes a failure.
+func retryableIDs(_ friends: [FriendConfig], history: [StreakRunResult],
+                  held: (FriendConfig) -> Bool) -> Set<String> {
+    var latest: [String: FriendMessageResult] = [:]
+    for run in history {
+        for row in run.friendResults where latest[row.friendId] == nil { latest[row.friendId] = row }
+    }
+    var ids = Set<String>()
+    for friend in friends where friend.inRecipientPicker {
+        guard let result = latest[friend.id], result.username == friend.target,
+              Calendar.current.isDateInToday(result.timestamp), !result.success,
+              result.outcome == .notSent || result.outcome == .rejected,
+              !held(friend) else { continue }
+        ids.insert(friend.id)
+    }
+    return ids
+}
+
+func failureNotice(_ results: [FriendMessageResult], restoreFailures: [String], fallback: String?) -> String? {
+    let issues = restoreFailures + results.filter { !$0.success }.map { "\($0.username) · \($0.detail)" }
+    return issues.isEmpty ? fallback : issues.joined(separator: "\n")
+}
+
 // A skip describes a chat already covered. It never expands a manual selection.
 struct RunSummary {
     var active = 0
@@ -199,7 +247,7 @@ struct RunSummary {
     var covered: Int { active + alreadySent + restored + alreadyRestored }
 
     mutating func recordSkip(_ friend: FriendConfig) {
-        guard friend.isEnabled, !friend.isGroup else { return }
+        guard friend.isEnabled else { return }
         if friend.activeStreak { active += 1 }
         else if friend.restoredToday != nil { alreadyRestored += 1 }
         else if !friend.inRecipientPicker { alreadySent += 1 }
@@ -260,6 +308,8 @@ struct ChatSnapshot: Codable {
     var verifiedMine: Date?
     var accepted: Date?
     var completeDay: Bool?
+    var beforeToday: [Int64]?
+    var historyDay: Date?
     var mine: Date
     let theirs: Date
     var last: Date
@@ -271,11 +321,22 @@ struct ChatSnapshot: Codable {
     let checked: Date
 
     init?(_ fields: [String], previous: ChatSnapshot? = nil, historyRead: Bool = true) {
-        guard (11...14).contains(fields.count), fields[0] == "ok",
+        guard (11...15).contains(fields.count), fields[0] == "ok",
               fields.count < 13 || ["0", "1"].contains(fields[12]) else { return nil }
         accepted = previous?.accepted
         restored = previous?.restored
-        if fields.count == 14 {
+        beforeToday = previous?.beforeToday
+        historyDay = previous?.historyDay
+        if historyRead, fields.count == 15, fields[12] == "1" {
+            let pieces = fields[14].components(separatedBy: ",")
+            let times = pieces.compactMap { Int64($0) }
+            if pieces.count == 3 && times.count == 3 {
+                beforeToday = times
+                historyDay = Calendar.current.startOfDay(for: Date())
+            }
+        }
+        let hasRestore = fields.count == 14 || (fields.count == 15 && !fields[13].isEmpty)
+        if hasRestore {
             guard let seconds = Int64(fields[13]), seconds > 0 else { return nil }
             let event = Date(timeIntervalSince1970: TimeInterval(seconds))
             restored = max(restored ?? .distantPast, event)
@@ -288,7 +349,7 @@ struct ChatSnapshot: Codable {
         verifiedMine = max(date(0), previous?.verifiedMine ?? .distantPast)
         mine = max(date(0), previous?.mine ?? .distantPast)
         // Repair an old cached notice only with a complete read and the exact event time.
-        if completeDay == true, fields.count == 14, let restored, previous?.verifiedMine == restored,
+        if completeDay == true, hasRestore, let restored, previous?.verifiedMine == restored,
            !Calendar.current.isDateInToday(date(0)) {
             verifiedMine = date(0)
             if mine == restored { mine = date(0) }

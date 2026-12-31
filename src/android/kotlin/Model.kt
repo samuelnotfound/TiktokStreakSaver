@@ -239,6 +239,27 @@ val JSONObject.todayAction: String?
         }
     }
 
+// A gray or missing flame alone cannot identify who missed a day.
+val JSONObject.yesterdayLabel: String?
+    get() {
+        if (group || friendSection != FriendSection.OTHER) return null
+        val today = midnight()
+        if (optLong("historyDay") != today) return null
+        val yesterday = Calendar.getInstance().apply {
+            timeInMillis = today * 1000
+            add(Calendar.DATE, -1)
+        }.timeInMillis / 1000
+        val times = str("beforeToday").split(',').map { it.toLongOrNull() ?: return null }
+        if (times.size != 3 || times[0] !in 1 until yesterday || times.any { it !in 0 until today }) return null
+        val mine = times[1] >= yesterday
+        val theirs = times[2] >= yesterday
+        return when {
+            mine && !theirs -> "Failed to reply yesterday"
+            theirs && !mine -> "You didn’t reply yesterday"
+            else -> null
+        }
+    }
+
 val JSONObject.todayLabel: String?
     get() {
         if (group || !enabled || activeStreak) return null
@@ -258,7 +279,7 @@ fun JSONObject.changeTarget(newHandle: String): Boolean {
     put("Username", newHandle)
     if (!changed) return false
     for (key in listOf("mine", "theirs", "last", "checked", "accepted", "verifiedMine", "completeDay",
-        "LastMessageSent", "LastChatCheck", "LastReply", "LastGroupActivity", "SavedDm",
+        "beforeToday", "historyDay", "LastMessageSent", "LastChatCheck", "LastReply", "LastGroupActivity", "SavedDm",
         "publicProfile", "avatar", "PreviousUsername", "readIssue", "restored", "days",
         "active", "end", "until", "remaining", "profileNext")) remove(key)
     return true
@@ -288,7 +309,7 @@ enum class RunIssue(val label: String, val advice: String) {
     OPTIMIZED("Battery optimization is on", "Choose All apps, then Streak Saver and Don’t optimize."),
     SAVER("Battery Saver is on", "Turn off Battery Saver if scheduled runs start late."),
     ALARMS("Exact alarms are off", "Allow alarms and reminders so Android can start a run on time."),
-    ALERTS("Notifications are off", "Allow notifications to see run results and offline alerts."),
+    ALERTS("Notifications are off", "Allow notifications for failed sends and offline alerts."),
 }
 
 fun runIssues(restricted: Boolean, optimized: Boolean, saver: Boolean, exact: Boolean, notifications: Boolean) =
@@ -325,7 +346,7 @@ fun JSONObject.recordRestore(timestamp: Long, complete: Boolean, outgoing: Long)
 
 fun retryPartialRead(mode: String, f: JSONObject, parts: List<String>, day: Long): Boolean {
     if (f.group || !readOnlyCheck(mode) || parts.firstOrNull() != "ok" ||
-        parts.size !in 11..14 || parts.getOrNull(12) == "1" || f.peer.isBlank() || f.peer != parts[1]) return false
+        parts.size !in 11..15 || parts.getOrNull(12) == "1" || f.peer.isBlank() || f.peer != parts[1]) return false
     val tomorrow = nextMidnight(day)
     val mine = maxOf(f.optLong("verifiedMine"), parts[3].toLongOrNull() ?: 0)
     return mine !in day until tomorrow
@@ -333,10 +354,10 @@ fun retryPartialRead(mode: String, f: JSONObject, parts: List<String>, day: Long
 
 fun combineActivity(first: List<String>, retry: List<String>): List<String> {
     if (retry.firstOrNull() in setOf("network", "unavailable", "partial", "incomplete", "inbox")) return first
-    if (retry.firstOrNull() != "ok" || retry.size !in 11..14 || retry[1] != first[1]) return retry
+    if (retry.firstOrNull() != "ok" || retry.size !in 11..15 || retry[1] != first[1]) return retry
     // Both reads are for the pinned peer. Keep evidence from either read.
     return retry.toMutableList().apply {
-        if (first.size == 14 && size >= 13) {
+        if (first.size >= 14 && first[13].isNotEmpty() && size >= 13) {
             if (size == 13) add(first[13])
             else this[13] = maxOf(first[13].toLongOrNull() ?: 0L, this[13].toLongOrNull() ?: 0L).toString()
         }
@@ -352,9 +373,9 @@ fun dailyProgress(rows: List<JSONObject>): DailyProgress {
 
 // Re-evaluate this after fetching streaks, including on scheduled runs.
 val JSONObject.inRecipientPicker
-    get() = enabled && !group && !sent && !restoredToday && !activeStreak
+    get() = enabled && !sent && !restoredToday && !activeStreak
 val JSONObject.covered
-    get() = sent || restoredToday || group && isToday(optLong("last"))
+    get() = sent || restoredToday
 val JSONObject.restorable
     get() =
         !group &&
@@ -369,7 +390,7 @@ fun JSONObject.subtitle(clock: (Long) -> String, stamp: (Long) -> String): Strin
     if (!group && optLong("end") in 1..now() && optLong("until") > now())
         return "Restore by " + stamp(optLong("until"))
     if (group) {
-        if (covered) return "Active today"
+        if (sent || isToday(optLong("last"), today)) return "Active today"
     } else {
         if (isToday(optLong("theirs"), today)) return "Last from them · " + clock(optLong("theirs"))
         if (sent) return "Waiting for a reply"
@@ -548,20 +569,34 @@ class Store(val prefs: SharedPreferences) {
         )
             return emptySet()
         return friends()
-            .filter { it.enabled && !it.group && !it.restoredToday && !it.sent && it.id.isNotBlank() }
+            .filter { it.enabled && !it.restoredToday && !it.sent && it.id.isNotBlank() }
             .map { it.id }
             .toSet()
     }
 
     fun history() = list("run_history")
 
-    fun record(summary: String, results: List<String>) {
+    // Newest typed result wins per chat, even across several partial retries.
+    // Never infer a retry from translated text, an old row ID or an uncertain attempt.
+    fun retryableIds(): Set<String> {
+        val runs = history()
+        return friends().filter { f ->
+            if (!f.inRecipientPicker || f.id.isBlank() || f.pendingSend(prefs)) return@filter false
+            val result = runs.firstNotNullOfOrNull { it.optJSONObject("deliveries")?.optJSONObject(f.id) }
+                ?: return@filter false
+            isToday(result.optLong("time")) && result.str("target") == f.retryTarget &&
+                result.str("outcome") in setOf(DeliveryOutcome.NOT_SENT.name, DeliveryOutcome.REJECTED.name)
+        }.map { it.id }.toSet()
+    }
+
+    fun record(summary: String, results: List<String>, deliveries: JSONObject = JSONObject()) {
         val h = history()
         h.add(
             0,
             JSONObject()
                 .put("time", now())
                 .put("summary", summary)
+                .put("deliveries", deliveries)
                 .put("details", results.joinToString("\n")),
         )
         prefs.edit().putString("run_history", JSONArray(h.take(50)).toString()).apply()
@@ -674,6 +709,22 @@ class Store(val prefs: SharedPreferences) {
     }
 }
 
+val JSONObject.retryTarget: String
+    get() = if (group) "group:$title" else if (peer.isNotBlank()) "id:$peer" else "user:$handle"
+
+val JSONObject.peerHold: String
+    get() = if (group) "group_hold_" + title.lowercase() else "peer_hold_" + peer
+
+fun JSONObject.pendingSend(prefs: SharedPreferences): Boolean {
+    val today = midnight()
+    return prefs.number("hold_" + id) >= today || prefs.number(peerHold) >= today ||
+        prefs.legacyTime("pending_send_" + id) >= today
+}
+
+fun JSONObject.recordDelivery(friend: JSONObject, outcome: DeliveryOutcome) {
+    put(friend.id, JSONObject().put("target", friend.retryTarget).put("time", now()).put("outcome", outcome.name))
+}
+
 enum class DeliveryOutcome {
     CONFIRMED, ACCEPTED, NOT_SENT, REJECTED, UNCONFIRMED, HELD,
     ACTIVE, ALREADY_SENT, RESTORED, ALREADY_RESTORED;
@@ -732,7 +783,7 @@ fun skippedOutcomes(rows: List<JSONObject>, queued: Set<String>, selection: Set<
 
 // These results describe a skip. They never add a friend to the send queue.
 fun JSONObject.skipOutcome(): DeliveryOutcome? = when {
-    !enabled || group -> null
+    !enabled -> null
     activeStreak -> DeliveryOutcome.ACTIVE
     restoredToday -> DeliveryOutcome.ALREADY_RESTORED
     sent -> DeliveryOutcome.ALREADY_SENT
