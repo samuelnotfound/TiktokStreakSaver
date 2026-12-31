@@ -7,6 +7,18 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- **Enhanced scheduling** is on by default on Android. It uses Android’s alarm clock for scheduled sends and retries when permitted, so your next run may appear as an upcoming alarm. Turn it off in **Settings → Daily automation** to keep scheduled sends without the alarm clock entry.
+- **Disable battery restrictions** on Home opens Android’s battery exemption request for Streak Saver. You decide whether to allow it.
+- **Settings → Background activity** on Android shows how the next run is scheduled, when it is due and whether a run is waiting for a connection. If Android refuses a scheduling request, you can retry it from Home or Settings.
+
+### Fixed
+
+- Android saves the remaining chats during a scheduled run. If Android stops the app or the connection drops, it can resume unfinished chats that same day. Completed chats, uncertain sends and recipients you removed, changed or disabled stay out of the retry queue.
+- If Android blocks the alarm clock request, Streak Saver tries a standard exact alarm, then a network job. Home no longer shows a run as scheduled when all three fail.
+- Stopping a run cancels its pending recovery. Turning off scheduled runs or signing out also prevents an interrupted run from resuming.
+
 ## [1.0.0-beta.2] - 2026-12-31
 
 **Before updating** — Review your enabled groups in Friends. Daily runs now include them, even if someone else has posted. A group is skipped once you have sent a message there today.

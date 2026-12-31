@@ -27,21 +27,36 @@ class StreakApplication : Application() {
 private class LowBatteryReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BATTERY_LOW || Preview.enabled) return
-        val day = midnight()
-        if (Store(context).lowBatteryTargets(day).isEmpty()) return
-        // Background starts of foreground services can be blocked. Queue network work instead.
-        val job =
-            JobInfo.Builder(LOW_JOB, ComponentName(context, DelayedRun::class.java))
-                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-                .setExtras(
-                    PersistableBundle().apply {
-                        putString("mode", LOW_BATTERY)
-                        putLong("day", day)
-                    }
-                )
-                .build()
-        context.getSystemService(JobScheduler::class.java).schedule(job)
+        scheduleLowBattery(context)
     }
+}
+
+private fun scheduleLowBattery(context: Context) {
+    if (Preview.enabled) return
+    val day = midnight()
+    val store = Store(context)
+    val p = store.prefs
+    if (store.lowBatteryTargets(day).isEmpty() || Schedule.active != null || p.savedWork() != null) {
+        p.edit().remove("low_job_failed").apply()
+        return
+    }
+    // Background starts of foreground services can be blocked. Queue network work instead.
+    val job =
+        JobInfo.Builder(LOW_JOB, ComponentName(context, DelayedRun::class.java))
+            .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+            .setExtras(
+                PersistableBundle().apply {
+                    putString("mode", LOW_BATTERY)
+                    putLong("day", day)
+                }
+            )
+            .build()
+    val ok = runCatching {
+        val jobs = context.getSystemService(JobScheduler::class.java)
+        jobs.getPendingJob(LOW_JOB)?.extras?.getLong("day") == day ||
+            jobs.schedule(job) == JobScheduler.RESULT_SUCCESS
+    }.getOrDefault(false)
+    p.edit().putLong("low_job_failed", if (ok) 0L else day).apply()
 }
 
 internal const val LOW_JOB = 203
@@ -63,7 +78,7 @@ class BackgroundStatus(ctx: Context) {
                     getNotificationChannel(Schedule.CHANNEL)?.importance !=
                         NotificationManager.IMPORTANCE_NONE)
         }
-    val issues = runIssues(restricted, optimized, saver, exact, notifications)
+    val issues = Store(ctx).prefs.schedulingIssues() + runIssues(restricted, optimized, saver, exact, notifications)
 }
 
 private fun MainActivity.openSystem(action: String, app: Boolean = false) {
@@ -85,7 +100,21 @@ private fun MainActivity.openSystem(action: String, app: Boolean = false) {
 
 private fun MainActivity.review(issue: RunIssue) {
     when (issue) {
-        RunIssue.OPTIMIZED -> openSystem(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+        RunIssue.REGISTRATION, RunIssue.RECOVERY -> {
+            Schedule.arm(this)
+            draw()
+        }
+        RunIssue.LOW_POWER -> {
+            scheduleLowBattery(this)
+            draw()
+        }
+        RunIssue.OPTIMIZED -> {
+            val power = getSystemService(PowerManager::class.java)
+            val action = if (power.isIgnoringBatteryOptimizations(packageName))
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS
+            else Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
+            openSystem(action, true)
+        }
         RunIssue.SAVER -> openSystem(Settings.ACTION_BATTERY_SAVER_SETTINGS)
         RunIssue.ALARMS -> if (Build.VERSION.SDK_INT >= 31) {
             openSystem(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, true)
@@ -137,6 +166,21 @@ fun MainActivity.backgroundSettings() {
                 })
             }
         }
+        fun status(title: String, value: String, icon: Int) {
+            put(box(true).apply {
+                minimumHeight = dp(52)
+                put(symbol(icon, accent, 22))
+                put(label(title, 16, fg), 1f, 13)
+                put(label(value, 14, muted), gap = 8)
+            })
+        }
+        val route = if (p.autoEnabled()) p.route(SEND)?.label ?: "Pending" else "Off"
+        status("Scheduling", route, R.drawable.ic_timer)
+        val next = p.nextRegisteredRun()
+        if (next != null) status("Next run", stamp(next), R.drawable.ic_clock)
+        status("Recovery", p.recoveryLabel(Schedule.active != null), R.drawable.ic_refresh)
+        for (issue in p.schedulingIssues())
+            action(issue.label, "Retry", icon = R.drawable.ic_warning) { review(issue) }
         setting(RunIssue.SAVER, "Battery Saver", if (state.saver) "On" else "Off", R.drawable.ic_leaf)
         setting(RunIssue.OPTIMIZED, "Battery optimization", if (state.optimized) "Optimized" else "Unrestricted", R.drawable.ic_battery)
         if (Build.VERSION.SDK_INT >= 28)

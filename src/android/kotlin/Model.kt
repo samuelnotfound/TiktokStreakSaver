@@ -87,17 +87,6 @@ fun SharedPreferences.nextInterval(at: Long): Long {
     return maxOf(at + 1, from + number("interval_hours", 23).coerceIn(1, 23) * 3600)
 }
 
-// Delivery and re-arming run on the main thread. Advance the interval before
-// starting any network work, even if the process dies before it finishes.
-fun SharedPreferences.claimAlarm(key: String, at: Long): Boolean {
-    if (!isRunAlarm(key)) return false
-    if (!flag("is_scheduled") || number("alarm_" + key) !in 1..at + 2) return false
-    val edit = edit().remove("alarm_" + key)
-    if (key == SEND) edit.putLong("last_daily", at).remove("alarm_" + RETRY)
-    edit.apply()
-    return true
-}
-
 fun JSONArray.rows() = (0 until length()).mapNotNull { optJSONObject(it) }
 
 fun JSONObject.str(k: String) = if (isNull(k)) "" else optString(k)
@@ -305,8 +294,11 @@ fun nextCheckDelayMs(nowMs: Long, today: Long): Long =
     (nextMidnight(today) * 1000 - nowMs).coerceIn(1L, 30_000L)
 
 enum class RunIssue(val label: String, val advice: String) {
+    REGISTRATION("Schedule not registered", "Android couldn’t register the next alarm or job. Tap to try again."),
+    RECOVERY("Recovery unavailable", "Android couldn’t save a backup job. Tap to try again."),
+    LOW_POWER("Early send delayed", "Android couldn’t queue the low-battery check. Tap to retry."),
     RESTRICTED("Background use is restricted", "Allow background activity in the app’s battery settings."),
-    OPTIMIZED("Battery optimization is on", "Choose All apps, then Streak Saver and Don’t optimize."),
+    OPTIMIZED("Disable battery restrictions", "Allow Streak Saver to work while your phone is idle. This may use more battery."),
     SAVER("Battery Saver is on", "Turn off Battery Saver if scheduled runs start late."),
     ALARMS("Exact alarms are off", "Allow alarms and reminders so Android can start a run on time."),
     ALERTS("Notifications are off", "Allow notifications for failed sends and offline alerts."),

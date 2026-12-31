@@ -69,6 +69,12 @@ private fun MainActivity.dailyAutomation() {
             )
                 requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 10)
         }
+        option("Enhanced scheduling", p.flag("enhanced_scheduling", true), icon = R.drawable.ic_timer) { on ->
+            p.edit().putBoolean("enhanced_scheduling", on).apply()
+            Schedule.arm(this@dailyAutomation)
+            draw()
+        }
+        note("Uses Android’s alarm clock for scheduled runs. Your next send may appear as an upcoming alarm.")
         option("Fixed daily time", p.flag("use_fixed_time"), icon = R.drawable.ic_timer) { on ->
             p.edit().putBoolean("use_fixed_time", on).apply()
             rearm()
@@ -105,7 +111,7 @@ private fun MainActivity.dailyAutomation() {
             icon = R.drawable.ic_power,
         ) { on ->
             p.edit().putBoolean("send_on_battery_low", on).apply()
-            if (!on) getSystemService(android.app.job.JobScheduler::class.java).cancel(LOW_JOB)
+            Schedule.arm(this@dailyAutomation)
         }
     }
     body.footer(

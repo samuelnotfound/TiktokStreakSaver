@@ -65,7 +65,7 @@ The [Android check](../src/android/tests/ImportTest.kt) uses an in-memory prefer
 ```sh
 out="$(mktemp -d)"
 cp="$JSON_JAR:$ANDROID_HOME/platforms/android-35/android.jar"
-kotlinc src/android/kotlin/Model.kt src/android/kotlin/PhotoFiles.kt src/android/tests/ImportTest.kt \
+kotlinc src/android/kotlin/Model.kt src/android/kotlin/PhotoFiles.kt src/android/kotlin/RunRecovery.kt src/android/tests/ImportTest.kt \
   -cp "$cp" -include-runtime -d "$out/tests.jar"
 java -cp "$out/tests.jar:$cp" com.samuelnotfound.tiktokstreaksaver.ImportTestKt
 ```

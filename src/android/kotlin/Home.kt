@@ -70,9 +70,9 @@ fun MainActivity.home() {
             })
         }
         if (p.flag("is_scheduled")) {
-            val next =
-                listOf(SEND, RETRY).map { p.number("alarm_" + it) }.filter { it > 0 }.minOrNull()
-            info("Next scheduled run", next?.let { stamp(it) } ?: "Pending")
+            val next = p.nextRegisteredRun()
+            val fallback = if (p.route(SEND) == AlarmRoute.FAILED) "Not scheduled" else "Pending"
+            info("Next scheduled run", next?.let { stamp(it) } ?: fallback)
         }
     }
     backgroundNotice()
@@ -80,7 +80,7 @@ fun MainActivity.home() {
     updateCheck = { updateProgress(store.friends()) }
     updateProgress(contacts)
     if (Engine.busy && !Engine.refreshing)
-        body.button("Stop after this chat") { if (Engine.busy) Engine.stop = true else draw() }
+        body.button("Stop after this chat") { if (Engine.busy) Schedule.stop(this@home) else draw() }
     else if (enabledFriends.isEmpty()) body.button("Add a friend", true) { go(1) }
     else if (due.isEmpty()) {
         body.put(label("All set for today", 16, muted, true).apply {

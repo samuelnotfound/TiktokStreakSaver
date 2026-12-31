@@ -22,6 +22,7 @@ class LoginActivity : Surface() {
         if (cookies() == null) return false
         CookieManager.getInstance().flush()
         val prefs = Store(this).prefs
+        prefs.clearWork()
         prefs.edit().remove("auth_required").remove("next_import").apply()
         prefs.initializeSchedule()
         Schedule.arm(this)

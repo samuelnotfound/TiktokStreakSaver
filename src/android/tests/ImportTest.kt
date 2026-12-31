@@ -34,7 +34,131 @@ private fun memory(): SharedPreferences {
     } as SharedPreferences
 }
 
+private fun recoveryTests() {
+    val start = midnight()
+    val at = start + 8 * 3600
+    val a = friend("alpha", "", false).put("TikTokId", "111")
+    val b = friend("beta", "", false).put("TikTokId", "222")
+    val c = friend("friends", "friends", true)
+    val d = friend("delta", "", false)
+    val rows = listOf(a, b, c, d)
+    fun prefs() = memory().apply {
+        edit().putBoolean("is_scheduled", true).putLong("alarm_" + SEND, at).apply()
+    }
+    val state = prefs()
+    state.edit().putString("route_" + SEND, "FAILED").putLong("low_job_failed", start).apply()
+    check(state.schedulingIssues() == listOf(RunIssue.REGISTRATION, RunIssue.LOW_POWER))
+    check(state.nextRegisteredRun() == null && state.recoveryLabel(false) == "Ready")
+    state.edit().putString("route_" + SEND, "JOB").putBoolean("send_on_battery_low", false).apply()
+    check(state.schedulingIssues().isEmpty() && state.nextRegisteredRun() == at)
+    val firstJob = recoverySlot(emptySet())
+    val secondJob = recoverySlot(setOf(firstJob))
+    check(firstJob != secondJob && recoverySlot(setOf(secondJob)) == firstJob)
+    val firstAttempt = state.claimWork(SEND, at)!!
+    check(firstAttempt.bind(state, rows))
+    val backup = state.claimWork(RECOVER, at + 600, firstAttempt.token)!!
+    state.edit().putBoolean("recovery_failed", true).apply()
+    check(state.schedulingIssues() == listOf(RunIssue.RECOVERY))
+    check(state.recoveryLabel(false) == "Unavailable")
+    check(backup.completed(state, a.id, false))
+    val again = state.claimWork(RECOVER, at + 1200, backup.token)!!
+    check(again.select(rows, state) == setOf(b.id, c.id, d.id))
+    state.clearWork()
+    check(!again.valid(state) && state.claimWork(RECOVER, at + 1800, again.token) == null)
+    check(state.schedulingIssues().isEmpty())
+    println("Scheduling warnings, repeated recovery and cancellation passed.")
+
+    val p = prefs()
+    val running = checkNotNull(p.claimWork(SEND, at))
+    check(!running.resumed && p.savedWork()?.remaining == null)
+    check(p.claimWork(SEND, at) == null)
+    check(running.bind(p, rows))
+    check(running.completed(p, a.id, false))
+    check(running.completed(p, b.id, true))
+    check(running.completed(p, c.id, false))
+    check(p.savedWork()?.remaining == 2)
+    val extra = friend("new", "", false)
+    check(p.savedWork()!!.select(rows + extra, p) == setOf(b.id, d.id))
+    // Process dies between submitting and receiving confirmation.
+    p.edit().putLong("hold_" + b.id, start + 1).apply()
+    val pending = p.savedWork()!!
+    check(pending.select(rows, p) == setOf(d.id))
+    check(p.waitForRecovery(pending, offline = false, interrupted = true, at = at))
+    check(p.claimWork(RECOVER, at, pending.token) == null)
+    check(p.claimWork(RECOVER, at + 62, "stale") == null)
+    val resumed = checkNotNull(p.claimWork(RECOVER, at + 62, pending.token))
+    check(resumed.resumed && !running.valid(p) && !running.completed(p, d.id, false))
+    check(!p.waitForRecovery(running, true, true, at))
+    check(p.claimWork(RETRY, at + 3600) == null)
+    check(resumed.select(rows, p) == setOf(d.id))
+    val changed = JSONObject(d.toString()).put("Username", "changed")
+    check(resumed.select(listOf(changed), p)!!.isEmpty())
+    check(resumed.select(listOf(JSONObject(d.toString()).put("IsEnabled", false)), p)!!.isEmpty())
+    check(!resumed.bind(p, listOf(extra)))
+    check(resumed.bind(p, listOf(d)) && resumed.completed(p, d.id, false))
+    check(p.savedWork() == null && p.claimWork(RECOVER, at + 61, resumed.token) == null)
+    println("Restart resumes only the unfinished queue. Sent, held, changed and newly added chats stay out.")
+
+    val network = prefs()
+    var ticket = network.claimWork(SEND, at)!!
+    check(network.waitForRecovery(ticket, true, false, at))
+    check(network.number("alarm_" + RETRY) == at + 3600)
+    check(network.recoveryLabel(false) == "Waiting for internet")
+    ticket = network.claimWork(RECOVER, at + 10, ticket.token)!!
+    check(network.retryCount() == 1L && network.number("alarm_" + RETRY) == 0L)
+    check(network.waitForRecovery(ticket, true, false, at + 11))
+    check(network.claimWork(RECOVER, at + 12, ticket.token) == null)
+    ticket = network.claimWork(RECOVER, at + 1811, ticket.token)!!
+    check(network.waitForRecovery(ticket, false, false, at + 1812))
+    check(network.recoveryLabel(false) == "Retry scheduled")
+    check(network.claimWork(RETRY, at + 1820) == null)
+    ticket = network.claimWork(RETRY, at + 5412)!!
+    check(network.retryCount() == 3L)
+    check(!network.waitForRecovery(ticket, true, false, at + 5413))
+    check(network.savedWork() == null)
+    println("Reconnect beats the hourly fallback, obeys the 30-minute throttle and shares the daily retry limit.")
+
+    val low = prefs()
+    val early = low.claimWork(LOW_BATTERY, at, low = listOf(b))!!
+    check(low.savedWork()!!.select(rows, low) == setOf(b.id))
+    check(!low.waitForRecovery(early, false, false, nextMidnight(start) - 10))
+    check(low.number("alarm_" + SEND) == at && low.savedWork() == null)
+    check(low.claimWork(LOW_BATTERY, at, low = listOf(b)) == null)
+    for (flag in listOf("auth_required", "is_scheduled")) {
+        val state = prefs()
+        val old = state.claimWork(SEND, at)!!
+        state.edit().putBoolean(flag, flag == "auth_required").apply()
+        check(!old.valid(state) && state.savedWork() == null && state.claimWork(RECOVER, at, old.token) == null)
+    }
+    val stale = prefs()
+    val original = stale.claimWork(SEND, at)!!
+    val record = JSONObject(stale.getString("scheduled_work", null)!!).put("day", start - 86400)
+    stale.edit().putString("scheduled_work", record.toString()).apply()
+    check(stale.savedWork() == null)
+    stale.edit().putString("scheduled_work", "malformed").apply()
+    check(stale.savedWork() == null)
+    stale.clearWork()
+    check(!original.valid(stale))
+    println("User cancellation, logout, stale dates, low battery and damaged recovery records passed.")
+}
+
 fun main() {
+    recoveryTests()
+    val scheduling = memory()
+    check(scheduling.flag("enhanced_scheduling", true))
+    for (enhanced in listOf(false, true)) for (exact in listOf(false, true)) {
+        val attempts = mutableListOf<AlarmRoute>()
+        val route = alarmRoute(enhanced, exact) { attempts.add(it); it != AlarmRoute.CLOCK }
+        check((AlarmRoute.CLOCK in attempts) == (enhanced && exact))
+        check(route == if (exact) AlarmRoute.EXACT else AlarmRoute.JOB)
+        check(attempts.none { it == AlarmRoute.EXACT && !exact })
+    }
+    check(alarmRoute(true, true) { true } == AlarmRoute.CLOCK)
+    check(alarmRoute(true, true) { it == AlarmRoute.JOB } == AlarmRoute.JOB)
+    check(alarmRoute(true, true) { false } == AlarmRoute.FAILED)
+    scheduling.edit().putLong("alarm_" + SEND, 100).putString("route_" + SEND, "FAILED").apply()
+    check(scheduling.nextRegisteredRun() == null)
+    println("Enhanced scheduling defaults, opt-out, fallback and failure reporting passed.")
     for (bits in 0 until 32) {
         val issues = runIssues(
             restricted = bits and 1 != 0, optimized = bits and 2 != 0, saver = bits and 4 != 0,
@@ -269,7 +393,7 @@ fun main() {
     val p = memory()
     val first = 100_000L
     p.edit().putLong("alarm_" + SEND, first).putLong("interval_hours", 1).apply()
-    check(!p.claimAlarm(SEND, first))
+    check(p.claimWork(SEND, first) == null)
     p.initializeSchedule()
     check(p.flag("is_scheduled"))
     p.edit().putBoolean("is_scheduled", false).apply()
@@ -277,10 +401,10 @@ fun main() {
     check(!p.flag("is_scheduled"))
     p.edit().putBoolean("is_scheduled", true).apply()
     p.edit().putLong("alarm_evening", first).apply()
-    check(!p.claimAlarm("evening", first))
-    check(!p.claimAlarm(SEND, first - 120))
-    check(p.claimAlarm(SEND, first))
-    check(!p.claimAlarm(SEND, first))
+    check(p.claimWork("evening", first) == null)
+    check(p.claimWork(SEND, first - 120) == null)
+    check(p.claimWork(SEND, first) != null)
+    check(p.claimWork(SEND, first) == null)
     check(p.nextInterval(first + 10) == first + 3600)
     println("Single delivery, retired alarm rejection and interval scheduling passed.")
     val imageStore = Store(memory())

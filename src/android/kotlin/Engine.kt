@@ -69,12 +69,13 @@ object Engine {
         }
     }
 
-    fun submit(
+    internal fun submit(
         ctx: Context,
         mode: String,
         ids: Set<String> = emptySet(),
         foreground: Boolean = false,
         includeSkipped: Boolean = false,
+        work: ScheduledWork? = null,
         complete: (Run) -> Unit = {},
     ) {
         if (Preview.enabled || (busy && readOnlyCheck(mode))) return
@@ -93,7 +94,7 @@ object Engine {
             if (!foreground) stop = false
             val run =
                 try {
-                    Sync(app, mode, ids, includeSkipped).execute()
+                    Sync(app, mode, ids, includeSkipped, work).execute()
                 } catch (_: Exception) {
                     Run("Couldn’t complete the check. See TikTok before retrying.", true)
                 }
@@ -118,12 +119,15 @@ object Engine {
     }
 }
 
-private class Sync(val ctx: Context, val mode: String, val ids: Set<String>, val includeSkipped: Boolean) {
+private class Sync(val ctx: Context, val mode: String, requested: Set<String>, val includeSkipped: Boolean,
+                   val work: ScheduledWork?) {
     private var networkFailure = false
     private var restoreIssues = 0
     val db = Store(ctx)
     val p = db.prefs
     val rows = db.friends()
+    private val ids = work?.select(rows, p) ?: requested
+    private var retryCurrent = false
     val read = readOnlyCheck(mode)
     val results = mutableListOf<String>()
     private val deliveries = JSONObject()
@@ -137,6 +141,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>, val
 
     fun valid() =
         !Engine.stop &&
+            (work == null || work.valid(p)) &&
             session != null &&
             cookies() == session &&
             !p.flag("auth_required") &&
@@ -147,6 +152,9 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>, val
 
     fun execute(): Run {
         if (!valid()) return Run("Log in to TikTok again to continue.")
+        // An empty manual selection means all recipients. An exhausted saved
+        // selection must never take that path, even if all its rows disappeared.
+        if (work?.remaining != null && ids.isEmpty()) return Run("No remaining chats", alert = null)
         ptr = Native.open(session!!.toByteArray())
         if (ptr == 0L) return Run("Log in to TikTok again to continue.")
         try {
@@ -193,6 +201,8 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>, val
             if (read && mode != ACTIVITY) return Run(status)
             val autoRestore = p.flag("auto_restore", true)
             val queue = rows.filter { it.needsChat(mode, ids, autoRestore) }
+            if (work != null && !work.bind(p, queue))
+                return Run("Couldn’t save scheduled progress. Sending paused.", true)
             if (!read && mode != RESTORE) {
                 val queued = queue.mapTo(mutableSetOf()) { it.id }
                 val selection = if (includeSkipped || ids.isEmpty()) null else ids
@@ -201,13 +211,27 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>, val
             val skippedBeforeRun = outcomes.size
             for ((index, f) in queue.withIndex()) {
                 if (!valid()) break
+                if (work != null && !Schedule.online(ctx)) {
+                    networkFailure = true
+                    retry = true
+                    issues.add("You’re offline.")
+                    break
+                }
                 Engine.progress = if (read) "Checking activity…"
                                   else "Checking ${index+1} of ${queue.size}"
                 if (!read) Engine.showPartialResults()
                 // A failed chat is recorded separately. valid() still stops the run on sign-out or cancellation.
                 val prior = outcomes.size
+                retryCurrent = false
                 process(f)
-                if (outcomes.size > prior) deliveries.recordDelivery(f, outcomes.last())
+                if (outcomes.size > prior) {
+                    deliveries.recordDelivery(f, outcomes.last())
+                    if (work != null && !work.completed(p, f.id, retryCurrent)) {
+                        if (!work.cancelled) issues.add("Couldn’t save scheduled progress.")
+                        retry = true
+                        break
+                    }
+                }
                 if (read) Engine.showPartialResults()
             }
             if (read)
@@ -234,7 +258,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>, val
                 issues.isNotEmpty() -> issues.joinToString("\n")
                 else -> null
             }
-            return Run(label, retry, alert)
+            return Run(label, retry && !Engine.stop, alert)
         } finally {
             if (retryReader != 0L) Native.close(retryReader)
             Native.close(ptr)
@@ -341,8 +365,10 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>, val
                                 "unavailable",
                                 "username",
                             )
-                )
+                ) {
                     retry = true
+                    retryCurrent = true
+                }
             }
             return false
         }
@@ -411,7 +437,7 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>, val
                 val key = "restore_" + f.peer
                 val end = f.optLong("end")
                 if (mode == RESTORE && end != priorEnd) return failed("account")
-                if (p.number(key) < end && valid() && p.edit().putLong(key, end).commit()) {
+                if (p.number(key) < end && valid() && p.edit().putLong(key, end).commit() && valid()) {
                     Engine.restoring(mode == RESTORE, "Restoring the streak with ${f.title}…\nWaiting for TikTok to confirm.")
                     val reply = Native.restore(ptr, f.peer.toLong(), end)?.decodeToString()
                     if (reply == "ok" && valid()) {
@@ -464,6 +490,11 @@ private class Sync(val ctx: Context, val mode: String, val ids: Set<String>, val
                     !p.edit().putLong(marker, now()).putLong(peerHold, now()).commit()
             )
                 return failed("incomplete")
+            // Android may stop a job while the durable send marker is being written.
+            if (!valid()) {
+                p.edit().remove(marker).remove(peerHold).commit()
+                return false
+            }
             val reply = Native.send(ptr, text.toByteArray())?.decodeToString() ?: "unconfirmed"
             if (reply != "ok") {
                 if (reply == "rejected") p.edit().remove(marker).remove(peerHold).commit()

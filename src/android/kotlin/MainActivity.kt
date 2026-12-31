@@ -204,7 +204,7 @@ class MainActivity : Surface() {
                                     return@setOnClickListener
                                 }
                             }
-                            Engine.stop = true
+                            Schedule.stop(this@MainActivity)
                             isEnabled = false
                             loadingStage?.text = "Stopping after the current request…"
                         }
