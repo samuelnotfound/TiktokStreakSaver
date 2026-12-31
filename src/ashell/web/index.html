@@ -8,7 +8,7 @@
 <link rel="stylesheet" href="style.css">
 <script defer src="app.js"></script>
 </head>
-<body data-theme="dark">
+<body class="first" data-theme="dark">
 <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
   <symbol id="fire" viewBox="0 0 24 24">
     <path fill="currentColor" stroke="none" fill-rule="evenodd" d="M11 1c1 5-7.6 8.3-7.6 14A8.6 8.6 0 0 0 20.6 15c0-3.7-2.2-6.6-4.2-8.5.6 2.3-.3 3.9-1.1 4.5C16 6 13.2 2.6 11 1Zm1 10.2C11.6 13.8 8.6 15.5 8.6 18a3.4 3.4 0 1 0 6.8 0c0-2.1-1.5-4.2-3.4-6.8Z"/>
@@ -34,7 +34,7 @@
     <button id="source" class="tag" aria-label="Choose data source">Preview</button>
   </header>
   <div role="status" id="notice" hidden></div>
-  <div id="page"><p class="busy">Loading streaks…</p></div>
+  <div id="page"><p class="busy" role="status">Opening Streak Saver…</p></div>
 </main>
 <nav aria-label="Main">
   <button data-tab="home" aria-current="page"><svg><use href="#fire"/></svg>Home</button>

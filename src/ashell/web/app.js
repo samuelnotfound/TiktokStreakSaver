@@ -11,11 +11,15 @@ let requestId = 0, expiryTimer, expiresAt=0, dismissed=false;
 let storage="unavailable";
 const write = (path,body="",extra={})=>fetch(path,{method:"POST",headers:{"X-Streak-Saver":"1",...extra},body});
 async function checkStorage(){
+  // Checking for a saved login must not keep the launch page waiting on iOS.
+  const controller=new AbortController();
+  const timeout=setTimeout(()=>controller.abort(),2500);
   try{
-    const response=await write("storage");
+    const response=await fetch("storage",{method:"POST",headers:{"X-Streak-Saver":"1"},signal:controller.signal});
     const result=await response.json();
     storage=response.ok ? result.state : "unavailable";
   }catch{storage="unavailable";}
+  finally{clearTimeout(timeout);}
 }
 function el(tag, cls, ...kids) {
   const obj = document.createElement(tag);

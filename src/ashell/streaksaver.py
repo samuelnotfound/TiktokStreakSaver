@@ -103,14 +103,15 @@ class LocalServer(ThreadingHTTPServer):
             return True
 
     def storage_status(self):
-        with self.lock:
-            if self.keychain is None:
-                return "unavailable"
-            try:
-                return "saved" if self.keychain.exists() else "available"
-            except Exception:
-                # Never serialize native errors or credentials to the page.
-                return "unavailable"
+        # This only checks metadata. A slow iOS lookup must not hold the
+        # session lock and block temporary imports or shutdown.
+        if self.keychain is None:
+            return "unavailable"
+        try:
+            return "saved" if self.keychain.exists() else "available"
+        except Exception:
+            # Never serialize native errors or credentials to the page.
+            return "unavailable"
 
     def remember(self, ticket):
         # Save only the import for which the user opted in and the WebAssembly
@@ -250,7 +251,12 @@ class Request(BaseHTTPRequestHandler):
                 return self.reply(204)
             return self.json({"error":"Keychain couldn’t remove the saved session."},409)
         if path == "storage":
-            return self.json({"state":self.server.storage_status()})
+            state = self.server.storage_status()
+            try:
+                return self.json({"state":state})
+            except ConnectionError:
+                # The launch page timed out and is using memory-only mode.
+                return
         if path == "remember":
             if self.server.remember(value):
                 return self.reply(204)
@@ -287,14 +293,23 @@ def main():
     parser.add_argument("--no-open", action="store_true", help="print the local address")
     args = parser.parse_args()
     with LocalServer() as server:
-        if args.no_open:
-            print(server.url, flush=True)
-        else:
-            open_page(server.url)
+        # Keep internalbrowser on a-Shell's command thread so it can find the
+        # right window. Serve the first request even if that command waits
+        # for the page to load before returning.
+        worker = threading.Thread(target=server.run, daemon=True)
+        worker.start()
         try:
-            server.run()
+            if args.no_open:
+                print(server.url, flush=True)
+            else:
+                open_page(server.url)
+            while worker.is_alive():
+                worker.join(timeout=0.5)
         except KeyboardInterrupt:
             pass
+        finally:
+            server.running = False
+            worker.join()
 
 
 if __name__ == "__main__":

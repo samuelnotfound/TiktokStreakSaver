@@ -33,7 +33,15 @@ streaksaver
 
 If a-Shell cannot find the new command, run `python3 bin/streaksaver` from Documents. If curl reports that it cannot resolve the host `python3`, check that you ran the commands on separate lines.
 
-Tap **Explore sample streaks** to try the interface offline. To open it again, type `streaksaver`. For a Home Screen icon, make an Apple Shortcut with a-Shell’s **Execute Command** action, enter `streaksaver`, choose to open the app and add the shortcut to your Home Screen.
+Tap **Explore sample streaks** to try the interface offline. To open it again, type `streaksaver`.
+
+### Open from an iPhone Shortcut
+
+1. First run `streaksaver` in the same a-Shell app you used to install it.
+2. In Shortcuts, add a **URL** action. Enter `ashellmini://streaksaver` for a-Shell mini or `ashellplus://streaksaver` for the full app.
+3. Add **Open URLs** below it and select the URL from step 2. Run the shortcut with the phone unlocked. You can add it to the Home Screen.
+
+This uses [a-Shell’s URL handler](https://github.com/holzschu/a-shell/blob/master/a-Shell/SceneDelegate.swift) to open the command directly. Replace any previous **Execute Command** action so the shortcut launches Streak Saver only once. Keep a-Shell in the foreground while using the interface.
 
 The installer checks all seven app files against their SHA-256 hashes before updating the command. Repeat the download and install steps to update. To uninstall, first use **Forget saved session** if you saved one, then remove the `streaksaver` launcher in `~/Documents/bin`, its `~/Documents/.streak-saver` folder and the installer you downloaded.
 

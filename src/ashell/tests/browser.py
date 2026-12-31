@@ -1,6 +1,6 @@
 """Run with Python Playwright. Uses synthetic data and permits only the local server."""
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import sys
 import threading
 import time
@@ -13,6 +13,11 @@ from streaksaver import LocalServer, sample
 
 def check(browser, width, shots=None):
     with patch("session_keychain.for_device",return_value=None), LocalServer() as server:
+        # A stalled saved-login lookup must not prevent a temporary import.
+        release_lookup = threading.Event()
+        if width == 320:
+            server.keychain = Mock()
+            server.keychain.exists.side_effect = lambda: release_lookup.wait(timeout=15)
         worker = threading.Thread(target=server.run,daemon=True)
         worker.start()
         context = browser.new_context(viewport={"width": width,"height": 844}, is_mobile=True,
@@ -31,7 +36,7 @@ def check(browser, width, shots=None):
             page.on("pageerror",lambda e:errors.append(str(e)))
             page.on("console",lambda e: errors.append(e.text) if e.type=="error" else None)
             page.goto(server.url)
-            page.locator(".welcome").wait_for()
+            page.locator(".welcome").wait_for(timeout=5000)
             def snap(name):
                 assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), name
                 if shots:
@@ -57,6 +62,10 @@ def check(browser, width, shots=None):
                 field.fill("d"*32)
                 page.get_by_text("Import streaks",exact=True).tap()
                 page.locator("#source",has_text="TikTok").wait_for()
+                if width == 320:
+                    server.keychain.exists.assert_called_once()
+                    server.keychain.save.assert_not_called()
+                    release_lookup.set()
                 page.get_by_text("@preview101",exact=True).wait_for()
                 assert "d"*32 not in page.content()
                 assert page.evaluate("!localStorage.length && !sessionStorage.length")
@@ -105,6 +114,7 @@ def check(browser, width, shots=None):
             page.get_by_text("Session ended",exact=True).wait_for()
             assert not errors,errors
         finally:
+            release_lookup.set()
             context.close()
             server.running=False
             worker.join(timeout=2)
