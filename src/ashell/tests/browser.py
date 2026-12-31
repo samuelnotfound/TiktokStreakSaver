@@ -12,7 +12,7 @@ from streaksaver import LocalServer, sample
 
 
 def check(browser, width, shots=None):
-    with LocalServer() as server:
+    with patch("session_keychain.for_device",return_value=None), LocalServer() as server:
         worker = threading.Thread(target=server.run,daemon=True)
         worker.start()
         context = browser.new_context(viewport={"width": width,"height": 844}, is_mobile=True,
@@ -31,6 +31,7 @@ def check(browser, width, shots=None):
             page.on("pageerror",lambda e:errors.append(str(e)))
             page.on("console",lambda e: errors.append(e.text) if e.type=="error" else None)
             page.goto(server.url)
+            page.locator(".welcome").wait_for()
             def snap(name):
                 assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), name
                 if shots:
@@ -49,6 +50,7 @@ def check(browser, width, shots=None):
             with patch("tiktok.streaks",return_value=sample(int(time.time()))[0]) as read, \
                     patch("tiktok.username",side_effect=lambda uid:"@preview"+uid):
                 page.get_by_text("Import from TikTok",exact=True).tap()
+                assert page.get_by_role("switch").count()==0
                 snap("Import")
                 field=page.get_by_label("TikTok session ID")
                 assert field.get_attribute("type")=="password"

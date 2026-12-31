@@ -118,7 +118,15 @@ body:has(dialog[open]) {overflow:hidden}
 .primary {background:#ed204c;color:white}
 .secondary {margin:12px 0 18px;background:var(--card)}
 .welcome .link {min-height:44px}
+.welcome .muted {color:var(--note)}
 .secret {display:block;width:100%;padding:16px;border:1px solid var(--line);background:var(--card);border-radius:15px;margin:18px 0 12px}
 #sheet .primary {margin-bottom:18px}
 #sheet .hint {font-size:.92rem}
 .detail .row strong {overflow-wrap:anywhere}
+.save-option {margin-bottom:20px}
+.save-option .row {padding:4px 8px;min-height:44px;font-weight:560}
+.save-option .hint {margin-top:4px}
+.toggle {appearance:none;-webkit-appearance:none;position:relative;flex:none;width:49px;height:30px;background:var(--grey);border-radius:18px;margin:0;cursor:pointer}
+.toggle::after {content:"";position:absolute;inset:3px auto auto 3px;border-radius:50%;width:24px;height:24px;background:white;box-shadow:0 1px 3px #0004}
+.toggle:checked {background:var(--tint)}
+.toggle:checked::after {transform:translateX(19px)}

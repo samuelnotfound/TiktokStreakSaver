@@ -3,7 +3,7 @@ import json
 import sys
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import time
 from pathlib import Path
 
@@ -14,7 +14,8 @@ import tiktok
 
 class LocalTest(unittest.TestCase):
     def setUp(self):
-        self.server = LocalServer()
+        with patch("session_keychain.for_device",return_value=None):
+            self.server = LocalServer()
         self.thread = threading.Thread(target=self.server.run, daemon=True)
         self.thread.start()
 
@@ -58,6 +59,93 @@ class LocalTest(unittest.TestCase):
     def post(self,route,value=""):
         headers={"Origin": self.server.origin, "X-Streak-Saver":"1"}
         return self.request("POST",route,headers,value)
+
+    def opt_in(self, value):
+        headers={"Origin":self.server.origin,"X-Streak-Saver":"1","X-Remember":"1"}
+        return self.request("POST","connect",headers,value)
+
+    @patch("tiktok.streaks",return_value=b"fixture")
+    def test_save_requires_explicit_choice_and_matching_import(self, _):
+        key=self.server.keychain=Mock()
+        key.exists.return_value=False
+        secret="s"*32
+        self.assertEqual(json.loads(self.post("storage")[2]),{"state":"available"})
+        self.assertIsNone(self.post("connect",secret)[1].get("X-Import-Ticket"))
+        self.assertEqual(self.post("remember","guessed")[0],409)
+        ticket=self.opt_in(secret)[1]["X-Import-Ticket"]
+        self.assertTrue(ticket)
+        self.assertNotIn(secret,ticket)
+        self.post("disconnect")
+        self.assertEqual(self.post("remember",ticket)[0],409)
+        ticket=self.opt_in(secret)[1]["X-Import-Ticket"]
+        key.save.assert_not_called()
+        self.assertEqual(self.post("remember",ticket)[0],204)
+        self.assertEqual(self.post("remember",ticket)[0],409)
+        key.save.assert_called_once_with(secret)
+        key.load.assert_not_called()
+
+    @patch("tiktok.streaks",return_value=b"fixture")
+    def test_no_storage_and_failed_save_are_memory_only(self,_):
+        self.assertEqual(json.loads(self.post("storage")[2]),{"state":"unavailable"})
+        secret="m"*32
+        self.assertIsNone(self.opt_in(secret)[1].get("X-Import-Ticket"))
+        key=self.server.keychain=Mock()
+        key.exists.side_effect=OSError(secret)
+        key.save.side_effect=OSError(secret)
+        self.assertEqual(json.loads(self.post("storage")[2]),{"state":"unavailable"})
+        ticket=self.opt_in(secret)[1]["X-Import-Ticket"]
+        code,_,body=self.post("remember",ticket)
+        self.assertEqual(code,409)
+        self.assertNotIn(secret.encode(),body)
+        self.assertEqual(self.post("refresh")[0],200)
+        self.assertEqual(self.server.session,secret)
+        self.post("disconnect")
+        self.assertIsNone(self.server.session)
+
+    @patch("tiktok.streaks",return_value=b"fixture")
+    def test_reconnect_returns_only_streaks_and_forget_removes_both(self, read):
+        key=self.server.keychain=Mock()
+        secret="s"*32
+        key.exists.return_value=True
+        key.load.return_value=secret
+        self.assertEqual(json.loads(self.post("storage")[2]),{"state":"saved"})
+        key.load.assert_not_called()
+        self.assertEqual(self.request("GET","reconnect")[0],404)
+        self.assertEqual(self.post("reconnect","unexpected")[0],400)
+        self.assertEqual(self.request("POST","reconnect",{"X-Streak-Saver":"1"})[0],403)
+        self.assertEqual(self.request("POST","forget")[0],403)
+        read.assert_not_called()
+        key.load.assert_not_called()
+        key.forget.assert_not_called()
+        code,headers,body=self.post("reconnect")
+        self.assertEqual((code,body),(200,b"fixture"))
+        self.assertNotIn(secret,str(headers))
+        key.load.assert_called_once_with()
+        read.assert_called_once_with(secret)
+        self.assertEqual(self.post("disconnect")[0],204)
+        key.forget.assert_not_called()
+        self.assertEqual(self.post("reconnect")[0],200)
+        self.assertEqual(self.post("forget")[0],204)
+        self.assertIsNone(self.server.session)
+        key.forget.assert_called_once_with()
+        self.assertEqual(self.post("refresh")[0],400)
+
+    @patch("tiktok.streaks")
+    def test_missing_or_locked_keychain(self,read):
+        self.assertEqual(self.post("reconnect")[0],400)
+        self.assertEqual(self.post("forget")[0],409)
+        key=self.server.keychain=Mock()
+        key.load.return_value=None
+        self.assertEqual(self.post("reconnect")[0],400)
+        key.load.side_effect=OSError("private detail")
+        code,_,body=self.post("reconnect")
+        self.assertEqual(code,400)
+        self.assertNotIn(b"private detail",body)
+        read.assert_not_called()
+        key.forget.side_effect=OSError("private detail")
+        self.server.session="temporary"
+        self.assertEqual(self.post("forget")[0],409)
+        self.assertIsNone(self.server.session)
 
     @patch("tiktok.HTTPSConnection")
     def test_streak_only(self, connection):

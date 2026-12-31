@@ -8,7 +8,15 @@ const svgNS = "http://www.w3.org/2000/svg";
 const media = matchMedia("(prefers-color-scheme: dark)");
 let tab = "home", data, moduleReady, busy = false, appearance = "Dark", sort = "Longest first";
 let requestId = 0, expiryTimer, expiresAt=0, dismissed=false;
-const write = (path,body="")=>fetch(path,{method:"POST",headers:{"X-Streak-Saver":"1"},body});
+let storage="unavailable";
+const write = (path,body="",extra={})=>fetch(path,{method:"POST",headers:{"X-Streak-Saver":"1",...extra},body});
+async function checkStorage(){
+  try{
+    const response=await write("storage");
+    const result=await response.json();
+    storage=response.ok ? result.state : "unavailable";
+  }catch{storage="unavailable";}
+}
 function el(tag, cls, ...kids) {
   const obj = document.createElement(tag);
   if(cls) obj.className = cls;
@@ -159,12 +167,14 @@ function selectFile() {
   input.click();
 }
 function welcome(){
+  const saved=storage==="saved";
   const start = el("section","welcome",
     el("div","brand",icon("fire")),el("h1","","Streak Saver"),
     el("p","intro","See which TikTok streaks are active, fading, or eligible for a restore."),
-    btn("primary",connect,"Import from TikTok"),
+    saved ? btn("primary",reconnect,"Reconnect to TikTok") : btn("primary",connect,"Import from TikTok"),
     btn("secondary",()=>load("sample"),icon("view"),"Explore sample streaks"),
     btn("link",selectFile,"Open a streak file",icon("chevron")));
+  if(saved) start.append(btn("link muted",confirmForget,"Forget saved session"));
   if (busy) start.replaceChildren(el("div","brand",icon("fire")),el("p","intro","Reading streaks…"));
   return start;
 }
@@ -179,18 +189,27 @@ function connect(){
   field.maxLength=512;
   field.placeholder="Session ID";
   field.setAttribute("aria-label","TikTok session ID");
+  const remember=el("input","toggle");
+  remember.type="checkbox";
+  remember.setAttribute("role","switch");
+  const choice=storage==="available" ?
+    el("div","save-option",
+      el("label","row",el("span","copy","Remember on this iPhone"),remember),
+      el("p","hint","Uses iOS Keychain. Other scripts in a-Shell may be able to access this session.")) :
+    el("p","hint save-option",storage==="saved" ?
+      "This import is temporary. Forget the saved session before saving a different one." :
+      "Keychain is unavailable. This session will stay in memory only.");
   const submit=btn("primary",()=>{
     const value=field.value.trim();
     if(!value)return field.focus();
     field.value="";
-    load("tiktok",null,value);
+    load("tiktok",null,value,remember.checked);
   },"Import streaks");
   field.onkeydown=e=>{if(e.key==="Enter")submit.click();};
   openSheet("Import from TikTok",
-    el("p","hint","Enter your own TikTok sessionid value. Treat it like a password. Never share it with anyone."),
-    field,submit,
-    el("p","hint","Only the streak request to TikTok uses this session. Usernames come from public TikTok profiles. No messages will be sent or restores used."),
-    el("p","hint","The local server keeps the session in memory until you disconnect, end the session or leave it idle for 15 minutes."));
+    el("p","hint","Enter only your own TikTok sessionid value. Keep it private like a password."),
+    field,choice,submit,
+    el("p","hint","Only TikTok receives your session for a read-only streak check. The connection closes after 15 minutes of inactivity."));
 }
 async function disconnect(){
   const response=await write("disconnect");
@@ -208,15 +227,47 @@ async function leave(){
   busy=false;
   show("home");
 }
-function dataOptions(){
-  return el("div","card",
-    data?.source==="tiktok"?setting("exit","Disconnect TikTok",leave):setting("fire","Import from TikTok",connect),
-    setting("file","Open streak file",selectFile,data?.source==="file"?"Selected":""),
-    setting("view","Sample streaks",()=>load("sample"),data?.source==="sample"?"Selected":""));
+function reconnect(){
+  if(!busy)load("tiktok",null,null,false,true);
 }
-const sourceNote = "Choose a TikTok streak response (.pb) on this device or explore with sample data. Files stay on this phone.";
+function confirmForget(){
+  dialog.close();
+  const confirm=btn("primary",async()=>{
+    confirm.disabled=true;
+    ++requestId;
+    clearTimeout(expiryTimer);
+    expiresAt=0;
+    const response=await write("forget").catch(()=>null);
+    dialog.close();
+    data=null;
+    busy=false;
+    if(response?.ok){
+      storage="available";
+      message("Saved session removed from this iPhone.");
+    }else{
+      message("Couldn’t confirm removal. Reopen Streak Saver with the phone unlocked and try again.");
+    }
+    show("home");
+  },"Forget session");
+  openSheet("Forget saved session?",
+    el("p","hint save-option","This removes Streak Saver’s Keychain entry and closes this connection. You’ll need to import again. Your TikTok app stays signed in."),confirm);
+}
+function dataOptions(){
+  const card=el("div","card");
+  if(data?.source==="tiktok") card.append(setting("exit","Disconnect TikTok",leave));
+  else if(storage==="saved") card.append(setting("fire","Reconnect to TikTok",reconnect));
+  else card.append(setting("fire","Import from TikTok",connect));
+  if(storage==="saved")card.append(setting("close","Forget saved session",confirmForget));
+  card.append(setting("file","Open streak file",selectFile,data?.source==="file"?"Selected":""),
+    setting("view","Sample streaks",()=>load("sample"),data?.source==="sample"?"Selected":""));
+  return card;
+}
+function sourceNote(){
+  if(storage==="saved")return "Saved in iOS Keychain. Disconnecting or ending this session keeps the saved login. Choose Forget saved session to remove it.";
+  return "Choose a TikTok streak response (.pb) on this device or explore with sample data. Files stay on this phone.";
+}
 function settings() {
-  page.append(heading("Data source"),dataOptions(),el("p","hint",sourceNote),
+  page.append(heading("Data source"),dataOptions(),el("p","hint",sourceNote()),
     heading("Display"),el("div","card",
       choose("contrast","Appearance",["Dark","Light","System"],appearance,v=>{appearance=v;theme();}),
       choose("people","Sort friends",["Longest first","Ending first","Name"],sort,v=>{sort=v;})),
@@ -288,22 +339,24 @@ async function resolveNames(view){
   }
   await Promise.all([worker(),worker()]);
 }
-async function load(source,bytes,session) {
+async function load(source,bytes,session,remember=false,fromKeychain=false) {
   dialog.close();
   const id=++requestId;
-  if(session) data=null;
+  if(session || fromKeychain) data=null;
   busy=true;
   message();
   render();
   try {
-    let names={};
+    let names={}, ticket;
     if(source!=="tiktok" && data?.source==="tiktok"){
       await disconnect();
       data=null;
     }
     if(source==="tiktok"){
-      const response=await write(session?"connect":"refresh",session);
+      const route=fromKeychain?"reconnect":session?"connect":"refresh";
+      const response=await write(route,session||"",remember?{"X-Remember":"1"}:{});
       session=null;
+      ticket=response.headers.get("X-Import-Ticket");
       if(!response.ok){
         const detail=await response.json().catch(()=>({}));
         throw Error(detail.error||"Couldn’t import streaks. Reopen Streak Saver.");
@@ -322,6 +375,16 @@ async function load(source,bytes,session) {
     const at=now();
     const snapshot=await parse(bytes,at);
     if(id!==requestId)return;
+    if(remember){
+      const saved=ticket && await write("remember",ticket).catch(()=>null);
+      if(id!==requestId)return;
+      if(saved?.ok) storage="saved";
+      else {
+        await checkStorage();
+        if(id!==requestId)return;
+        message("Streaks imported. Couldn’t confirm a Keychain save. You may need to reconnect manually.");
+      }
+    }
     const rows=snapshot.friends.map((r,i)=>({...r,named:!!names[r.id],color:i%6,
       name:names[r.id] || (r.id?"Friend · "+r.id.slice(-5):"Private chat")}));
     rows.sort((a,b)=>b.days-a.days || a.name.localeCompare(b.name));
@@ -330,7 +393,10 @@ async function load(source,bytes,session) {
     if(source==="tiktok")resolveNames(data);
     if(changed && tab==="settings") show("home");
   } catch(error) {
-    if(source==="tiktok" && !data && id===requestId)await disconnect().catch(()=>{});
+    if(source==="tiktok" && !data && id===requestId){
+      await disconnect().catch(()=>{});
+      if(fromKeychain)await checkStorage();
+    }
     if(id===requestId)message(error instanceof TypeError ? "The local session ended. Reopen Streak Saver in a-Shell." :
        error instanceof WebAssembly.RuntimeError ? "Couldn’t decode this file." : error.message);
   } finally {
@@ -362,7 +428,7 @@ $("#file-input").onchange=async e=>{
   } catch(error){message(error.message||"Couldn’t open this file.");}
   e.target.value="";
 };
-$("#source").onclick=()=>openSheet("Data source",dataOptions(),el("p","hint",sourceNote));
+$("#source").onclick=()=>openSheet("Data source",dataOptions(),el("p","hint",sourceNote()));
 $("#close-sheet").onclick=()=>dialog.close();
 dialog.onclose=()=>{
   if(!dialog.open){
@@ -372,4 +438,4 @@ dialog.onclose=()=>{
 };
 dialog.onclick=e=>{if(e.target===dialog && e.clientY<dialog.getBoundingClientRect().top)dialog.close();};
 document.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>show(b.dataset.tab));
-render();
+checkStorage().then(render);

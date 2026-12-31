@@ -10,15 +10,16 @@ from urllib.request import urlopen
 BASE = "https://raw.githubusercontent.com/samuelnotfound/TiktokStreakSaver/a-shell/src/ashell/"
 # Run python3 install.py --update-hashes from the source tree after rebuilding.
 HASHES = {
-    "streaksaver.py": "66f22f3b4229da7985d63a2b6173f5a2f159e1306ba1703216aebe01b28e259b",
+    "streaksaver.py": "dea54efcb4cc05d9b1c2cf2395e428f5a4eecd6e74fde4cd3fba9dce0630ac8b",
     "tiktok.py": "b169ddcc456cd540b0b4304698b9b4015d487aa41e908635f2bab991a285a39d",
+    "session_keychain.py": "5f2e8e1e1734cf53919c5b8545332a983261fd079753b03ed2283bc8782adb85",
     "web/index.html": "33f08ed3a2b2e121ca5405f6d759f589bf67bcea8ac0b5fc33c196efae795294",
-    "web/style.css": "69f95117bc2b6ea2bbabd2a0264d740978448ecd229ce1dccc96b5fdc7e84164",
-    "web/app.js": "f6199cc048fe7e8389bec0073746b3883d268271dca9644d3ef8e59f27b94b20",
+    "web/style.css": "cc011468d65ae136134e72509586dfeebad55243292158e346ec3fcb64871146",
+    "web/app.js": "4c6d1f7e7acc018e0528f8f7b94329b2d886e13c741a9705bdd5cbe370d78d62",
     "web/reader.wasm": "9a98a653c85e6fe38a89c1d29e8d4e082246b70444620412d89b437dffea3056",
 }
 MARKER = "# Streak Saver a-Shell launcher"
-FILES = ("streaksaver.py","tiktok.py","web/index.html","web/style.css","web/app.js","web/reader.wasm")
+FILES = ("streaksaver.py","tiktok.py","session_keychain.py","web/index.html","web/style.css","web/app.js","web/reader.wasm")
 
 
 def digest(data):
