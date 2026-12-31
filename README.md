@@ -7,7 +7,8 @@
 <p align="center"><strong>Keep your TikTok streaks going on Android and iPhone.</strong></p>
 
 <p align="center">
-  <a href="docs/how-it-works.md">Technical guide</a>
+  <a href="docs/how-it-works.md">Technical guide</a> ·
+  <a href="docs/DIFFERENCES.md">What’s different from upstream?</a>
 </p>
 
 Streak Saver can send a daily TikTok message to the friends and groups you enable. Both people still need to take part to keep a private streak going.
