@@ -31,7 +31,7 @@
 https://raw.githubusercontent.com/samuelnotfound/TiktokStreakSaver-iOS-Android/main/dist/altstore/source.json
 ```
 
-For other iPhone sideloading tools, [download the IPA](https://github.com/samuelnotfound/TiktokStreakSaver-iOS-Android/releases/download/nightly/StreakSaver.ipa) and follow the [signing guide](src/ios/README.md). Keep the widget extension for Live Activities and the Home Screen widget. For iOS 27.0.1–27.2.1, see [Freeside’s compatibility notes](https://github.com/enzoreael/freeside).
+For other iPhone sideloading tools, [download the IPA](https://github.com/samuelnotfound/TiktokStreakSaver-iOS-Android/releases/download/nightly/StreakSaver.ipa) and follow the [signing guide](src/ios/README.md). Keep the widget extension for Live Activities and the Home Screen.
 
 ## 🚀 Getting started
 
