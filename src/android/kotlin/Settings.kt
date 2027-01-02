@@ -1,0 +1,189 @@
+package com.samuelnotfound.tiktokstreaksaver
+
+import android.app.*
+import android.os.Build
+import android.text.format.DateFormat
+import android.view.Gravity
+import android.widget.EditText
+import android.widget.NumberPicker
+
+fun MainActivity.settings() {
+    body.section("TikTok account")
+    body.form {
+        put(profileRow(false).apply { pad(0, 8) })
+        action("Refresh profile", color = accent, icon = R.drawable.ic_refresh) {
+            p.edit().remove("next_import").apply()
+            lastCheck = 0
+            refresh()
+        }
+        action("Sign out", color = accent, icon = R.drawable.ic_signout) { logout() }
+    }
+    body.section("Sending")
+    body.form {
+        action("Message", icon = R.drawable.ic_message) { messageOptions() }
+        val choices = arrayOf("Mixed", "Friends first", "Groups first")
+        val keys = listOf("mixed", "friends_first", "groups_first")
+        val which = keys.indexOf(p.getString("chat_priority", "mixed")).coerceAtLeast(0)
+        action("Chat order", choices[which], icon = R.drawable.ic_order) {
+            alert()
+                .setTitle("Chat order")
+                .setSingleChoiceItems(choices, which) { dlg, i ->
+                    p.edit().putString("chat_priority", keys[i]).apply()
+                    dlg.dismiss()
+                    draw()
+                }
+                .show()
+        }
+        option("Auto-restore streaks", p.flag("auto_restore", true), icon = R.drawable.ic_restore) {
+            p.edit().putBoolean("auto_restore", it).apply()
+        }
+    }
+    body.footer(
+        "Auto-restore can use a limited TikTok restore for a friend during a send."
+    )
+    dailyAutomation()
+    backgroundSettings()
+    body.section("About")
+    body.form {
+        action("Privacy policy", icon = R.drawable.ic_privacy) { openProject("/blob/main/PRIVACY.md") }
+        action("GitHub", color = accent, icon = R.drawable.ic_external) { openProject() }
+        put(box(true).apply {
+            minimumHeight = dp(58)
+            put(symbol(R.drawable.ic_info, accent, 22))
+            put(label("Version"), 1f, 13)
+            put(label(packageManager.getPackageInfo(packageName, 0).versionName.orEmpty(), 16, muted))
+        })
+    }
+}
+
+private fun MainActivity.dailyAutomation() {
+    body.section("Daily automation")
+    body.form {
+        option("Scheduled runs", p.flag("is_scheduled"), icon = R.drawable.ic_bell) { on ->
+            p.edit().putBoolean("is_scheduled", on).apply()
+            rearm()
+            if (
+                on &&
+                    Build.VERSION.SDK_INT >= 33 &&
+                    !getSystemService(NotificationManager::class.java).areNotificationsEnabled()
+            )
+                requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 10)
+        }
+        option("Enhanced scheduling", p.flag("enhanced_scheduling", true), icon = R.drawable.ic_timer) { on ->
+            p.edit().putBoolean("enhanced_scheduling", on).apply()
+            Schedule.arm(this@dailyAutomation)
+            draw()
+        }
+        note("Uses Android’s alarm clock for scheduled runs. Your next send may appear as an upcoming alarm.")
+        option("Fixed daily time", p.flag("use_fixed_time"), icon = R.drawable.ic_timer) { on ->
+            p.edit().putBoolean("use_fixed_time", on).apply()
+            rearm()
+        }
+        if (p.flag("use_fixed_time"))
+            action("Send time", clock(atMinute(p.dailyMinutes())), icon = R.drawable.ic_clock) {
+                chooseTime()
+            }
+        else
+            action(
+                "Run interval",
+                "${p.number("interval_hours",23)} h",
+                icon = R.drawable.ic_repeat,
+            ) {
+                val picker =
+                    NumberPicker(this@dailyAutomation).apply {
+                        minValue = 1
+                        maxValue = 23
+                        value = p.number("interval_hours", 23).toInt()
+                    }
+                alert()
+                    .setTitle("Hours between runs")
+                    .setView(picker)
+                    .setPositiveButton("Save") { _, _ ->
+                        p.edit().putLong("interval_hours", picker.value.toLong()).apply()
+                        rearm()
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            }
+        option(
+            "Send on low battery",
+            p.flag("send_on_battery_low", true),
+            icon = R.drawable.ic_power,
+        ) { on ->
+            p.edit().putBoolean("send_on_battery_low", on).apply()
+            Schedule.arm(this@dailyAutomation)
+        }
+    }
+    body.footer(
+        "When scheduled runs are on, Android’s low-battery warning can trigger an early send to friends still due today."
+    )
+}
+
+private fun MainActivity.messageOptions() {
+    var randomize = p.flag("randomize_normal_messages")
+    val message =
+        EditText(this).apply {
+            hint = "Streak message"
+            setText(p.getString("message_text", DEFAULT))
+            setTextColor(fg)
+            setHintTextColor(muted)
+            gravity = Gravity.START or Gravity.TOP
+            minLines = 3
+            maxLines = 8
+            pad(12, 12)
+            background = shape(inset, 16)
+            isEnabled = !randomize
+        }
+    val form =
+        box().apply {
+            pad(22, 8)
+            put(message)
+            option("Randomize messages", randomize, icon = R.drawable.ic_shuffle) { on ->
+                randomize = on
+                message.isEnabled = !on
+            }
+            note("When enabled, each chat gets a message from the built-in list.")
+        }
+    val dialog =
+        alert()
+            .setTitle("Message")
+            .setView(form)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save", null)
+            .show()
+    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+        val value = message.text.toString()
+        if (!randomize && value.isBlank()) {
+            message.error = "Write a message first"
+            return@setOnClickListener
+        }
+        p.edit()
+            .putString("message_text", value.ifBlank { DEFAULT })
+            .putBoolean("randomize_normal_messages", randomize)
+            .apply()
+        dialog.dismiss()
+    }
+}
+
+fun MainActivity.rearm() {
+    Schedule.arm(this, true)
+    draw()
+}
+
+fun MainActivity.chooseTime() {
+    val value = p.dailyMinutes()
+    TimePickerDialog(
+            this,
+            { _, h, m ->
+                val e = p.edit()
+                e.putLong("fixed_time_hour", h.toLong())
+                    .putLong("fixed_time_minute", m.toLong())
+                e.apply()
+                rearm()
+            },
+            value / 60,
+            value % 60,
+            DateFormat.is24HourFormat(this),
+        )
+        .show()
+}

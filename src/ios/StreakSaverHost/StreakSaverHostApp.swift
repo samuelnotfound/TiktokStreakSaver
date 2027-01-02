@@ -1,13 +1,314 @@
-import UIKit
+import SwiftUI
+import AppIntents
 
-/// Minimal host app so Xcode creates the main-app provisioning profile
-/// (com.jon2g.tiktokstreaksaver) used by the MAUI publish step.
+extension Color {
+    static let streak = Color(red: 254/255, green: 44/255, blue: 85/255)
+}
+
+extension View {
+    @ViewBuilder func streakButton() -> some View {
+        if #available(iOS 26, *) {
+            self.buttonStyle(.glassProminent).buttonBorderShape(.capsule).tint(.streak)
+        } else {
+            self.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(.streak)
+        }
+    }
+    @ViewBuilder func progressCard() -> some View {
+        if #available(iOS 26, *) { self.glassEffect(.regular, in: .rect(cornerRadius: 26)) }
+        else { self.background(.regularMaterial, in: RoundedRectangle(cornerRadius: 26)) }
+    }
+}
+
+struct AccountPhoto: View {
+    var size: CGFloat = 42
+    @EnvironmentObject private var store: StreakStore
+    var body: some View {
+        Group {
+            if let data = store.photo, let image = UIImage(data: data) {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else { Image(systemName: "person.crop.circle.fill").resizable().foregroundStyle(.secondary) }
+        }.frame(width: size, height: size).clipShape(Circle()).accessibilityLabel("TikTok account")
+    }
+}
+
 @main
-final class AppDelegate: UIResponder, UIApplicationDelegate {
-    func application(
-        _ application: UIApplication,
-        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
-    ) -> Bool {
-        true
+@MainActor
+struct StreakSaverApp: App {
+    @StateObject private var store = StreakStore.shared
+    @Environment(\.scenePhase) private var phase
+    @State private var login = false
+    @State private var tab = 0
+
+    var body: some Scene {
+        WindowGroup {
+            Group {
+                if !store.signedIn {
+                    VStack(spacing: 20) {
+                        Image(systemName: "flame.fill").font(.system(size: 64)).foregroundStyle(Color.streak.gradient)
+                        Text("Streak Saver").font(.largeTitle.bold())
+                        Button { login = true } label: {
+                            Text("Log in to TikTok").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 8)
+                        }.streakButton()
+                    }.padding(32).frame(maxWidth: 460)
+                } else {
+                    TabView(selection: $tab) {
+                        NavigationStack { TodayView(tab: $tab) }
+                            .tabItem { Label("Home", systemImage: "flame.fill") }.tag(0)
+                        NavigationStack { FriendsView() }
+                            .tabItem { Label("Friends", systemImage: "person.2.fill") }.tag(1)
+                        NavigationStack { SettingsView(login: $login) }
+                            .tabItem { Label("Settings", systemImage: "gearshape.fill") }.tag(2)
+                    }
+                }
+            }
+            .disabled(store.loadingLabel != nil)
+            .accessibilityHidden(store.loadingLabel != nil)
+            .overlay {
+                if let label = store.loadingLabel {
+                    ZStack {
+                        Color.black.opacity(0.45).ignoresSafeArea()
+                        VStack(spacing: 16) {
+                            ProgressView().controlSize(.large)
+                            Text(label).font(.headline).multilineTextAlignment(.center)
+                            if store.running && store.restoreProgress == nil {
+                                Button("Stop after this chat") { store.stop = true }
+                                    .disabled(store.stop)
+                            }
+                        }
+                        .padding(24).frame(maxWidth: 320)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24))
+                        .padding()
+                    }
+                    .accessibilityAddTraits(.isModal)
+                }
+            }
+            .sheet(isPresented: $login) { LoginView() }
+            .environmentObject(store)
+            .tint(.streak)
+            .alert("Streak Saver", isPresented: Binding(get: { store.notice != nil }, set: { if !$0 { store.notice = nil } })) {
+                Button("OK") { store.notice = nil }
+            } message: { Text(store.notice ?? "") }
+            .onChange(of: phase, initial: true) { _, phase in
+                if phase == .active { store.refresh() }
+            }
+            .task(id: phase) {
+                guard phase == .active else { return }
+                while !Task.isCancelled {
+                    let now = Date()
+                    let delay = nextActivityDay(after: now).timeIntervalSince(now)
+                    do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                    store.checkDayChange()
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+                if phase == .active { store.checkDayChange() }
+            }
+            .onChange(of: store.signedIn) { _, _ in tab = 0 }
+        }
+    }
+}
+
+// Keep SwiftUI in charge of the pull gesture and completion. The caption belongs
+// to the native spinner, above the large navigation title, never to a list row.
+struct RefreshCaption: UIViewRepresentable {
+    let status: String?
+    var bottomGap: CGFloat = 0
+
+    final class Anchor: UIView {
+        var bottomGap: CGFloat = 0
+        var status: String? { didSet { updateTitle() } }
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            updateTitle()
+        }
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            updateTitle()
+        }
+        private func updateTitle() {
+            var ancestor = superview
+            while let view = ancestor {
+                if let control = (view as? UIScrollView)?.refreshControl {
+                    // Reserve caption space before the pull starts. Move the whole control
+                    // together so the gap between its spinner and title stays unchanged.
+                    let title = status ?? "Checking streaks…"
+                    if bottomGap > 0, control.transform.isIdentity {
+                        control.transform = CGAffineTransform(translationX: 0, y: -bottomGap)
+                    }
+                    guard control.attributedTitle?.string != title else { return }
+                    control.attributedTitle = NSAttributedString(string: title, attributes: [
+                        .font: UIFont.preferredFont(forTextStyle: .footnote),
+                        .foregroundColor: UIColor.secondaryLabel
+                    ])
+                    return
+                }
+                ancestor = view.superview
+            }
+        }
+    }
+
+    func makeUIView(context: Context) -> Anchor {
+        let anchor = Anchor()
+        anchor.isUserInteractionEnabled = false
+        return anchor
+    }
+
+    func updateUIView(_ view: Anchor, context: Context) {
+        view.bottomGap = bottomGap
+        view.status = status
+    }
+}
+
+struct Metric: View {
+    let label: String
+    let count: String
+    let icon: String
+    let color: Color
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                Image(systemName: icon).foregroundStyle(color.gradient)
+                Text(count).font(.title3.bold().monospacedDigit()).contentTransition(.numericText())
+            }
+            Text(label).font(.caption).foregroundStyle(.secondary)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct TodayView: View {
+    @EnvironmentObject private var store: StreakStore
+    @Binding var tab: Int
+    @State private var selection = false
+    @State private var showRuns = false
+    private var due: [FriendConfig] { store.pickerFriends }
+    private var hasFriends: Bool { !store.enabled.isEmpty }
+    private var card: some View {
+        let progress = DailyProgress(store.friends)
+        return VStack(alignment: .leading, spacing: 18) {
+            Text("Daily Automation Progress").font(.headline)
+            HStack {
+                Metric(label: "Streaks", count: "\(progress.streaks)", icon: "person.2.fill", color: .secondary)
+                Metric(label: "Active", count: "\(progress.active)", icon: "flame.fill", color: .orange)
+                Metric(label: "Waiting", count: "\(progress.waiting)", icon: "clock", color: .secondary)
+            }
+            Button { showRuns = true } label: {
+                HStack(spacing: 6) {
+                    Text("Last run").foregroundStyle(.secondary)
+                    Spacer()
+                    if let last = store.history.first {
+                        Text(last.runTime, format: .dateTime.month().day().hour().minute())
+                    } else { Text("Never") }
+                    Image(systemName: "chevron.right").font(.caption2.bold()).foregroundStyle(.secondary)
+                }.font(.subheadline).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityHint("Show run results")
+            if let run = store.history.first, Calendar.current.isDateInToday(run.runTime),
+               let summary = run.headline, !summary.isEmpty {
+                Button { showRuns = true } label: {
+                    Text(summary).font(.subheadline).foregroundStyle(.secondary).lineSpacing(5)
+                        .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }.buttonStyle(.plain).accessibilityHint("Show run results")
+            }
+        }.padding(20).progressCard()
+    }
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 18) {
+                HStack {
+                    AccountPhoto()
+                    VStack(alignment: .leading) {
+                        Text(store.displayName.isEmpty ? (store.accountName.isEmpty ? "Home" : store.accountName) : store.displayName)
+                            .font(.title2.bold())
+                        if !store.displayName.isEmpty && !store.accountName.isEmpty {
+                            Text(store.accountName).foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                }
+                card
+                if !store.pulling && !store.running && !store.progress.isEmpty &&
+                    store.progress != store.history.first?.headline {
+                    Text(store.progress).font(.footnote).foregroundStyle(.secondary)
+                }
+                if !store.running {
+                    if !hasFriends {
+                        Button { tab = 1 } label: {
+                            Text("Add a friend").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 9)
+                        }.streakButton()
+                    } else if due.isEmpty {
+                        Text("All set for today").font(.headline).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity).padding(.vertical, 9)
+                    } else {
+                        let needsMessage = !store.randomize && store.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        Button {
+                            let chosen = Set(due.map(\.id))
+                            Task { await store.run(only: chosen, includeSkipped: true) }
+                        } label: {
+                            Text("Send now").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 9)
+                        }.streakButton().disabled(needsMessage)
+                        if !store.failedIDs.isEmpty {
+                            Button("Retry failed") {
+                                let failed = store.failedIDs
+                                guard !failed.isEmpty else { return }
+                                Task { await store.run(only: failed) }
+                            }.disabled(needsMessage)
+                        }
+                        Button("Choose recipients") { selection = true }.disabled(needsMessage)
+                    }
+                }
+                NavigationLink { ShortcutGuide() } label: { Label("Daily automation", systemImage: "clock") }
+            }.padding(20)
+                .background(RefreshCaption(status: store.pullStatus))
+        }
+        .background(Color(uiColor: .systemGroupedBackground))
+        .refreshable { await store.refreshFromPull() }
+        .task {
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(90)) } catch { return }
+                await store.checkActivity()
+            }
+        }
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(isPresented: $showRuns) { HistoryView() }
+        .sheet(isPresented: $selection) { RecipientPicker() }
+    }
+}
+
+struct RecipientPicker: View {
+    @EnvironmentObject private var store: StreakStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var ids = Set<String>()
+    var body: some View {
+        NavigationStack {
+            let choices = store.pickerFriends
+            List(choices) { f in
+                Button {
+                    if !ids.insert(f.id).inserted { ids.remove(f.id) }
+                } label: {
+                    HStack {
+                        Image(systemName: ids.contains(f.id) ? "checkmark.circle.fill" : "circle")
+                        FriendLabel(friend: f, showUsername: true).foregroundStyle(.primary)
+                        Spacer()
+                    }
+                }
+            }
+            .onChange(of: choices.map(\.id), initial: true) { _, available in
+                if !ids.isSubset(of: available) {
+                    ids.formIntersection(available)
+                }
+                if available.isEmpty { dismiss() }
+            }
+            .navigationTitle("Choose chats").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Send (\(ids.count))") {
+                        let chosen = ids
+                        dismiss()
+                        Task { await store.run(only: chosen) }
+                    }.disabled(ids.isEmpty || store.running)
+                }
+            }
+        }
     }
 }

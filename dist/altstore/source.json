@@ -1,35 +1,43 @@
 {
   "name": "Streak Saver",
-  "identifier": "com.jon2g.tiktokstreaksaver.altstore",
-  "sourceURL": "https://raw.githubusercontent.com/Jon2G/TiktokStreakSaver/main/dist/altstore/source.json",
-  "subtitle": "TikTok streak automation (iOS)",
-  "description": "Open-source TikTok streak saver distributed for AltStore sideloading.",
-  "iconURL": "https://raw.githubusercontent.com/Jon2G/TiktokStreakSaver/main/docs/imgs/icon.png",
-  "website": "https://github.com/Jon2G/TiktokStreakSaver",
+  "identifier": "com.samuelnotfound.tiktokstreaksaver.altstore",
+  "sourceURL": "https://raw.githubusercontent.com/samuelnotfound/TiktokStreakSaver-iOS-Android/main/dist/altstore/source.json",
+  "subtitle": "Track TikTok streaks on iPhone",
+  "description": "Streak Saver for AltStore Classic. Check your streaks, schedule messages and see which chats are eligible for a restore.",
+  "iconURL": "https://raw.githubusercontent.com/samuelnotfound/TiktokStreakSaver-iOS-Android/main/docs/imgs/icon.png",
+  "website": "https://github.com/samuelnotfound/TiktokStreakSaver-iOS-Android",
   "apps": [
     {
       "name": "Streak Saver",
-      "bundleIdentifier": "com.jon2g.tiktokstreaksaver",
-      "developerName": "Jon2G",
+      "bundleIdentifier": "com.samuelnotfound.tiktokstreaksaver",
+      "developerName": "samuelnotfound",
       "subtitle": "Keep your TikTok streaks alive",
-      "localizedDescription": "Automatically send TikTok messages to maintain streaks. Uses Shortcuts for daily runs on iOS.",
-      "iconURL": "https://raw.githubusercontent.com/Jon2G/TiktokStreakSaver/main/docs/imgs/icon.png",
+      "localizedDescription": "Sign in to TikTok to import your streaks. Choose friends and groups, set a message and use Shortcuts for daily runs. Auto-restore is on by default and can use a limited TikTok restore. This unofficial app uses TikTok\u2019s private APIs. Automated messaging can put your account at risk.",
+      "iconURL": "https://raw.githubusercontent.com/samuelnotfound/TiktokStreakSaver-iOS-Android/main/docs/imgs/icon.png",
       "tintColor": "#FE2C55",
       "category": "utilities",
-      "version": "0.1.5",
-      "buildVersion": "105",
-      "downloadURL": "https://github.com/Jon2G/TiktokStreakSaver/releases/download/ios-v0.1.5/StreakSaver.ipa",
-      "size": 18260437,
-      "versionDate": "2026-06-13T22:02:56Z",
+      "version": "1.0.0",
+      "buildVersion": "50",
+      "downloadURL": "https://github.com/samuelnotfound/TiktokStreakSaver-iOS-Android/releases/download/nightly/StreakSaver.ipa",
+      "size": 4457621,
+      "versionDate": "2027-01-02T06:42:57Z",
       "appPermissions": {
         "entitlements": [
-          "com.apple.security.application-groups",
-          "get-task-allow"
+          "com.apple.security.application-groups"
         ],
-        "privacy": {
-          "NSUserNotificationsUsageDescription": "Streak Saver notifies you when streak runs finish or when you need to log in again."
+        "privacy": {}
+      },
+      "versions": [
+        {
+          "version": "1.0.0",
+          "buildVersion": "50",
+          "date": "2027-01-02T06:42:57Z",
+          "downloadURL": "https://github.com/samuelnotfound/TiktokStreakSaver-iOS-Android/releases/download/nightly/StreakSaver.ipa",
+          "size": 4457621,
+          "minOSVersion": "17.0",
+          "marketingVersion": "1.0.0 Nightly (50)"
         }
-      }
+      ]
     }
   ],
   "news": []

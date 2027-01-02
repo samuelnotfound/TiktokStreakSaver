@@ -1,6 +1,6 @@
 import Foundation
 
-/// Queues a streak run for the main app. Widget / Shortcuts must not call WKWebView in the extension process.
+/// Queues a streak run for the main app.
 public enum PendingStreakRun {
     private static let pendingKey = "pending_streak_run"
 

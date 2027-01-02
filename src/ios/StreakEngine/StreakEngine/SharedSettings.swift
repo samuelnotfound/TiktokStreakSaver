@@ -3,6 +3,9 @@ import Foundation
 public struct FriendConfig: Codable {
     public var id: String
     public var username: String
+    public var tikTokID: String?
+    var activity: ChatSnapshot?
+    var avatar: String?
     public var displayName: String
     public var isEnabled: Bool
     public var lastMessageSent: Date?
@@ -13,6 +16,9 @@ public struct FriendConfig: Codable {
 
     enum CodingKeys: String, CodingKey {
         case id = "Id"
+        case tikTokID = "TikTokId"
+        case avatar = "Avatar"
+        case activity = "Activity"
         case username = "Username"
         case displayName = "DisplayName"
         case isEnabled = "IsEnabled"
@@ -23,9 +29,27 @@ public struct FriendConfig: Codable {
         case isGroup = "IsGroup"
     }
 
+    init(group: Bool) {
+        id = UUID().uuidString
+        username = ""
+        displayName = ""
+        isEnabled = true
+        isGroup = group
+        successCount = 0
+        failureCount = 0
+        consecutiveFailures = 0
+    }
+
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
+        avatar = try container.decodeIfPresent(String.self, forKey: .avatar)
+        activity = try container.decodeIfPresent(ChatSnapshot.self, forKey: .activity)
+        if let numeric = try? container.decode(Int64.self, forKey: .tikTokID) {
+            tikTokID = String(numeric)
+        } else {
+            tikTokID = try container.decodeIfPresent(String.self, forKey: .tikTokID)
+        }
         username = try container.decodeIfPresent(String.self, forKey: .username) ?? ""
         displayName = try container.decodeIfPresent(String.self, forKey: .displayName) ?? ""
         isEnabled = try container.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true
@@ -39,6 +63,9 @@ public struct FriendConfig: Codable {
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(id, forKey: .id)
+        try container.encodeIfPresent(avatar, forKey: .avatar)
+        try container.encodeIfPresent(activity, forKey: .activity)
+        try container.encodeIfPresent(tikTokID, forKey: .tikTokID)
         try container.encode(username, forKey: .username)
         try container.encode(displayName, forKey: .displayName)
         try container.encode(isEnabled, forKey: .isEnabled)
@@ -50,12 +77,65 @@ public struct FriendConfig: Codable {
     }
 }
 
+// A failed inbox lookup never submitted a message. A missing receipt after
+// submission is different and must not invite a second send.
+enum DeliveryOutcome: String, Codable, CaseIterable {
+    case confirmed, accepted, notSent, rejected, unconfirmed, held
+
+    init(status: String, submitted: Bool) {
+        if !submitted {
+            self = status == "unconfirmed" ? .held : .notSent
+        } else if status == "ok" {
+            self = .confirmed
+        } else if status == "accepted" {
+            self = .accepted
+        } else if status == "rejected" {
+            self = .rejected
+        } else {
+            self = .unconfirmed
+        }
+    }
+
+    static func summary(_ outcomes: [DeliveryOutcome]) -> String {
+        let counts = Dictionary(grouping: outcomes, by: { $0 })
+        return allCases.compactMap { kind -> String? in
+            guard let n = counts[kind]?.count else { return nil }
+            switch kind {
+            case .confirmed: return "\(n) confirmed"
+            case .accepted: return "\(n) accepted by TikTok"
+            case .notSent: return "\(n) not sent"
+            case .rejected: return "\(n) rejected"
+            case .unconfirmed: return "\(n) unconfirmed"
+            case .held: return "\(n) on hold"
+            }
+        }.joined(separator: " \u{00B7} ")
+    }
+}
+
 public struct FriendMessageResult: Codable {
     public var friendId: String
     public var username: String
     public var success: Bool
     public var errorMessage: String?
     public var timestamp: Date
+    var outcome: DeliveryOutcome? = nil
+
+    // Older builds stored the failure text without the stage of the run.
+    var knownOutcome: DeliveryOutcome? {
+        if let outcome { return outcome }
+        if success { return .confirmed }
+        if errorMessage == "Only part of the inbox loaded." { return .notSent }
+        if errorMessage?.hasPrefix("Send unconfirmed.") == true { return .unconfirmed }
+        return nil
+    }
+
+    var detail: String {
+        if knownOutcome == .held { return "Earlier send unconfirmed. No repeat sent." }
+        if knownOutcome == .accepted { return "Accepted by TikTok. History check skipped." }
+        if success { return "Confirmed" }
+        let reason = errorMessage ?? "Could not verify this chat."
+        return knownOutcome == .notSent ? "Not sent. " + reason : reason
+    }
 
     enum CodingKeys: String, CodingKey {
         case friendId = "FriendId"
@@ -63,6 +143,7 @@ public struct FriendMessageResult: Codable {
         case success = "Success"
         case errorMessage = "ErrorMessage"
         case timestamp = "Timestamp"
+        case outcome = "Outcome"
     }
 }
 
@@ -72,6 +153,18 @@ public struct StreakRunResult: Codable {
     public var success: Bool
     public var errorMessage: String?
     public var friendResults: [FriendMessageResult]
+    var headline: String? = nil
+    var notes: [String]? = nil
+
+    var displaySummary: String {
+        if let headline { return headline }
+        let outcomes = friendResults.compactMap(\.knownOutcome)
+        if !outcomes.isEmpty, outcomes.count == friendResults.count,
+           errorMessage == nil || errorMessage?.hasSuffix("messages confirmed") == true {
+            return DeliveryOutcome.summary(outcomes)
+        }
+        return errorMessage ?? (friendResults.isEmpty ? "No messages sent" : "See run details")
+    }
 
     enum CodingKeys: String, CodingKey {
         case runTime = "RunTime"
@@ -79,6 +172,8 @@ public struct StreakRunResult: Codable {
         case success = "Success"
         case errorMessage = "ErrorMessage"
         case friendResults = "FriendResults"
+        case headline = "Headline"
+        case notes = "Notes"
     }
 }
 
@@ -190,32 +285,29 @@ public final class SharedSettings {
         let json = getString(SharedConstants.friendsListKey)
         guard !json.isEmpty, let data = json.data(using: .utf8),
               let friends = try? SharedJsonCodec.decoder.decode([FriendConfig].self, from: data) else { return [] }
-        saveFriendsToFile(json)
+        saveSnapshot(json, to: friendsListFileURL)
         return friends
     }
 
-    public func saveFriends(_ friends: [FriendConfig]) {
+    @discardableResult
+    public func saveFriends(_ friends: [FriendConfig]) -> Bool {
         guard let data = try? SharedJsonCodec.encoder.encode(friends),
-              let json = String(data: data, encoding: .utf8) else { return }
-        saveFriendsToFile(json)
-        setString(SharedConstants.friendsListKey, json)
+              let json = String(data: data, encoding: .utf8) else { return false }
+        return saveSnapshot(json, to: friendsListFileURL, mirror: SharedConstants.friendsListKey)
     }
 
-    private func saveFriendsToFile(_ json: String) {
-        let url = friendsListFileURL
-        let temp = url.appendingPathExtension("tmp")
+    // The widget may read either file during a write. Keep the last good file
+    // available until its replacement is ready.
+    @discardableResult
+    private func saveSnapshot(_ json: String, to url: URL, mirror: String? = nil) -> Bool {
         do {
-            try FileManager.default.createDirectory(
-                at: url.deletingLastPathComponent(),
-                withIntermediateDirectories: true
-            )
-            try json.write(to: temp, atomically: true, encoding: .utf8)
-            if FileManager.default.fileExists(atPath: url.path) {
-                try FileManager.default.removeItem(at: url)
-            }
-            try FileManager.default.moveItem(at: temp, to: url)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
+                                                    withIntermediateDirectories: true)
+            try json.write(to: url, atomically: true, encoding: .utf8)
+            if let mirror { setString(mirror, json) }
+            return true
         } catch {
-            // Best-effort; UserDefaults mirror remains for MAUI reads during transition.
+            return false
         }
     }
 
@@ -224,7 +316,7 @@ public final class SharedSettings {
         guard !FileManager.default.fileExists(atPath: url.path) else { return }
         let json = getString(SharedConstants.friendsListKey)
         guard !json.isEmpty else { return }
-        saveFriendsToFile(json)
+        saveSnapshot(json, to: friendsListFileURL)
     }
 
     public func getMessageText() -> String {
@@ -252,10 +344,6 @@ public final class SharedSettings {
         return getBool(SharedConstants.randomizeMessagesKey)
     }
 
-    public func getSkipUnreachable() -> Bool {
-        getBool(SharedConstants.skipUnreachableKey, default: true)
-    }
-
     public func getLoginUserAgent() -> String {
         let ua = getString(SharedConstants.loginUserAgentKey)
         if !ua.isEmpty { return ua }
@@ -274,14 +362,18 @@ public final class SharedSettings {
         ]
     }
 
-    public func addRunResult(_ result: StreakRunResult) {
+    func clearHistory() -> Bool {
+        saveSnapshot("[]", to: runHistoryFileURL, mirror: SharedConstants.runHistoryKey)
+    }
+
+    @discardableResult
+    public func addRunResult(_ result: StreakRunResult) -> Bool {
         var history = getRunHistory()
         history.insert(result, at: 0)
         if history.count > 50 { history = Array(history.prefix(50)) }
         guard let data = try? SharedJsonCodec.encoder.encode(history),
-              let json = String(data: data, encoding: .utf8) else { return }
-        saveRunHistoryToFile(json)
-        setString(SharedConstants.runHistoryKey, json)
+              let json = String(data: data, encoding: .utf8) else { return false }
+        return saveSnapshot(json, to: runHistoryFileURL, mirror: SharedConstants.runHistoryKey)
     }
 
     public func getRunHistory() -> [StreakRunResult] {
@@ -297,30 +389,12 @@ public final class SharedSettings {
         return (try? SharedJsonCodec.decoder.decode([StreakRunResult].self, from: data)) ?? []
     }
 
-    private func saveRunHistoryToFile(_ json: String) {
-        let url = runHistoryFileURL
-        let temp = url.appendingPathExtension("tmp")
-        do {
-            try FileManager.default.createDirectory(
-                at: url.deletingLastPathComponent(),
-                withIntermediateDirectories: true
-            )
-            try json.write(to: temp, atomically: true, encoding: .utf8)
-            if FileManager.default.fileExists(atPath: url.path) {
-                try FileManager.default.removeItem(at: url)
-            }
-            try FileManager.default.moveItem(at: temp, to: url)
-        } catch {
-            // UserDefaults mirror remains for MAUI reads during transition.
-        }
-    }
-
     private func migrateRunHistoryToFileIfNeeded() {
         let url = runHistoryFileURL
         guard !FileManager.default.fileExists(atPath: url.path) else { return }
         let json = getString(SharedConstants.runHistoryKey)
         guard !json.isEmpty else { return }
-        saveRunHistoryToFile(json)
+        saveSnapshot(json, to: runHistoryFileURL)
     }
 
     public func setLastRun(_ date: Date) {

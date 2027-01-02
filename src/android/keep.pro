@@ -1,0 +1,8 @@
+-keep class com.samuelnotfound.tiktokstreaksaver.DelayedRun { public <init>(); }
+-keep class com.samuelnotfound.tiktokstreaksaver.MainActivity { public <init>(); }
+-keep class com.samuelnotfound.tiktokstreaksaver.LoginActivity { public <init>(); }
+-keep class com.samuelnotfound.tiktokstreaksaver.SyncService { public <init>(); }
+-keep class com.samuelnotfound.tiktokstreaksaver.AlarmReceiver { public <init>(); }
+-keep class com.samuelnotfound.tiktokstreaksaver.Native { *; }
+-dontwarn org.jetbrains.annotations.**
+-dontwarn org.intellij.lang.annotations.**

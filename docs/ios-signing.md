@@ -1,57 +1,30 @@
-# iOS build & signing (AltStore)
+# iOS signing
 
-## Prerequisites
+Follow the [SwiftUI build guide](../src/ios/README.md) for local builds, simulators and unsigned workflow artifacts. The regular iOS build on main does not need an Apple certificate.
 
-- macOS with **full Xcode** (not Command Line Tools only)
-- `xcode-select -s /Applications/Xcode.app/Contents/Developer`
-- .NET 9 SDK with **MAUI iOS workload**: `dotnet workload install maui-ios`
-- SDK pinning: [`global.json`](../global.json) targets **local Xcode 26.5** (9.0.314). GitHub Actions iOS releases use [`global.ci.json`](../global.ci.json) (9.0.203) because `macos-latest` runners ship Xcode 16.4.
-- [xcodegen](https://github.com/yonaskolb/XcodeGen): `brew install xcodegen`
+## Signed device builds
 
-## Native streak engine & widget extension
+Use a Mac with Xcode, XcodeGen, Python 3 and rustup. Select a signing team in Xcode and make sure both targets can use the same App Group. With automatic signing configured, build the signed IPA from the repository root.
 
-See **[`src/ios/README.md`](../src/ios/README.md)** for full details. Quick start:
-
-```bash
-chmod +x src/ios/build.sh
-export DEVELOPMENT_TEAM=XXXXXXXXXX
-./src/ios/build.sh
+```sh
+export DEVELOPMENT_TEAM=YOUR_TEAM_ID
+SIGN_BUILD=1 DEVICE_ONLY=1 bash src/ios/build.sh
 ```
 
-On macOS, `dotnet build` for `net9.0-ios` **automatically** rebuilds native code when inputs change (SHA-256 hash). Use `-p:SkipIosNativeBuild=true` in CI if you already built artifacts.
+The IPA is written to `src/ios/artifacts/StreakSaver.ipa`. For local manual signing, also set `IOS_MAIN_PROFILE_NAME` and `IOS_EXTENSION_PROFILE_NAME` to the installed distribution profiles.
 
-Outputs:
+## Signed releases on GitHub Actions
 
-- `src/ios/artifacts/StreakEngine.xcframework`
-- `src/ios/artifacts/StreakSaverExtension.appex` (with `DEVELOPMENT_TEAM`)
-
-## Build the MAUI iOS app
-
-```bash
-cd src/TiktokStreakSaver
-dotnet build TiktokStreakSaver.csproj -f net9.0-ios -c Release -r ios-arm64
-dotnet publish TiktokStreakSaver.csproj -f net9.0-ios -c Release -r ios-arm64 -p:ArchiveOnBuild=true
-```
-
-## Signing secrets (GitHub Actions)
-
-Configure repository secrets for CI:
+Only [the release workflow](../.github/workflows/ios-release.yml) uses the following secrets. It publishes an IPA and updates the AltStore feed.
 
 | Secret | Purpose |
 |--------|---------|
+| `IOS_DEVELOPMENT_TEAM` | Apple signing team ID |
 | `IOS_DISTRIBUTION_CERTIFICATE_BASE64` | Base64 `.p12` distribution certificate |
 | `IOS_DISTRIBUTION_CERTIFICATE_PASSWORD` | P12 password |
-| `IOS_PROVISIONING_PROFILE_BASE64` | Base64 `.mobileprovision` for `com.jon2g.tiktokstreaksaver` |
-| `IOS_EXTENSION_PROVISIONING_PROFILE_BASE64` | Profile for `com.jon2g.tiktokstreaksaver.StreakSaverExtension` |
+| `IOS_PROVISIONING_PROFILE_BASE64` | Base64 `.mobileprovision` for `com.samuelnotfound.tiktokstreaksaver` |
+| `IOS_EXTENSION_PROVISIONING_PROFILE_BASE64` | Profile for `com.samuelnotfound.tiktokstreaksaver.StreakSaverExtension` |
 
-Entitlements must include App Group `group.com.jon2g.tiktokstreaksaver` on **both** the main app and the widget extension.
+Entitlements must include App Group `group.com.samuelnotfound.tiktokstreaksaver` on **both** the main app and the widget extension.
 
-## AltStore source
-
-Users add this source URL in AltStore:
-
-`https://raw.githubusercontent.com/Jon2G/TiktokStreakSaver/main/dist/altstore/source.json`
-
-**Release checklist:** [ios-altstore-release.md](ios-altstore-release.md) — run `./scripts/build-ios-release.sh`, commit `dist/altstore/source.json`, tag, and `gh release create` with `StreakSaver.ipa`.
-
-Or run `./scripts/update-altstore-source.sh release-out/StreakSaver.ipa ios-v1.0.0` after building the IPA manually.
+[Release checklist](ios-altstore-release.md)

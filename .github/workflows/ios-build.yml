@@ -1,0 +1,132 @@
+name: Streak Saver Nightly
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Build both apps and publish Nightly from main
+        type: boolean
+        default: false
+      runner:
+        description: macOS runner
+        type: choice
+        default: macos-26-intel
+        options:
+          - macos-26-intel
+          - macos-26
+          - macos-15-intel
+          - macos-15
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'dist/altstore/source.json'
+concurrency:
+  group: nightly-${{ github.ref }}-${{ github.event_name == 'push' || inputs.publish }}
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  android:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish)
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/build-android
+        env:
+          NIGHTLY_BUILD: ${{ github.run_number }}
+        with:
+          release: 'true'
+          keystore: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          password: ${{ secrets.ANDROID_SIGNING_PASSWORD }}
+      - name: Verify Android update compatibility
+        run: |
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          mv build/StreakSaver-*.apk build/StreakSaver.apk
+          "$tools/apksigner" verify --print-certs build/StreakSaver.apk > "$RUNNER_TEMP/signature"
+          grep -Fix "Signer #1 certificate SHA-256 digest: a9fb34e172e090aed613c5470bf17180b2b0d7f53ad8be37f98a94400b49ff8c" "$RUNNER_TEMP/signature"
+          "$tools/aapt" dump badging build/StreakSaver.apk > "$RUNNER_TEMP/apk"
+          grep -F "package: name='com.samuelnotfound.tiktokstreaksaver' versionCode='$GITHUB_RUN_NUMBER'" "$RUNNER_TEMP/apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StreakSaver-Android
+          path: build/StreakSaver.apk
+          if-no-files-found: error
+  ios:
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check manual and automatic imports
+        working-directory: src/ios
+        run: |
+          swiftc StreakEngine/StreakEngine/{SharedConstants,SharedSettings,AppGroupSupport,ChatSnapshot}.swift \
+            StreakSaverHost/StreakMerge.swift StreakSaverHost/PhotoFiles.swift Tests/main.swift -o "$RUNNER_TEMP/check-import"
+          "$RUNNER_TEMP/check-import"
+      - name: Prepare XcodeGen
+        timeout-minutes: 3
+        run: bash scripts/install-xcodegen-ci.sh
+      - name: Build and verify unsigned iPhone app
+        env:
+          DEVICE_ONLY: '1'
+          VERSION_CODE: ${{ github.run_number }}
+        run: bash src/ios/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StreakSaver-iOS-unsigned
+          path: src/ios/artifacts/StreakSaver.ipa
+          if-no-files-found: error
+      - name: Preserve the widget App Group for AltStore re-signing
+        working-directory: src/ios
+        run: |
+          stage="$(mktemp -d "$RUNNER_TEMP/altstore.XXXXXXXX")"
+          ditto -x -k artifacts/StreakSaver.ipa "$stage"
+          app="$stage/Payload/StreakSaver.app"
+          widget="$app/PlugIns/StreakSaverExtension.appex"
+          # Ad hoc signatures carry entitlements without an Apple certificate.
+          codesign --force -s - --generate-entitlement-der \
+            --entitlements StreakSaverExtension/StreakSaverExtension/Entitlements.plist "$widget"
+          codesign --force -s - --generate-entitlement-der \
+            --entitlements StreakSaverHost/Entitlements.plist "$app"
+          codesign --verify --strict --deep "$app"
+          ditto -c -k --keepParent "$stage/Payload" artifacts/StreakSaver-AltStore.ipa
+          unzip -tq artifacts/StreakSaver-AltStore.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StreakSaver-iOS-AltStore
+          path: src/ios/artifacts/StreakSaver-AltStore.ipa
+          if-no-files-found: error
+      - name: Generate AltStore and SideStore metadata from the packaged IPA
+        run: bash scripts/update-altstore-source.sh src/ios/artifacts/StreakSaver-AltStore.ipa nightly
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Nightly-Source
+          path: dist/altstore/source.json
+          if-no-files-found: error
+  publish:
+    needs: [android, ios]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: StreakSaver-Android
+          path: release-out
+      - uses: actions/download-artifact@v4
+        with:
+          name: StreakSaver-iOS-AltStore
+          path: release-out
+      - uses: actions/download-artifact@v4
+        with:
+          name: Nightly-Source
+          path: dist/altstore
+      - name: Update one rolling release and the existing subscription
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/publish-nightly.sh

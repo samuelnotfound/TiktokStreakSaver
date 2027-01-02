@@ -1,7 +1,7 @@
 import Foundation
 
 public enum SharedConstants {
-    public static let appGroupId = "group.com.jon2g.tiktokstreaksaver"
+    public static let appGroupId = "group.com.samuelnotfound.tiktokstreaksaver"
     public static let cookiesFileName = "cookies.json"
     public static let friendsListFileName = "friends_list.json"
     public static let authRequiredKey = "auth_required"
@@ -10,7 +10,6 @@ public enum SharedConstants {
     public static let runHistoryKey = "run_history"
     public static let lastRunKey = "last_run"
     public static let randomizeMessagesKey = "randomize_normal_messages"
-    public static let skipUnreachableKey = "skip_unreachable_users"
     public static let loginUserAgentKey = "session_login_ua"
     public static let forceManualRunKey = "force_manual_run"
     public static let chatPriorityKey = "chat_priority"

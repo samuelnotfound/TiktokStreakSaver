@@ -1,59 +1,35 @@
-name: CI
+name: Android Kotlin build
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'src/TiktokStreakSaver/**'
-      - 'global.json'
-      - 'global.ci.json'
-      - '.github/workflows/ci.yml'
   pull_request:
     paths:
-      - 'src/TiktokStreakSaver/**'
-      - 'global.json'
-      - 'global.ci.json'
+      - 'src/android/**'
+      - 'src/streak-dm/**'
+      - 'src/ios/StreakSaverHost/Messaging.h'
+      - 'scripts/build-*.py'
+      - 'PRIVACY.md'
       - '.github/workflows/ci.yml'
+      - '.github/actions/build-android/**'
   workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: android-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
-env:
-  DOTNET_VERSION: '9.0.203'
-  PROJECT_PATH: src/TiktokStreakSaver/TiktokStreakSaver.csproj
-
 jobs:
   build:
-    name: Build MAUI
     runs-on: ubuntu-latest
     timeout-minutes: 30
-
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Apply CI SDK pin
-        run: cp global.ci.json global.json
-
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v4
         with:
-          dotnet-version: ${{ env.DOTNET_VERSION }}
-          global-json-file: global.json
-
-      - name: Setup Java JDK
-        uses: actions/setup-java@v4
+          persist-credentials: false
+      - uses: ./.github/actions/build-android
+      - uses: actions/upload-artifact@v4
         with:
-          distribution: microsoft
-          java-version: 17
-
-      - name: Restore workloads
-        run: dotnet workload restore ${{ env.PROJECT_PATH }}
-
-      - name: Build
-        run: dotnet build ${{ env.PROJECT_PATH }} -f net9.0-android -c Debug -p:SkipIosNativeBuild=true -p:TargetFrameworks=net9.0-android
+          name: StreakSaver-Android
+          path: build/StreakSaver-*.apk
+          if-no-files-found: error
