@@ -17,10 +17,10 @@
       "tintColor": "#FE2C55",
       "category": "utilities",
       "version": "1.0.0",
-      "buildVersion": "52",
+      "buildVersion": "53",
       "downloadURL": "https://github.com/samuelnotfound/TiktokStreakSaver-iOS-Android/releases/download/nightly/StreakSaver.ipa",
-      "size": 4541269,
-      "versionDate": "2027-01-02T13:32:37Z",
+      "size": 4541267,
+      "versionDate": "2027-01-02T14:06:09Z",
       "appPermissions": {
         "entitlements": [
           "com.apple.security.application-groups"
@@ -30,12 +30,12 @@
       "versions": [
         {
           "version": "1.0.0",
-          "buildVersion": "52",
-          "date": "2027-01-02T13:32:37Z",
+          "buildVersion": "53",
+          "date": "2027-01-02T14:06:09Z",
           "downloadURL": "https://github.com/samuelnotfound/TiktokStreakSaver-iOS-Android/releases/download/nightly/StreakSaver.ipa",
-          "size": 4541269,
+          "size": 4541267,
           "minOSVersion": "17.0",
-          "marketingVersion": "1.0.0 Nightly (52)"
+          "marketingVersion": "1.0.0 Nightly (53)"
         }
       ]
     }
