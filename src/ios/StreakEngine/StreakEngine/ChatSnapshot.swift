@@ -291,6 +291,44 @@ struct RunSummary {
     }
 }
 
+// Only the foreground screen receives chat names. The Lock Screen gets counts.
+struct SendProgress {
+    enum Result {
+        case sent, accepted, skipped, active, restored, alreadyRestored, uncertain, failed
+
+        init(_ outcome: DeliveryOutcome) {
+            switch outcome {
+            case .confirmed: self = .sent
+            case .accepted: self = .accepted
+            case .held, .unconfirmed: self = .uncertain
+            case .notSent, .rejected: self = .failed
+            }
+        }
+        var label: String {
+            switch self {
+            case .sent: "Sent"
+            case .accepted: "Accepted by TikTok"
+            case .skipped: "Already messaged today"
+            case .active: "Active streak"
+            case .restored: "Streak restored"
+            case .alreadyRestored: "Already restored today"
+            case .uncertain: "Check TikTok"
+            case .failed: "Not sent"
+            }
+        }
+    }
+    let names: [String]
+    var results: [Result] = []
+    var stage = "Checking today’s messages…"
+    var checked: Int { results.count }
+    var total: Int { names.count }
+    var percent: Int { total > 0 ? checked * 100 / total : 0 }
+    func caption(at index: Int) -> String {
+        if index < checked { return results[index].label }
+        return index == checked ? stage : "Queued"
+    }
+}
+
 struct DailyProgress {
     let streaks: Int
     let active: Int

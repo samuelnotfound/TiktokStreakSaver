@@ -42,7 +42,7 @@ Sign-in happens in an embedded browser:
 - Android uses a [WebView login activity](../src/android/kotlin/LoginActivity.kt).
 - iOS uses a [WKWebView login screen](../src/ios/StreakSaverHost/SettingsView.swift).
 
-After sign-in, the app reads the applicable TikTok cookies and passes them to the native messaging engine. The browser is used to authenticate; normal message sending does not depend on clicking around the TikTok website.
+After sign-in, the app reads the applicable TikTok cookies and passes them to the native messaging engine. Direct API sends use that engine. Android also offers a WebView send mode.
 
 On Android, the app reads cookies from Android's `CookieManager`. On iOS, the app exports eligible cookies from the WebKit cookie store, checks their domain, path, and expiry, and requires one unambiguous `sessionid` value. The session is checked again during a run so a logout, expiry, or account change can stop further work.
 
@@ -147,9 +147,9 @@ The final recipient queue is re-evaluated after fresh streak data is fetched. Fo
 
 ## 6. Sending and confirmation
 
-The Android [engine](../src/android/kotlin/Engine.kt) and iOS [store](../src/ios/StreakSaverHost/StreakStore.swift) coordinate a run. The Rust client prepares and sends each conversation.
+The Android [engine](../src/android/kotlin/Engine.kt) and iOS [store](../src/ios/StreakSaverHost/StreakStore.swift) coordinate a run. Both use Rust to verify recipients, check history and confirm delivery.
 
-A normal send follows this sequence:
+A Direct API send follows these steps.
 
 1. **Prepare the conversation.** Resolve the recipient, verify the account and conversation, and read the available message history.
 2. **Check for an existing message.** If the signed-in account already wrote today, the app skips the send. A pending marker from an unresolved attempt also prevents a repeat.
@@ -159,6 +159,12 @@ A normal send follows this sequence:
 6. **Read the message back.** The client checks the same conversation for the exact message, matching its server ID, conversation identifiers, message type, text, status, and sender when known.
 
 The readback checks happen after short delays to allow the message to appear in the conversation. An accepted HTTP/API request alone is not treated as final proof of delivery.
+
+### WebView on Android
+
+In **Settings → Send mode**, WebView changes how the app submits a message. The selection applies to manual and scheduled runs. The [browser](../src/android/kotlin/WebSender.kt) uses the signed-in TikTok website. The [script](../src/android/assets/tiktok_automation.js) matches the current username or exact group name against the open chat header. It stops if a draft is present or the recipient changes. Opening a chat may mark it as read.
+
+The script presses Enter once. Rust checks the verified conversation for a new outgoing message with matching text, sender and timestamp. An uncertain result keeps the pending marker. The app never retries that submission through the other mode.
 
 ### Result meanings
 
@@ -248,9 +254,7 @@ These measures improve reliability but cannot guarantee an exact execution time 
 
 ## 9. iPhone scheduling and widgets
 
-The iPhone app uses SwiftUI and the same Rust engine through a native C interface. The **Maintain TikTok Streaks** App Shortcut opens the host app and starts the run. Users create a daily Time of Day automation in Shortcuts; see [iPhone scheduling](ios-limitations.md).
-
-This is not an Android-style background service. iOS may prevent an automation from opening the app while the phone is locked, or may suspend the app if it leaves the foreground. A scheduled Shortcut trigger does not prove that a message was sent; check **Last run** and TikTok's conversation.
+The **Maintain TikTok Streaks** Shortcut runs a background [LiveActivityIntent](https://developer.apple.com/documentation/activitykit/activity). The SwiftUI app uses the same Rust engine for manual and automated sends. If permitted, the Lock Screen shows progress counts. The Live Activity provides no extra execution time. iOS may interrupt a long run. See [iPhone scheduling](ios-limitations.md).
 
 The WidgetKit extension shares data with the host app through an App Group when the required signing entitlement is present. Widget timeline refresh times are requests to iOS, not guaranteed execution times. A widget send action opens the host app to perform the work; the widget does not send messages independently in the background.
 

@@ -57,6 +57,18 @@ JNIEXPORT jbyteArray JNICALL JNI(send)(JNIEnv *env,jobject obj,jlong ptr,jbyteAr
     free(s);
     return result(env,r);
 }
+// Android-only API. Keep the iOS bridging header unchanged.
+extern const char *streak_web_target(StreakSession *);
+extern const char *streak_confirm_web(StreakSession *, const char *, int64_t);
+JNIEXPORT jbyteArray JNICALL JNI(webTarget)(JNIEnv *env,jobject obj,jlong ptr) {
+    return result(env, streak_web_target(SESSION));
+}
+JNIEXPORT jbyteArray JNICALL JNI(confirmWeb)(JNIEnv *env,jobject obj,jlong ptr,jbyteArray message,jlong started) {
+    char *s = text(env,message);
+    const char *r = s ? streak_confirm_web(SESSION,s,started) : NULL;
+    free(s);
+    return result(env,r);
+}
 JNIEXPORT jbyteArray JNICALL JNI(restore)(JNIEnv *env,jobject obj,jlong ptr,jlong id,jlong end) {
     return result(env,streak_restore(SESSION,id,end));
 }

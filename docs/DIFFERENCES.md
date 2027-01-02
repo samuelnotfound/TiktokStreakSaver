@@ -17,7 +17,7 @@ This document explains the differences between the upstream project and this for
 | Android application | .NET MAUI | Native Kotlin |
 | iOS application | .NET MAUI-based experimental port | Native SwiftUI |
 | Android runtime | .NET / Mono runtime | Android ART |
-| Messaging engine | WebView + injected JavaScript | Rust HTTP client |
+| Messaging engine | WebView + injected JavaScript | Rust by default, optional WebView submission on Android |
 | TikTok communication | TikTok website interface | TikTok's unofficial APIs |
 | Authentication | Embedded WebView | Embedded WebView |
 | Native integration | C# with Android bindings | Kotlin JNI + Rust |
@@ -108,7 +108,7 @@ The difference is what happens after login.
 3. The native application passes the session to the Rust messaging engine.
 4. Rust makes authenticated HTTPS requests directly to TikTok's services.
 
-The WebView remains responsible for authentication, but it is no longer responsible for the actual message-sending workflow.
+Android also offers WebView submission in **Settings → Send mode**. Both modes use Rust for recipient checks, history and message confirmation. The comparison below describes the default Direct API mode.
 
 ## 3. Messaging implementation
 

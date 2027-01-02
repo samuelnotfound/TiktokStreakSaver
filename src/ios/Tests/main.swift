@@ -1,5 +1,17 @@
 import Foundation
 
+do {
+    var run = SendProgress(names: ["a", "b", "c"])
+    precondition(run.caption(at: 1) == "Queued" && run.percent == 0)
+    run.results.append(.skipped)
+    run.stage = "Restoring streak…"
+    precondition(run.caption(at: 0) == "Already messaged today" && run.caption(at: 1) == run.stage)
+    run.results.append(.restored)
+    run.results.append(SendProgress.Result(.unconfirmed))
+    precondition(run.checked == 3 && run.percent == 100 && run.caption(at: 2) == "Check TikTok")
+    precondition(SendProgress.Result(.held) == .uncertain && SendProgress.Result(.confirmed) == .sent)
+}
+
 for (days, rgb) in [(3, 0xff9500), (29, 0xff9500), (30, 0xff4b2b), (99, 0xff4b2b),
                     (100, 0xff3d8b), (199, 0xff3d8b), (200, 0xa45cff), (299, 0xa45cff),
                     (300, 0x2f9bff), (1000, 0x2f9bff)] {

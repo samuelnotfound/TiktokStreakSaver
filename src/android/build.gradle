@@ -27,7 +27,7 @@ android {
             manifest.srcFile preview ? new File(inputsDir, 'AndroidManifest.xml') : file('AndroidManifest.xml')
             java.srcDirs = ['kotlin']
             res.srcDirs = ['res']
-            assets.srcDirs = [new File(inputsDir, 'assets')]
+            assets.srcDirs = [new File(inputsDir, 'assets'), 'assets']
             jniLibs.srcDirs = [new File(inputsDir, 'jniLibs')]
         }
     }

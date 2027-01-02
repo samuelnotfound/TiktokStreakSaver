@@ -31,7 +31,7 @@
 https://raw.githubusercontent.com/samuelnotfound/TiktokStreakSaver-iOS-Android/main/dist/altstore/source.json
 ```
 
-For other iPhone sideloading tools, [download the IPA](https://github.com/samuelnotfound/TiktokStreakSaver-iOS-Android/releases/download/nightly/StreakSaver.ipa) and follow the [signing guide](src/ios/README.md). Keep the extension if you want the widget. For iOS 27.0.1–27.2.1, see [Freeside’s compatibility notes](https://github.com/enzoreael/freeside).
+For other iPhone sideloading tools, [download the IPA](https://github.com/samuelnotfound/TiktokStreakSaver-iOS-Android/releases/download/nightly/StreakSaver.ipa) and follow the [signing guide](src/ios/README.md). Keep the widget extension for Live Activities and the Home Screen widget. For iOS 27.0.1–27.2.1, see [Freeside’s compatibility notes](https://github.com/enzoreael/freeside).
 
 ## 🚀 Getting started
 
@@ -43,13 +43,17 @@ For other iPhone sideloading tools, [download the IPA](https://github.com/samuel
 Tap **Send now** to start a run immediately. For automatic sends, check your schedule.
 
 - **Android** enables scheduled runs on first sign-in. Under **Settings → Daily automation**, choose a fixed time or an interval of 1–23 hours. Check **Background activity** if a run is late.
-- **iPhone** uses a [daily Shortcuts automation](docs/ios-limitations.md). Choose **Time of Day → Run Immediately** and add **Maintain TikTok Streaks**. Pick a time when your phone is usually unlocked.
+- **iPhone** uses a [daily Shortcuts automation](docs/ios-limitations.md). Choose **Time of Day → Run Immediately** and add **Maintain TikTok Streaks**. It can run with the phone locked after the first unlock following a restart. A Live Activity shows progress if allowed.
+
+To try the progress screen with sample chats, tap **Preview run** in **Settings → Send mode** on Android or **Settings → Sending** on iPhone. The preview sends nothing.
 
 This fork uses `com.samuelnotfound.tiktokstreaksaver` so it can install alongside the original app. Enable scheduling in only one copy to avoid duplicate messages.
 
 ## ⚙️ How it works
 
-Both apps use TikTok’s unofficial APIs to read streak counts, deadlines and remaining restores, and to send messages directly. Streak Saver remembers each verified friend’s account ID so it can recognize them after a username change.
+Both apps use TikTok’s unofficial APIs to read streak counts, deadlines and remaining restores. Streak Saver remembers each verified friend’s account ID so it can recognize them after a username change.
+
+**Direct API** is the default way to send. On Android, choose **Settings → Send mode → WebView** to send through TikTok’s website instead. Both modes use the same recipient and duplicate checks. Opening chats on the website can mark them as read.
 
 Pull down on **Home** or **Friends** to refresh streaks without reading every chat. To check one conversation, tap the friend and choose **Check activity**.
 
@@ -82,7 +86,7 @@ For example, if you’ve messaged all 12 friends and one flame is still gray, Ho
 
 ### What if a send fails?
 
-Open **Home → Last run**. Streak Saver checks TikTok’s receipt and looks for the message in the chat.
+Open **Home → Last run**. Both modes look for the outgoing message in the chat. Direct API also checks TikTok’s receipt.
 
 - **Retry failed** retries only today’s messages that the app couldn’t submit or that TikTok rejected.
 - **Unconfirmed** means the message may already be there. The app holds off on retrying it. Check the chat in TikTok before sending again.

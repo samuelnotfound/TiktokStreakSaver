@@ -33,6 +33,7 @@ targets:
         CODE_SIGN_ENTITLEMENTS: StreakSaverHost/Entitlements.plist
         PROVISIONING_PROFILE_SPECIFIER: "$(STREAK_MAIN_PROFILE)"
         INFOPLIST_KEY_CFBundleDisplayName: Streak Saver
+        INFOPLIST_FILE: StreakSaverHost/Info.plist
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight

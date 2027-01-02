@@ -143,6 +143,11 @@ private fun recoveryTests() {
 }
 
 fun main() {
+    check(sessionID("lang=en; sessionid=sample; region=a") == sessionID("sessionid=sample; region=b"))
+    check(sessionID("sessionid=one; sessionid=two") == null)
+    check(sessionID("sessionid=one; sessionid=") == null)
+    check(sessionID("sessionid=") == null && sessionID(null) == null)
+    check(sessionID("sessionid=one") != sessionID("sessionid=two"))
     recoveryTests()
     val scheduling = memory()
     check(scheduling.flag("enhanced_scheduling", true))

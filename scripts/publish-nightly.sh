@@ -31,7 +31,7 @@ cat > notes.md <<EOF
 Nightly tracks development on main. Updates replace the files below and may contain bugs.
 
 - [Android 7+]($base/StreakSaver.apk) · Signed APK for ARM64 and x86-64.
-- [iOS 17+]($base/StreakSaver.ipa) · Sign with your sideloading tool. Keep the widget extension to use the widget.
+- [iOS 17+]($base/StreakSaver.ipa) · Sign with your sideloading tool. Keep the widget extension for Live Activities and the Home Screen widget.
 - [AltStore and SideStore source](https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/$feed) · [Checksums]($base/SHA256SUMS.txt)
 
 Review enabled chats before scheduling. Auto-restore can use limited restores. Automated messages can put your TikTok account at risk.

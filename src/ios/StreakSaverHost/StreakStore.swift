@@ -116,9 +116,11 @@ final class StreakStore: ObservableObject {
     @Published var randomize = SharedSettings.shared.getRandomizeMessages()
     @Published var priority = SharedSettings.shared.getString(SharedConstants.chatPriorityKey, default: SharedConstants.chatPriorityMixed)
     @Published var running = false
+    @Published var sendProgress: SendProgress?
     @Published var progress = ""
     @Published var notice: String?
     @Published var stop = false
+    @Published var stopAfterChat = false
     var enabled: [FriendConfig] { friends.filter(\.isEnabled) }
     var pickerFriends: [FriendConfig] { friends.filter { $0.needsSendCheck(autoRestore: autoRestore) } }
 
@@ -164,8 +166,16 @@ final class StreakStore: ObservableObject {
         guard !running, !startingRun else { return }
         startingRun = true
         defer { startingRun = false }
+        if scheduled { await LiveSend.clearPrevious() }
+        let live = scheduled ? LiveSend() : nil
+        await execute(only: only, scheduled: scheduled, includeSkipped: includeSkipped, live: live)
+        await live?.end()
+    }
+
+    private func execute(only: Set<String>?, scheduled: Bool, includeSkipped: Bool, live: LiveSend?) async {
         guard signedIn, let cookies = LoginSession.cookies else {
             signedIn = false
+            live?.finalPhase = .login
             notice = RunSummary().text([], login: true)
             return
         }
@@ -179,8 +189,10 @@ final class StreakStore: ObservableObject {
         running = true
         progress = "Checking streaks…"
         stop = false
+        stopAfterChat = false
         defer { running = false; checkDayChange(); WidgetCenter.shared.reloadAllTimelines() }
         let start = Date()
+        defer { sendProgress = nil }
         let pins = friends.filter { $0.isEnabled && !$0.isGroup && (selected?.contains($0.id) ?? true) }
             .compactMap { $0.tikTokID }
         let counts = await client.counts(pins)
@@ -197,6 +209,7 @@ final class StreakStore: ObservableObject {
         let skippedBeforeRun = report.covered
         guard !queue.isEmpty || skippedBeforeRun > 0 else {
             progress = ""
+            live?.finalPhase = .idle
             return
         }
         var pool = settings.builtInMessages().shuffled()
@@ -204,9 +217,17 @@ final class StreakStore: ObservableObject {
         var reminders: [String] = []
         var restoreFailures: [String] = []
         var checked = 0
+        if !queue.isEmpty { sendProgress = SendProgress(names: queue.map(\.target)) }
         for var f in queue {
+            await live?.update(checked: sendProgress?.checked ?? 0, total: queue.count)
+            if stopAfterChat { stop = true }
             guard !stop, !Task.isCancelled, LoginSession.cookies == cookies else { break }
             progress = "\(checked + 1) of \(queue.count) · \(f.target)"
+            sendProgress?.stage = "Checking today’s messages…"
+            var rowResult: SendProgress.Result?
+            defer {
+                if let rowResult { sendProgress?.results.append(rowResult) }
+            }
             var holds = f.holdKeys(peer: f.tikTokID)
             var submitted = false
             var pending = false
@@ -224,12 +245,14 @@ final class StreakStore: ObservableObject {
                 if status == "ok", autoRestore, !f.isGroup, f.restoredToday == nil, f.tikTokID == match.id,
                    let snapshot = match.activity, snapshot.restoreDeadline != nil, (snapshot.remaining ?? 0) > 0 {
                     progress = "Restoring streak with \(f.target)…"
+                    sendProgress?.stage = "Restoring streak…"
                     let (outcome, restored) = await attemptRestore(f, snapshot: snapshot, client: client)
                     reminders.append("\(f.target) · \(outcome)")
                     progress = "\(f.target) · \(outcome)"
                     guard !stop, !Task.isCancelled, LoginSession.cookies == cookies,
                           let current = friends.first(where: { $0.id == f.id && $0.tikTokID == match.id }) else { break }
                     if restored {
+                        rowResult = .restored
                         report.restored += 1
                         let latest = await client.counts([match.id])
                         guard signedIn, LoginSession.cookies == cookies else { break }
@@ -242,7 +265,12 @@ final class StreakStore: ObservableObject {
                     needsMessageCheck = true
                 }
                 if status == "ok", needsMessageCheck {
-                    guard f.inRecipientPicker else { report.recordSkip(f); continue }
+                    guard f.inRecipientPicker else {
+                        rowResult = f.activeStreak ? .active : (f.restoredToday == nil ? .skipped : .alreadyRestored)
+                        report.recordSkip(f)
+                        continue
+                    }
+                    sendProgress?.stage = "Checking today’s messages…"
                     match = await client.prepare(f, for: .send)
                     guard !stop, !Task.isCancelled, LoginSession.cookies == cookies else { break }
                     status = match.status == "ok" ? f.matchStatus(peer: match.id, name: match.name, friends: friends) : match.status
@@ -266,7 +294,11 @@ final class StreakStore: ObservableObject {
                         friends[i] = f
                         saveFriends()
                     }
-                    if !f.inRecipientPicker { report.recordSkip(f); continue }
+                    if !f.inRecipientPicker {
+                        rowResult = f.activeStreak ? .active : (f.restoredToday == nil ? .skipped : .alreadyRestored)
+                        report.recordSkip(f)
+                        continue
+                    }
                     if pending { status = "unconfirmed" }
                 }
                 if status == "ok" {
@@ -276,6 +308,7 @@ final class StreakStore: ObservableObject {
                     let attempted = String(Date().timeIntervalSince1970)
                     holds.forEach { settings.setString($0, attempted) }
                     submitted = true
+                    sendProgress?.stage = "Sending and confirming…"
                     status = await client.send(text)
                     if ["ok", "accepted"].contains(status) && !f.isGroup {
                         if match.name.lowercased() != f.username.lowercased() {
@@ -288,6 +321,7 @@ final class StreakStore: ObservableObject {
             }
             if status == "network" && !submitted { report.networkFailure = true }
             let outcome = DeliveryOutcome(status: status, submitted: submitted)
+            rowResult = SendProgress.Result(outcome)
             let ok = outcome == .confirmed || outcome == .accepted
             if ok {
                 let confirmed = Date()
@@ -327,6 +361,11 @@ final class StreakStore: ObservableObject {
         if !settings.addRunResult(result) { notice = "Couldn’t save this run on this device." }
         settings.setLastRun(Date())
         history = settings.getRunHistory()
+        await live?.update(checked: finished, total: queue.count)
+        if !signedIn { live?.finalPhase = .login }
+        else if interrupted { live?.finalPhase = .interrupted }
+        else if !success { live?.finalPhase = .attention }
+        else { live?.finalPhase = queue.isEmpty ? .idle : .complete }
         if let notification = failureNotice(results, restoreFailures: restoreFailures,
                                             fallback: success || stop ? nil : summary) {
             StreakNotifications.notify(title: "Streak Saver", body: notification, isAlert: true)

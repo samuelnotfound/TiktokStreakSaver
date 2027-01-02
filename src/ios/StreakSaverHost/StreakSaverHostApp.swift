@@ -64,7 +64,10 @@ struct StreakSaverApp: App {
             .disabled(store.loadingLabel != nil)
             .accessibilityHidden(store.loadingLabel != nil)
             .overlay {
-                if let label = store.loadingLabel {
+                if let progress = store.sendProgress {
+                    SendProgressView(progress: progress)
+                        .accessibilityAddTraits(.isModal)
+                } else if let label = store.loadingLabel {
                     ZStack {
                         Color.black.opacity(0.45).ignoresSafeArea()
                         VStack(spacing: 16) {

@@ -13,6 +13,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Added
 
+- Android **Send mode** lets you switch between Direct API and WebView for manual and scheduled runs. Direct API remains the default.
+- Android and iPhone show per-chat progress and let you stop after the current chat.
+- The iPhone **Maintain TikTok Streaks** Shortcut can run while locked. A Live Activity shows progress without chat names or message text.
+
 - A single Nightly release with a signed APK, an IPA for sideloading and SHA-256 checksums. AltStore Classic and SideStore use the same [source](https://raw.githubusercontent.com/samuelnotfound/TiktokStreakSaver-iOS-Android/main/dist/altstore/source.json).
 - Automatic import of active and fading streaks, including day counts, names and profile photos. You can also add friends manually.
 - Manual and automatic restores for eligible private streaks, with remaining restores shown per friend.

@@ -31,6 +31,7 @@ app="$out/build/Build/Products/Release-iphoneos/StreakSaver.app"
 test -f "$app/StreakSaver"
 test -f "$app/PlugIns/StreakSaverExtension.appex/StreakSaverExtension"
 test -f "$app/PRIVACY.md"
+test "$(/usr/libexec/PlistBuddy -c 'Print :NSSupportsLiveActivities' "$app/Info.plist")" = true
 stage="$(mktemp -d "$out/package.XXXXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/Payload"

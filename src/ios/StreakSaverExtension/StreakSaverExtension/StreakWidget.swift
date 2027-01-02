@@ -62,7 +62,6 @@ struct StreakWidgetView: View {
     }
 }
 
-@main
 struct StreakWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "StreakSaverWidget", provider: StreakStatusProvider()) { entry in

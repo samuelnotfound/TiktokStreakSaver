@@ -119,6 +119,7 @@ struct SettingsView: View {
     @EnvironmentObject private var store: StreakStore
     @Binding var login: Bool
     @State private var logout = false
+    @State private var preview = false
     var body: some View {
         Form {
             Section("TikTok account") {
@@ -157,6 +158,8 @@ struct SettingsView: View {
                     .settingsRow()
                 NavigationLink { OptionsView() } label: { Label("Message", systemImage: "message") }
                     .settingsRow()
+                Button { preview = true } label: { Label("Preview run", systemImage: "play.circle") }
+                    .settingsRow()
                 Picker(selection: $store.priority) {
                     Text("Mixed").tag(SharedConstants.chatPriorityMixed)
                     Text("Friends first").tag(SharedConstants.chatPriorityFriendsFirst)
@@ -187,6 +190,8 @@ struct SettingsView: View {
         .formStyle(.grouped)
         .environment(\.defaultMinListRowHeight, 50)
         .navigationTitle("Settings")
+        .sheet(isPresented: $preview) { SampleRunView() }
+        .onChange(of: store.running) { _, running in if running { preview = false } }
         .confirmationDialog("Sign out of TikTok on this device?", isPresented: $logout, titleVisibility: .visible) {
             Button("Sign out") {
                 Task {
@@ -208,7 +213,7 @@ struct ShortcutGuide: View {
                 Label("Choose Time of Day, set a daily time, and select Run Immediately.", systemImage: "2.circle")
                 Label("Add the Maintain TikTok Streaks action from Streak Saver.", systemImage: "3.circle")
             } header: { Text("Daily automation") } footer: {
-                Text("The shortcut opens Streak Saver and skips chats already confirmed today. Your iPhone may need to be unlocked.")
+                Text("The shortcut runs in the background. A Live Activity shows progress if allowed. Unlock once after restarting your iPhone. If iOS stops a long run, check Last run in Streak Saver.")
             }
             Link("Open Shortcuts", destination: URL(string: "shortcuts://")!)
             Button("Enable failure notifications") { StreakNotifications.requestAuthorizationIfNeeded() }

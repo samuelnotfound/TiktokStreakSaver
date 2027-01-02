@@ -394,13 +394,17 @@ fun JSONObject.subtitle(clock: (Long) -> String, stamp: (Long) -> String): Strin
     return if (group) "Quiet at last check" else "No messages today"
 }
 
+internal fun sessionID(header: String?): String? {
+    val session = header?.split(';')?.map { it.trim() }
+        ?.filter { it.startsWith("sessionid=") }?.distinct()?.singleOrNull()
+    return session?.takeIf { it.length > 10 }
+}
+
 fun cookies(): String? {
     val all =
         CookieManager.getInstance().getCookie("https://im-api-sg.tiktok.com/v1/message/send")
             ?: return null
-    val sessions =
-        all.split(';').map { it.trim() }.filter { it.startsWith("sessionid=") }.distinct()
-    return all.takeIf { sessions.size == 1 && sessions[0].length > 10 }
+    return all.takeIf { sessionID(it) != null }
 }
 
 fun friend(handle: String, name: String, group: Boolean) =
@@ -807,6 +811,9 @@ object Native {
     ): ByteArray?
 
     external fun send(ptr: Long, text: ByteArray): ByteArray?
+
+    external fun webTarget(ptr: Long): ByteArray?
+    external fun confirmWeb(ptr: Long, text: ByteArray, started: Long): ByteArray?
 
     external fun restore(ptr: Long, id: Long, end: Long): ByteArray?
 }

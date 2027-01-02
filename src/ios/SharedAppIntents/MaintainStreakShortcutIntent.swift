@@ -1,12 +1,14 @@
 import AppIntents
+import ActivityKit
 
 
 /// Main-app App Shortcut entry point.
-public struct MaintainStreakShortcutIntent: AppIntent {
+public struct MaintainStreakShortcutIntent: LiveActivityIntent {
     public static var title: LocalizedStringResource = "Maintain TikTok Streaks"
     public static var description = IntentDescription(
-        "Opens Streak Saver and sends streak messages to your enabled friends. Sign in inside the app first so your TikTok session is available.")
-    public static var openAppWhenRun: Bool = true
+        "Checks enabled chats in the background and shows progress in a Live Activity when available.")
+    public static var openAppWhenRun: Bool = false
+    public static var authenticationPolicy: IntentAuthenticationPolicy { .alwaysAllowed }
 
     public init() {}
 

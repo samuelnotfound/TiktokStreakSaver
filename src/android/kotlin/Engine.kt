@@ -28,6 +28,16 @@ object Engine {
 
     @Volatile var progress = ""
     @Volatile var stop = false
+    @Volatile var stopAfterChat = false
+    var runProgress: RunProgress? = null
+        private set
+    var progressChanged: (() -> Unit)? = null
+    fun publishRun(value: RunProgress) {
+        main.post {
+            runProgress = value
+            progressChanged?.invoke()
+        }
+    }
     var updated: (() -> Unit)? = null
     var foregroundMode: String? = null
         private set
@@ -92,6 +102,7 @@ object Engine {
         if (mode == RESTORE) restoreProgress = "Checking eligibility with TikTok…"
         worker.execute {
             if (!foreground) stop = false
+            stopAfterChat = false
             val run =
                 try {
                     Sync(app, mode, ids, includeSkipped, work).execute()
@@ -99,6 +110,7 @@ object Engine {
                     Run("Couldn’t complete the check. See TikTok before retrying.", true)
                 }
             main.post {
+                runProgress = null
                 if (readOnlyCheck(mode)) {
                     refreshing = false
                     refreshingAll = false
@@ -138,12 +150,24 @@ private class Sync(val ctx: Context, val mode: String, requested: Set<String>, v
     var ptr = 0L
     private var retryReader = 0L
     val session = cookies()
+    // Freeze the mode for the whole run, including scheduled jobs.
+    private val web: WebSender? = if (!read && mode != RESTORE && p.flag("web_sender")) WebSender(ctx, ::valid) else null
+    private var tracking: RunProgress? = null
+    private fun stage(label: String, outcome: DeliveryOutcome? = null) {
+        val current = tracking ?: return
+        val update = current.copy(
+            stage = label, outcomes = if (outcome == null) current.outcomes else current.outcomes + outcome
+        )
+        tracking = update
+        Engine.publishRun(update)
+    }
 
-    fun valid() =
+    fun valid(): Boolean =
         !Engine.stop &&
             (work == null || work.valid(p)) &&
             session != null &&
-            cookies() == session &&
+            // Loading the website can rotate unrelated cookies in the shared store.
+            (if (web == null) cookies() == session else sessionID(cookies()) == sessionID(session)) &&
             !p.flag("auth_required") &&
             (mode != LOW_BATTERY ||
                 p.flag("is_scheduled") &&
@@ -209,7 +233,14 @@ private class Sync(val ctx: Context, val mode: String, requested: Set<String>, v
                 outcomes.addAll(skippedOutcomes(rows, queued, selection))
             }
             val skippedBeforeRun = outcomes.size
+            if (!read && mode != RESTORE && queue.isNotEmpty()) {
+                tracking = RunProgress(web != null, queue.map { it.title })
+            }
             for ((index, f) in queue.withIndex()) {
+                if (Engine.stopAfterChat && tracking != null) {
+                    Engine.stop = true
+                    break
+                }
                 if (!valid()) break
                 if (work != null && !Schedule.online(ctx)) {
                     networkFailure = true
@@ -223,8 +254,10 @@ private class Sync(val ctx: Context, val mode: String, requested: Set<String>, v
                 // A failed chat is recorded separately. valid() still stops the run on sign-out or cancellation.
                 val prior = outcomes.size
                 retryCurrent = false
+                stage("Checking today’s messages…")
                 process(f)
                 if (outcomes.size > prior) {
+                    stage("Checking today’s messages…", outcomes.last())
                     deliveries.recordDelivery(f, outcomes.last())
                     if (work != null && !work.completed(p, f.id, retryCurrent)) {
                         if (!work.cancelled) issues.add("Couldn’t save scheduled progress.")
@@ -260,6 +293,7 @@ private class Sync(val ctx: Context, val mode: String, requested: Set<String>, v
             }
             return Run(label, retry && !Engine.stop, alert)
         } finally {
+            web?.close()
             if (retryReader != 0L) Native.close(retryReader)
             Native.close(ptr)
         }
@@ -336,6 +370,12 @@ private class Sync(val ctx: Context, val mode: String, requested: Set<String>, v
                                 if (submitted) "Send unconfirmed. Check TikTok."
                                 else "Earlier send unconfirmed. No repeat sent."
                             "missing" -> "Chat not in inbox"
+                            "web_missing" -> "Chat not found on TikTok’s website"
+                            "web_login" -> "Sign in to TikTok again to use WebView"
+                            "web_page" -> "Couldn’t load TikTok messages in WebView"
+                            "web_chat" -> "The open chat didn’t match this recipient"
+                            "web_draft" -> "WebView found an existing draft and left it alone"
+                            "web_editor" -> "Couldn’t enter the message in WebView"
                             "username" -> "TikTok didn’t return a username"
                             "unavailable" -> "Could not load the inbox. Try again."
                             "inbox" -> "Only part of the inbox loaded"
@@ -439,6 +479,7 @@ private class Sync(val ctx: Context, val mode: String, requested: Set<String>, v
                 if (mode == RESTORE && end != priorEnd) return failed("account")
                 if (p.number(key) < end && valid() && p.edit().putLong(key, end).commit() && valid()) {
                     Engine.restoring(mode == RESTORE, "Restoring the streak with ${f.title}…\nWaiting for TikTok to confirm.")
+                    stage("Restoring streak…")
                     val reply = Native.restore(ptr, f.peer.toLong(), end)?.decodeToString()
                     if (reply == "ok" && valid()) {
                         f.put("restored", now())
@@ -484,9 +525,22 @@ private class Sync(val ctx: Context, val mode: String, requested: Set<String>, v
                     p.getString("message_text", "Hey! Keeping our streak alive! 🔥")
                         .orEmpty()
                         .trim()
+            if (text.isBlank() || '\u0000' in text || !valid()) return failed("incomplete")
+            val browser = web
+            if (browser != null) {
+                stage("Finding chat…")
+                val target = Native.webTarget(ptr)?.decodeToString() ?: return failed("account")
+                if (!target.startsWith("ok|")) return failed(target)
+                val name = target.removePrefix("ok|")
+                if (name.isBlank() || !valid()) return failed("account")
+                val opened = runCatching { browser.prepare(name, f.group, text) }.getOrDefault("web_page")
+                if (opened != "ok") {
+                    browser.close()
+                    return failed(opened)
+                }
+            }
             if (
                 !valid() ||
-                    text.isBlank() ||
                     !p.edit().putLong(marker, now()).putLong(peerHold, now()).commit()
             )
                 return failed("incomplete")
@@ -495,7 +549,23 @@ private class Sync(val ctx: Context, val mode: String, requested: Set<String>, v
                 p.edit().remove(marker).remove(peerHold).commit()
                 return false
             }
-            val reply = Native.send(ptr, text.toByteArray())?.decodeToString() ?: "unconfirmed"
+            stage("Sending message…")
+            val reply = if (browser == null) {
+                Native.send(ptr, text.toByteArray())?.decodeToString() ?: "unconfirmed"
+            } else {
+                val started = now()
+                val submission = runCatching { browser.submit() }.getOrDefault("unconfirmed")
+                if (submission.startsWith("web_")) {
+                    p.edit().remove(marker).remove(peerHold).commit()
+                    browser.close()
+                    return failed(submission)
+                }
+                stage("Confirming in TikTok…")
+                // Never fall back to Native.send after a possible dispatch.
+                val verified = Native.confirmWeb(ptr, text.toByteArray(), started)?.decodeToString() == "ok"
+                if (!verified) browser.close()
+                if (verified) "ok" else "unconfirmed"
+            }
             if (reply != "ok") {
                 if (reply == "rejected") p.edit().remove(marker).remove(peerHold).commit()
                 return failed(reply, submitted = true)

@@ -34,6 +34,7 @@ class MainActivity : Surface() {
     var updateImportItem: (() -> Unit)? = null
     private var loadingDialog: androidx.appcompat.app.AlertDialog? = null
     private var loadingStage: TextView? = null
+    private var runScreen: RunScreen? = null
     private var visibleProfile: String? = null
     var tab = 0
     private val tabs = listOf("Home", "Friends", "Settings")
@@ -110,6 +111,7 @@ class MainActivity : Surface() {
         super.onResume()
         active = true
         if (!Preview.enabled && loggedIn()) p.initializeSchedule()
+        Engine.progressChanged = { showLoading() }
         Schedule.arm(this)
         Engine.updated = {
             showLoading()
@@ -136,12 +138,15 @@ class MainActivity : Surface() {
     override fun onPause() {
         active = false
         Engine.updated = null
+        Engine.progressChanged = null
         root.removeCallbacks(ticker)
         dismissLoading()
         super.onPause()
     }
 
     private fun dismissLoading() {
+        runScreen?.dismiss()
+        runScreen = null
         val dialog = loadingDialog ?: return
         dialog.dismiss()
         loadingDialog = null
@@ -154,6 +159,14 @@ class MainActivity : Surface() {
     }
 
     fun showLoading() {
+        val run = Engine.runProgress
+        if (active && run != null) {
+            if (loadingDialog != null) dismissLoading()
+            if (runScreen == null) runScreen = RunScreen(this, run)
+            runScreen?.update(run)
+            return
+        }
+        if (runScreen != null) dismissLoading()
         val mode = Engine.foregroundMode ?: if (pullInProgress && Engine.refreshingAll || manualPending && Engine.busy) READ else null
         if (pullInProgress) {
             if ((mode == READ || mode == PULL) && active && loggedIn()) {

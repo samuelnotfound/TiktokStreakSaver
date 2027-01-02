@@ -1197,6 +1197,51 @@ impl Inbox {
         }
     }
 
+    #[cfg(any(target_os = "android", test))]
+    pub async fn web_target(&mut self, c: &Chat) -> Result<String> {
+        let me = self.owner.filter(|id| *id > 0).ok_or("account")?;
+        let target = if c.conversation_type == 2 {
+            let name = c.conversation_core_info.as_ref().ok_or("missing")?.name.trim();
+            if group(&self.chats, name, self.complete)?.conversation_id != c.conversation_id {
+                return Err("account");
+            }
+            name.to_string()
+        } else {
+            // A saved handle may have been reassigned. Resolve the pinned ID
+            // again because the web header identifies a chat by username.
+            let ids = pair(c).filter(|ids| ids.contains(&me)).ok_or("account")?;
+            let peer = ids.into_iter().find(|id| *id != me).ok_or("account")?;
+            handle(self.http.clone(), peer).await.ok_or("username")?
+        };
+        if !self.attempted.insert(c.conversation_id.clone()) {
+            return Err("duplicate");
+        }
+        Ok(target)
+    }
+
+    #[cfg(any(target_os = "android", test))]
+    pub async fn confirm_web(&self, c: &Chat, before: &[MessageBody], text: &str, started: i64) -> Result<()> {
+        let me = self.owner.filter(|id| *id > 0).ok_or(UNCERTAIN)?;
+        if !self.attempted.contains(&c.conversation_id) || started <= 0 || text.trim().is_empty() {
+            return Err(UNCERTAIN);
+        }
+        for delay in [500, 1200, 2400] {
+            tokio::time::sleep(Duration::from_millis(delay)).await;
+            if let Ok(page) = self.read_messages(c, 30).await {
+                if page.messages.iter().any(|m| {
+                    let time = if m.create_time > 100_000_000_000 { m.create_time / 1000 } else { m.create_time };
+                    time >= started && time <= now() / 1000 + 1
+                        && m.server_message_id > 0
+                        && !before.iter().any(|old| old.server_message_id == m.server_message_id)
+                        && confirmed(c, m, Some(me), m.server_message_id, text)
+                }) {
+                    return Ok(());
+                }
+            }
+        }
+        Err(UNCERTAIN)
+    }
+
     pub async fn send(&mut self, c: Chat, before: Vec<MessageBody>, text: &str) -> Result<()> {
         if text.trim().is_empty() {
             return Err("empty");
@@ -1360,6 +1405,35 @@ mod tests {
     }
     const INIT: &str = "v2/message/get_by_user_init";
     const HISTORY: &str = "v1/message/get_by_conversation";
+    #[test]
+    fn web_readback_needs_new_outgoing_text_and_never_submits() {
+        let mut api = sample_inbox();
+        let c = direct("0:1:11:22");
+        api.owner = Some(11);
+        let fresh = MessageBody {
+            conversation_short_id: c.conversation_short_id,
+            sender: 11,
+            content: br#"{"text":"test"}"#.to_vec(),
+            create_time: 120,
+            ..reply()
+        };
+        assert_eq!(run(api.confirm_web(&c, &[], "test", 120)), Err(UNCERTAIN));
+        api.attempted.insert(c.conversation_id.clone());
+        let mut old = fresh.clone();
+        old.server_message_id = 28;
+        api.replies.get_mut().unwrap().extend([
+            (HISTORY, Ok(history_batch(vec![
+                old.clone(),
+                MessageBody { create_time: 119, ..fresh.clone() },
+                MessageBody { sender: 22, ..fresh.clone() },
+                MessageBody { conversation_short_id: 3, ..fresh.clone() },
+                MessageBody { content: vec![], ..fresh.clone() },
+            ], 0, false))),
+            (HISTORY, Ok(history_batch(vec![fresh], 0, false))),
+        ]);
+        assert_eq!(run(api.confirm_web(&c, &[old], "test", 120)), Ok(()));
+        assert!(api.replies.lock().unwrap().is_empty());
+    }
     fn sample_inbox() -> Inbox {
         let mut api = Inbox::new("sessionid=fixture").unwrap();
         api.stats = Some(crate::activity::Streaks {

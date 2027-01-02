@@ -240,6 +240,48 @@ unsafe extern "C" fn streak_send(handle: *mut Session, message: *const c_char) -
     })
 }
 
+// WebView replaces only the write. Reserve the verified conversation before
+// opening it, and consume it on readback. Neither call sends an API message.
+#[cfg(any(target_os = "android", test))]
+#[no_mangle]
+unsafe extern "C" fn streak_web_target(handle: *mut Session) -> *const c_char {
+    call(handle, |s| {
+        let (chat, _, false) = s.prepared.as_ref().ok_or("missing")? else {
+            return Err("invalid");
+        };
+        let target = s.rt.block_on(async {
+            timeout(Duration::from_secs(12), s.api.web_target(chat))
+                .await
+                .map_err(|_| "network")?
+        })?;
+        Ok(format!("ok|{target}"))
+    })
+}
+
+#[cfg(any(target_os = "android", test))]
+#[no_mangle]
+unsafe extern "C" fn streak_confirm_web(
+    handle: *mut Session,
+    message: *const c_char,
+    started: i64,
+) -> *const c_char {
+    call(handle, |s| {
+        let (chat, before, false) = s.prepared.take().ok_or("missing")? else {
+            return Err("invalid");
+        };
+        let text = input(message)?;
+        s.rt.block_on(async {
+            timeout(
+                Duration::from_secs(22),
+                s.api.confirm_web(&chat, &before, text, started),
+            )
+            .await
+            .map_err(|_| "unconfirmed")?
+        })?;
+        Ok("ok".into())
+    })
+}
+
 #[no_mangle]
 unsafe extern "C" fn streak_restore(handle: *mut Session, peer: i64, end: i64) -> *const c_char {
     call(handle, |s| {
