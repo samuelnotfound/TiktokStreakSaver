@@ -7,6 +7,8 @@ import org.json.*
 const val DEFAULT = "Hey! Keeping our streak alive! 🔥"
 
 fun MainActivity.home() {
+    val run = Engine.runProgress ?: if (Engine.foregroundMode == SEND)
+        RunProgress(p.flag("web_sender"), emptyList(), "Checking conversations…") else null
     val contacts = store.friends()
     val enabledFriends = contacts.filter { it.enabled }
     val due = store.candidates()
@@ -22,7 +24,7 @@ fun MainActivity.home() {
         streaks.showValue(progress.streaks.toString())
         active.showValue(progress.active.toString())
         waiting.showValue(progress.waiting.toString())
-        status.showValue(if (Engine.refreshing || Engine.foregroundMode != null || Engine.progress == summary) "" else Engine.progress)
+        status.showValue(if (run != null || Engine.refreshing || Engine.foregroundMode != null || Engine.progress == summary) "" else Engine.progress)
     }
     body.put(profileRow(true))
     body.card(vertical = 20, gap = 18) {
@@ -49,6 +51,10 @@ fun MainActivity.home() {
             },
             gap = 18,
         )
+        if (run != null) {
+            showRun(this, run)
+            return@card
+        }
         fun info(title: String, value: String, tap: (() -> Unit)? = null) {
             put(
                 box(true).apply {
@@ -79,6 +85,7 @@ fun MainActivity.home() {
     body.put(status, gap = 4)
     updateCheck = { updateProgress(store.friends()) }
     updateProgress(contacts)
+    if (run != null) return
     if (Engine.busy && !Engine.refreshing)
         body.button("Stop after this chat") { if (Engine.busy) Schedule.stop(this@home) else draw() }
     else if (enabledFriends.isEmpty()) body.button("Add a friend", true) { go(1) }

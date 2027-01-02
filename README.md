@@ -45,7 +45,7 @@ Tap **Send now** to start a run immediately. For automatic sends, check your sch
 - **Android** enables scheduled runs on first sign-in. Under **Settings → Daily automation**, choose a fixed time or an interval of 1–23 hours. Check **Background activity** if a run is late.
 - **iPhone** uses a [daily Shortcuts automation](docs/ios-limitations.md). Choose **Time of Day → Run Immediately** and add **Maintain TikTok Streaks**. It can run with the phone locked after the first unlock following a restart. A Live Activity shows progress if allowed.
 
-To try the progress screen with sample chats, tap **Preview run** in **Settings → Send mode** on Android or **Settings → Sending** on iPhone. The preview sends nothing.
+During a run, **Home → Daily Automation Progress** shows which chat is being checked, what happened in each chat and how many are left. You can stop after the current chat. Open **Last run** for the results.
 
 This fork uses `com.samuelnotfound.tiktokstreaksaver` so it can install alongside the original app. Enable scheduling in only one copy to avoid duplicate messages.
 

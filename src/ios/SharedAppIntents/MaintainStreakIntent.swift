@@ -2,7 +2,7 @@ import AppIntents
 
 
 /// Widget extension entry point. Queues a run for the main app.
-public struct MaintainStreakIntent: AppIntent {
+public struct SendFromWidgetIntent: AppIntent {
     public static var title: LocalizedStringResource = "Send from widget"
     public static var isDiscoverable: Bool { false }
     public static var description = IntentDescription(

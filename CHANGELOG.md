@@ -14,7 +14,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 ### Added
 
 - Android **Send mode** lets you switch between Direct API and WebView for manual and scheduled runs. Direct API remains the default.
-- Android and iPhone show per-chat progress and let you stop after the current chat.
+- Android and iPhone show live per-chat progress on Home and let you stop after the current chat.
 - The iPhone **Maintain TikTok Streaks** Shortcut can run while locked. A Live Activity shows progress without chat names or message text.
 
 - A single Nightly release with a signed APK, an IPA for sideloading and SHA-256 checksums. AltStore Classic and SideStore use the same [source](https://raw.githubusercontent.com/samuelnotfound/TiktokStreakSaver-iOS-Android/main/dist/altstore/source.json).
@@ -44,6 +44,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Android and iPhone now use `com.samuelnotfound.tiktokstreaksaver` to install separately from the parent app. The privacy policy covers saved sessions, group sends, activity timestamps and failure notifications.
 
 ### Fixed
+
+- Previously saved iPhone Shortcuts now use the same background action. **Settings → Daily automation** shows the last result and explains when a missing widget or a disabled Live Activity prevents Lock Screen progress.
 
 - Android saves the remaining chats during a scheduled run. If Android stops the app or the connection drops, it can resume unfinished chats that same day. Completed chats, uncertain sends and recipients you removed, changed or disabled stay out of the retry queue.
 - If Android blocks the alarm clock request, Streak Saver tries a standard exact alarm, then a network job. If none of those options works, Home asks you to retry scheduling.

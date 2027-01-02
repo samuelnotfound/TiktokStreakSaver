@@ -54,7 +54,7 @@ struct StreakSaverApp: App {
                     TabView(selection: $tab) {
                         NavigationStack { TodayView(tab: $tab) }
                             .tabItem { Label("Home", systemImage: "flame.fill") }.tag(0)
-                        NavigationStack { FriendsView() }
+                        NavigationStack { FriendsView().disabled(store.sending && !store.running) }
                             .tabItem { Label("Friends", systemImage: "person.2.fill") }.tag(1)
                         NavigationStack { SettingsView(login: $login) }
                             .tabItem { Label("Settings", systemImage: "gearshape.fill") }.tag(2)
@@ -64,19 +64,12 @@ struct StreakSaverApp: App {
             .disabled(store.loadingLabel != nil)
             .accessibilityHidden(store.loadingLabel != nil)
             .overlay {
-                if let progress = store.sendProgress {
-                    SendProgressView(progress: progress)
-                        .accessibilityAddTraits(.isModal)
-                } else if let label = store.loadingLabel {
+                if let label = store.loadingLabel {
                     ZStack {
                         Color.black.opacity(0.45).ignoresSafeArea()
                         VStack(spacing: 16) {
                             ProgressView().controlSize(.large)
                             Text(label).font(.headline).multilineTextAlignment(.center)
-                            if store.running && store.restoreProgress == nil {
-                                Button("Stop after this chat") { store.stop = true }
-                                    .disabled(store.stop)
-                            }
                         }
                         .padding(24).frame(maxWidth: 320)
                         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24))
@@ -194,6 +187,15 @@ struct TodayView: View {
                 Metric(label: "Active", count: "\(progress.active)", icon: "flame.fill", color: .orange)
                 Metric(label: "Waiting", count: "\(progress.waiting)", icon: "clock", color: .secondary)
             }
+            if store.sending {
+                SendProgressView()
+            } else {
+                lastRun
+            }
+        }.padding(20).progressCard()
+    }
+
+    @ViewBuilder private var lastRun: some View {
             Button { showRuns = true } label: {
                 HStack(spacing: 6) {
                     Text("Last run").foregroundStyle(.secondary)
@@ -212,7 +214,6 @@ struct TodayView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }.buttonStyle(.plain).accessibilityHint("Show run results")
             }
-        }.padding(20).progressCard()
     }
     var body: some View {
         ScrollView {
@@ -229,11 +230,11 @@ struct TodayView: View {
                     Spacer()
                 }
                 card
-                if !store.pulling && !store.running && !store.progress.isEmpty &&
+                if !store.pulling && !store.sending && !store.running && !store.progress.isEmpty &&
                     store.progress != store.history.first?.headline {
                     Text(store.progress).font(.footnote).foregroundStyle(.secondary)
                 }
-                if !store.running {
+                if !store.running && !store.sending {
                     if !hasFriends {
                         Button { tab = 1 } label: {
                             Text("Add a friend").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 9)
@@ -259,7 +260,16 @@ struct TodayView: View {
                         Button("Choose recipients") { selection = true }.disabled(needsMessage)
                     }
                 }
-                NavigationLink { ShortcutGuide() } label: { Label("Daily automation", systemImage: "clock") }
+                if !store.sending {
+                    NavigationLink { ShortcutGuide() } label: { Label("Daily automation", systemImage: "clock") }
+                    if let report = store.lastShortcut, Calendar.current.isDateInToday(report.started) {
+                        if report.result == nil {
+                            Text(report.message).font(.footnote).foregroundStyle(.secondary)
+                        } else if let issue = report.issue {
+                            Text(issue).font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                }
             }.padding(20)
                 .background(RefreshCaption(status: store.pullStatus))
         }

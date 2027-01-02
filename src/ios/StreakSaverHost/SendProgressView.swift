@@ -1,62 +1,68 @@
 import SwiftUI
 
+/// Inline in Home. The outer tab bar and the rest of the dashboard stay available.
 struct SendProgressView: View {
     @EnvironmentObject private var store: StreakStore
-    let progress: SendProgress
-    var dismissPreview: (() -> Void)? = nil
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Label("Direct API", systemImage: "paperplane").font(.headline).foregroundStyle(Color.streak)
-            Text(dismissPreview == nil ? "Sending messages" : "Preview run").font(.largeTitle.bold())
-            if dismissPreview != nil {
-                Text("Sample chats only. No messages are sent.").font(.subheadline).foregroundStyle(.secondary)
-            }
+        VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("\(progress.checked) of \(progress.total) checked").fontWeight(.medium)
+                Label("Direct API", systemImage: "paperplane").foregroundStyle(Color.streak)
                 Spacer()
-                Text("\(progress.percent)%").foregroundStyle(.secondary)
-            }.font(.subheadline).monospacedDigit()
-            ProgressView(value: Double(progress.checked), total: Double(progress.total))
-            ScrollViewReader { reader in
-                List {
-                    Section("Chats") {
-                        ForEach(progress.names.indices, id: \.self) { index in
-                            HStack(spacing: 14) {
-                                status(index).frame(width: 23)
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(progress.names[index]).lineLimit(2)
-                                    Text(progress.caption(at: index)).font(.subheadline)
-                                        .foregroundStyle(index == progress.checked ? Color.streak : Color.secondary)
+                if let progress = store.sendProgress {
+                    Text("\(progress.percent)%").foregroundStyle(.secondary)
+                }
+            }.font(.subheadline.weight(.medium)).monospacedDigit()
+            if let progress = store.sendProgress {
+                Text("\(progress.checked) of \(progress.total) checked").font(.headline).monospacedDigit()
+                ProgressView(value: Double(progress.checked), total: Double(progress.total))
+                ScrollViewReader { reader in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            ForEach(progress.names.indices, id: \.self) { index in
+                                HStack(spacing: 12) {
+                                    status(progress, index).frame(width: 23)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(progress.names[index]).lineLimit(1)
+                                        Text(progress.caption(at: index)).font(.subheadline)
+                                            .foregroundStyle(index == progress.checked ? Color.streak : Color.secondary)
+                                    }
                                 }
+                                .padding(.vertical, 8)
+                                .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
+                                .accessibilityElement(children: .combine)
+                                .id(index)
                             }
-                            .padding(.vertical, 4)
-                            .accessibilityElement(children: .combine)
-                            .id(index)
                         }
                     }
+                    .frame(height: CGFloat(min(progress.total, 4)) * 64)
+                    .onChange(of: progress.checked, initial: true) { _, index in
+                        if index < progress.total { reader.scrollTo(index, anchor: .center) }
+                    }
                 }
-                .contentMargins(.horizontal, 0, for: .scrollContent)
-                .scrollContentBackground(.hidden)
-                .onChange(of: progress.checked) { _, index in
-                    if index < progress.total { reader.scrollTo(index) }
+            } else {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text(store.stop ? "Stopping…" : store.progress).font(.subheadline)
                 }
             }
             Button {
-                if let dismissPreview { dismissPreview() }
+                if store.sendProgress == nil { store.stop = true }
                 else { store.stopAfterChat = true }
             } label: {
-                Text(dismissPreview != nil ? "Done" : store.stopAfterChat ? "Stopping after this chat…" : "Stop after this chat")
-                    .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 15)
+                Text(buttonLabel).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 12)
                     .background(Color(uiColor: .secondarySystemFill), in: Capsule())
-            }.disabled(dismissPreview == nil && store.stopAfterChat)
+            }.disabled(store.stop || store.stopAfterChat)
         }
-        .padding(20)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
     }
 
-    @ViewBuilder private func status(_ index: Int) -> some View {
+    private var buttonLabel: String {
+        if store.stop { return "Stopping…" }
+        if store.stopAfterChat { return "Stopping after this chat…" }
+        return store.sendProgress == nil ? "Stop" : "Stop after this chat"
+    }
+
+    @ViewBuilder private func status(_ progress: SendProgress, _ index: Int) -> some View {
         if index == progress.checked {
             ProgressView().tint(Color.streak)
         } else if index > progress.checked {
@@ -71,28 +77,5 @@ struct SendProgressView: View {
                 Image(systemName: "minus.circle").foregroundStyle(.secondary)
             }
         }
-    }
-}
-
-struct SampleRunView: View {
-    @Environment(\.dismiss) private var dismiss
-    @State private var sample = SendProgress(names: ["@marisol", "@kairo", "@jules", "Weekend crew", "@nia"])
-
-    var body: some View {
-        SendProgressView(progress: sample, dismissPreview: { dismiss() })
-            .task {
-                let outcomes: [SendProgress.Result] = [.sent, .skipped, .sent, .sent, .restored]
-                for result in outcomes {
-                    sample.stage = "Checking today’s messages…"
-                    do {
-                        try await Task.sleep(for: .milliseconds(900))
-                        if result != .skipped {
-                            sample.stage = result == .restored ? "Restoring streak…" : "Sending and confirming…"
-                            try await Task.sleep(for: .seconds(1))
-                        }
-                    } catch { return }
-                    sample.results.append(result)
-                }
-            }
     }
 }

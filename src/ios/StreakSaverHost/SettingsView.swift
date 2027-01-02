@@ -119,7 +119,6 @@ struct SettingsView: View {
     @EnvironmentObject private var store: StreakStore
     @Binding var login: Bool
     @State private var logout = false
-    @State private var preview = false
     var body: some View {
         Form {
             Section("TikTok account") {
@@ -152,13 +151,11 @@ struct SettingsView: View {
                     Button { login = true } label: { Label("Sign in to TikTok", systemImage: "person.crop.circle") }
                         .settingsRow()
                 }
-            }.disabled(store.running)
+            }.disabled(store.running || store.sending)
             Section {
                 NavigationLink { ShortcutGuide() } label: { Label("Daily automation", systemImage: "clock") }
                     .settingsRow()
                 NavigationLink { OptionsView() } label: { Label("Message", systemImage: "message") }
-                    .settingsRow()
-                Button { preview = true } label: { Label("Preview run", systemImage: "play.circle") }
                     .settingsRow()
                 Picker(selection: $store.priority) {
                     Text("Mixed").tag(SharedConstants.chatPriorityMixed)
@@ -171,7 +168,7 @@ struct SettingsView: View {
             } header: { Text("Sending") } footer: {
                 Text("Auto-restore can use a limited TikTok restore for a friend during a send.")
             }
-            .disabled(store.running)
+            .disabled(store.running || store.sending)
             .onChange(of: store.priority) { _, _ in store.saveOptions() }
             .onChange(of: store.autoRestore) { _, _ in store.saveOptions() }
             Section("About") {
@@ -190,8 +187,6 @@ struct SettingsView: View {
         .formStyle(.grouped)
         .environment(\.defaultMinListRowHeight, 50)
         .navigationTitle("Settings")
-        .sheet(isPresented: $preview) { SampleRunView() }
-        .onChange(of: store.running) { _, running in if running { preview = false } }
         .confirmationDialog("Sign out of TikTok on this device?", isPresented: $logout, titleVisibility: .visible) {
             Button("Sign out") {
                 Task {
@@ -206,8 +201,25 @@ struct SettingsView: View {
 }
 
 struct ShortcutGuide: View {
+    @EnvironmentObject private var store: StreakStore
+    @Environment(\.scenePhase) private var phase
+    @State private var issue: String?
     var body: some View {
         List {
+            Section {
+                LabeledContent("Live Activities", value: issue == nil ? "Allowed" : "Unavailable")
+                if let issue {
+                    Text(issue).font(.subheadline).foregroundStyle(.secondary)
+                    if let settings = URL(string: UIApplication.openSettingsURLString) {
+                        Link("Open iPhone Settings", destination: settings)
+                    }
+                }
+                if let report = store.lastShortcut {
+                    LabeledContent("Last Shortcut", value: report.started.activityTime)
+                    Text(store.sending && report.result == nil ? "Running…" : report.message)
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+            } header: { Text("Shortcut status") }
             Section {
                 Label("In Shortcuts, open Automation and tap +.", systemImage: "1.circle")
                 Label("Choose Time of Day, set a daily time, and select Run Immediately.", systemImage: "2.circle")
@@ -218,6 +230,9 @@ struct ShortcutGuide: View {
             Link("Open Shortcuts", destination: URL(string: "shortcuts://")!)
             Button("Enable failure notifications") { StreakNotifications.requestAuthorizationIfNeeded() }
         }.navigationTitle("Shortcuts")
+        .onChange(of: phase, initial: true) { _, next in
+            if next == .active { issue = LiveSend.availabilityIssue }
+        }
     }
 }
 

@@ -183,12 +183,14 @@ private class Sync(val ctx: Context, val mode: String, requested: Set<String>, v
         if (ptr == 0L) return Run("Log in to TikTok again to continue.")
         try {
             var status = ""
+            if (!read && mode != RESTORE) tracking = RunProgress(web != null, emptyList())
             if (
                 ids.isEmpty() &&
                     mode !in listOf(RESTORE, PULL, ACTIVITY) &&
                     (mode == IMPORT || now() >= p.number("next_import"))
             ) {
                 Engine.progress = "Finding streaks on TikTok…"
+                stage(Engine.progress)
                 if (read) Engine.showPartialResults()
                 val json = Native.directory(ptr)?.decodeToString().orEmpty()
                 if (!valid()) return Run("Session changed")
@@ -205,6 +207,7 @@ private class Sync(val ctx: Context, val mode: String, requested: Set<String>, v
             // Import first so counts include new friends. Both calls share one Rust streak snapshot.
             if (mode != RESTORE) {
                 Engine.progress = "Checking streaks…"
+                stage(Engine.progress)
                 Engine.showPartialResults()
                 val pins =
                     rows

@@ -21,9 +21,6 @@ fun MainActivity.settings() {
     body.section("Sending")
     body.form {
         action("Message", icon = R.drawable.ic_message) { messageOptions() }
-        action("Send mode", if (p.flag("web_sender")) "WebView" else "Direct API", icon = R.drawable.ic_send) {
-            sendModeOptions()
-        }
         val choices = arrayOf("Mixed", "Friends first", "Groups first")
         val keys = listOf("mixed", "friends_first", "groups_first")
         val which = keys.indexOf(p.getString("chat_priority", "mixed")).coerceAtLeast(0)
@@ -44,6 +41,7 @@ fun MainActivity.settings() {
     body.footer(
         "Auto-restore can use a limited TikTok restore for a friend during a send."
     )
+    sendModeOptions()
     dailyAutomation()
     backgroundSettings()
     body.section("About")

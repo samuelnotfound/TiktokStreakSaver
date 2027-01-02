@@ -291,6 +291,40 @@ struct RunSummary {
     }
 }
 
+struct ShortcutReport: Codable {
+    let started: Date
+    var result: String?
+    let issue: String?
+
+    static func availability(bundleID: String, widgetIDs: [String], supported: Bool, enabled: Bool) -> String? {
+        if widgetIDs.isEmpty {
+            return "The widget extension is missing. Keep app extensions when signing the IPA."
+        }
+        if bundleID.isEmpty || !widgetIDs.contains(where: { $0.hasPrefix(bundleID + ".") }) {
+            return "The widget and app identifiers don’t match. Sign both together."
+        }
+        if !supported { return "This installation is missing Live Activity support." }
+        if !enabled { return "Turn on Live Activities for Streak Saver in iPhone Settings." }
+        return nil
+    }
+
+    var message: String {
+        let summary = result ?? "The Shortcut started but didn’t record a result. Check Last run before retrying."
+        guard let issue else { return summary }
+        return summary + "\n" + issue
+    }
+
+    static let key = "last_shortcut_status"
+    static func load() -> Self? {
+        guard let data = UserDefaults.standard.data(forKey: key) else { return nil }
+        return try? JSONDecoder().decode(Self.self, from: data)
+    }
+
+    func save() {
+        if let data = try? JSONEncoder().encode(self) { UserDefaults.standard.set(data, forKey: Self.key) }
+    }
+}
+
 // Only the foreground screen receives chat names. The Lock Screen gets counts.
 struct SendProgress {
     enum Result {

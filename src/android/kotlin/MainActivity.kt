@@ -34,7 +34,7 @@ class MainActivity : Surface() {
     var updateImportItem: (() -> Unit)? = null
     private var loadingDialog: androidx.appcompat.app.AlertDialog? = null
     private var loadingStage: TextView? = null
-    private var runScreen: RunScreen? = null
+    var updateRun: ((RunProgress) -> Unit)? = null
     private var visibleProfile: String? = null
     var tab = 0
     private val tabs = listOf("Home", "Friends", "Settings")
@@ -111,7 +111,14 @@ class MainActivity : Surface() {
         super.onResume()
         active = true
         if (!Preview.enabled && loggedIn()) p.initializeSchedule()
-        Engine.progressChanged = { showLoading() }
+        Engine.progressChanged = {
+            updatePullAvailability()
+            if (tab == 0 && !closeHistory.isEnabled && loggedIn()) {
+                val run = Engine.runProgress
+                val render = updateRun
+                if (run != null && render != null) render(run) else draw()
+            }
+        }
         Schedule.arm(this)
         Engine.updated = {
             showLoading()
@@ -145,8 +152,6 @@ class MainActivity : Surface() {
     }
 
     private fun dismissLoading() {
-        runScreen?.dismiss()
-        runScreen = null
         val dialog = loadingDialog ?: return
         dialog.dismiss()
         loadingDialog = null
@@ -155,18 +160,11 @@ class MainActivity : Surface() {
     }
 
     private fun updatePullAvailability() {
-        pull.isEnabled = !pullInProgress && loadingDialog == null && tab in 0..1 && !closeHistory.isEnabled && loggedIn()
+        pull.isEnabled = !pullInProgress && Engine.runProgress == null && Engine.foregroundMode != SEND &&
+            loadingDialog == null && tab in 0..1 && !closeHistory.isEnabled && loggedIn()
     }
 
     fun showLoading() {
-        val run = Engine.runProgress
-        if (active && run != null) {
-            if (loadingDialog != null) dismissLoading()
-            if (runScreen == null) runScreen = RunScreen(this, run)
-            runScreen?.update(run)
-            return
-        }
-        if (runScreen != null) dismissLoading()
         val mode = Engine.foregroundMode ?: if (pullInProgress && Engine.refreshingAll || manualPending && Engine.busy) READ else null
         if (pullInProgress) {
             if ((mode == READ || mode == PULL) && active && loggedIn()) {
@@ -179,11 +177,10 @@ class MainActivity : Surface() {
             pullHeader.visibility = View.GONE
             updatePullAvailability()
         }
-        if (mode != null && active) {
+        if (mode != null && mode != SEND && active) {
             val title = when (mode) {
                 IMPORT -> "Importing streaks"
                 RESTORE -> "Restoring streak"
-                SEND -> "Sending messages"
                 else -> "Updating streaks"
             }
             val stage = Engine.restoreProgress ?: Engine.progress.ifBlank { "Checking conversations…" }
@@ -382,6 +379,7 @@ class MainActivity : Surface() {
 
     fun draw(keep: Boolean = true) {
         updateCheck = null
+        updateRun = null
         visibleProfile = null
         val signedIn = loggedIn()
         // Keep the tab buttons attached across page changes.

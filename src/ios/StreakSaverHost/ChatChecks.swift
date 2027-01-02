@@ -13,7 +13,7 @@ extension StreakStore {
 
     func checkActivity(_ scope: RefreshScope = .automatic, silent: Bool = false) async {
         let force = scope == .importStreaks
-        guard signedIn, !running else { return }
+        guard signedIn, !running, !sending else { return }
         let foreground = !silent && (force || firstLoad)
         if foreground {
             guard foregroundCheck == nil else { return }
@@ -125,7 +125,7 @@ extension StreakStore {
     }
 
     func restore(_ friend: FriendConfig) async -> String {
-        guard !running, !checking, !importing else { return "A check is in progress. Please try again when it finishes." }
+        guard !running, !sending, !checking, !importing else { return "A check is in progress. Please try again when it finishes." }
         guard signedIn, let session = LoginSession.cookies else { return "Log in to TikTok again." }
         running = true
         restoreProgress = "Checking eligibility with TikTok…"

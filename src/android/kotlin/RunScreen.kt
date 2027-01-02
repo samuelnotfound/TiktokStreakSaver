@@ -1,10 +1,8 @@
 package com.samuelnotfound.tiktokstreaksaver
 
-import android.app.Dialog
 import android.content.res.ColorStateList
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
-import android.view.Window
 import android.widget.*
 
 data class RunProgress(
@@ -14,153 +12,105 @@ data class RunProgress(
     val outcomes: List<DeliveryOutcome> = emptyList(),
 )
 
-private fun MainActivity.screen(view: View, cancellable: Boolean = true) = Dialog(this).apply {
-    requestWindowFeature(Window.FEATURE_NO_TITLE)
-    setCancelable(cancellable)
-    setContentView(view)
-    window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(page))
-    show()
-    window?.setLayout(MATCH_PARENT, MATCH_PARENT)
-}
-
+// The setting applies to the next run. Both choices stay visible in Settings.
 fun MainActivity.sendModeOptions() {
-    val content = box().apply { pad(20, 18) }
-    val dialog = screen(ScrollView(this).apply { addView(content) })
-    fun render() {
-        val web = p.flag("web_sender")
-        with(content) {
-            removeAllViews()
-            put(textButton("Settings", R.drawable.ic_back) { dialog.dismiss() }.apply {
-                gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
-            })
-            line("Send mode", 33, fg, true, 8)
-            card {
-                fun choice(useWeb: Boolean, title: String, detail: String, icon: Int) {
-                    val selected = web == useWeb
-                    put(box(true).apply {
-                        pad(0, 9)
-                        isSelected = selected
-                        put(symbol(icon, if (selected) accent else muted, 23))
-                        put(box().apply { line(title); note(detail) }, 1f, 13)
-                        if (selected) put(symbol(R.drawable.ic_check_circle, accent, 21), gap = 9)
-                        press {
-                            p.edit().putBoolean("web_sender", useWeb).apply()
-                            render()
-                            draw()
-                        }
-                    })
+    val web = p.flag("web_sender")
+    body.section("Send mode")
+    body.form {
+        fun choice(useWeb: Boolean, title: String, icon: Int, detail: String) {
+            val selected = web == useWeb
+            put(box(true).apply {
+                pad(0, 10)
+                isSelected = selected
+                put(symbol(icon, if (selected) accent else muted, 23))
+                put(box().apply { line(title); note(detail) }, 1f, 13)
+                if (selected) put(symbol(R.drawable.ic_check_circle, accent, 21), gap = 9)
+                press {
+                    if (!selected) {
+                        p.edit().putBoolean("web_sender", useWeb).apply()
+                        draw()
+                    }
                 }
-                choice(false, "Direct API", "Sends directly through TikTok’s messaging API. The default mode.", R.drawable.ic_send)
-                rule()
-                choice(true, "WebView", "Opens TikTok’s website in the app and sends through the chat box.", R.drawable.ic_web)
-            }
-            footer("Applies to Send now and scheduled runs. Both modes skip active streaks and check for messages you’ve already sent today.")
-            if (web) footer("TikTok may mark chats as read when they open. If the website changes, WebView may stop working.")
-            put(pill("Preview run") {
-                val sample = RunProgress(web, listOf("@marisol", "@kairo", "@jules", "Weekend crew", "@nia"))
-                RunScreen(this@sendModeOptions, sample, preview = true)
-            }.apply { setTextColor(accent) }, gap = 24)
-            footer("Sample chats only. No messages are sent.")
+            })
         }
+        choice(false, "Direct API", R.drawable.ic_send, "Sends directly through TikTok’s messaging API.")
+        rule()
+        choice(true, "WebView", R.drawable.ic_web, "Sends through the chat box on TikTok’s website.")
     }
-    render()
+    body.footer(if (web) "Opening chats on the website can mark them as read."
+        else "Both modes check today’s messages before sending.")
 }
 
-// Keep the scroll view and rows alive while only their captions and icons change.
-class RunScreen(private val host: MainActivity, initial: RunProgress, preview: Boolean = false) {
-    private val captions = mutableListOf<TextView>()
-    private val icons = mutableListOf<FrameLayout>()
-    private val count = host.label("", 15, host.fg, true)
-    private val percent = host.label("", 15, host.muted)
-    private val meter = ProgressBar(host, null, android.R.attr.progressBarStyleHorizontal)
-    private val scroll = ScrollView(host)
-    private val dialog: Dialog
-    private var last: RunProgress? = null
-
-    init {
-        with(host) {
-            val content = box().apply {
-                pad(20, 20)
-                put(box(true).apply {
-                    put(symbol(if (initial.web) R.drawable.ic_web else R.drawable.ic_send, accent, 23))
-                    put(label(if (initial.web) "WebView" else "Direct API", 16, accent, true), gap = 8)
-                })
-                line(if (preview) "Preview run" else "Sending messages", 30, fg, true, 16)
-                if (preview) note("Sample chats only. No messages are sent.")
-                put(box(true).apply { put(count, 1f); put(percent) }, gap = 20)
-                meter.progressTintList = ColorStateList.valueOf(accent)
-                put(meter, gap = 10)
-                section("CHATS")
-                scroll.addView(box().apply {
-                    form {
-                        initial.names.forEachIndexed { i, name ->
-                            if (i > 0) rule()
-                            put(box(true).apply {
-                                pad(0, 7)
-                                val icon = FrameLayout(host)
-                                icons.add(icon)
-                                addView(icon, dp(23), dp(23))
-                                put(box().apply {
-                                    line(name)
-                                    val caption = label("Queued", 14, muted)
-                                    captions.add(caption)
-                                    put(caption, gap = 2)
-                                }, 1f, 14)
-                            })
-                        }
-                    }
-                })
-                addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-                lateinit var stopButton: Button
-                stopButton = pill(if (preview) "Done" else "Stop after this chat") {
-                    if (preview) dismiss()
-                    else {
-                        Engine.stopAfterChat = true
-                        stopButton.isEnabled = false
-                        stopButton.text = "Stopping after this chat…"
-                    }
-                }
-                stopButton.setTextColor(accent)
-                stopButton.isEnabled = preview || !Engine.stopAfterChat
-                put(stopButton, gap = 15)
-            }
-            dialog = screen(content, preview)
+// Render in the existing Daily Automation Progress card. Keep the scroll
+// position and tab bar intact as the worker reports each stage.
+fun MainActivity.showRun(card: LinearLayout, initial: RunProgress) = with(card) {
+    val header = label(if (initial.web) "WebView" else "Direct API", 15, accent, true)
+    val percent = label("", 15, muted)
+    put(box(true).apply {
+        put(symbol(if (initial.web) R.drawable.ic_web else R.drawable.ic_send, accent, 20))
+        put(header, 1f, 7)
+        put(percent)
+    }, gap = 16)
+    val count = label("", 15, fg, true)
+    count.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+    put(count, gap = 12)
+    val meter = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
+        progressTintList = ColorStateList.valueOf(accent)
+        indeterminateTintList = ColorStateList.valueOf(accent)
+        isIndeterminate = initial.names.isEmpty()
+    }
+    put(meter, gap = 6)
+    val captions = mutableListOf<TextView>()
+    val icons = mutableListOf<FrameLayout>()
+    val list = box()
+    val scroll = ScrollView(context)
+    if (initial.names.isNotEmpty()) {
+        initial.names.forEach { name ->
+            list.put(box(true).apply {
+                minimumHeight = dp(64)
+                val icon = FrameLayout(context)
+                icons.add(icon)
+                addView(icon, dp(22), dp(22))
+                put(box().apply {
+                    put(label(name).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+                    val caption = label("Queued", 14, muted)
+                    captions.add(caption)
+                    put(caption, gap = 2)
+                }, 1f, 12)
+            })
         }
-        if (preview) previewRun(initial)
+        scroll.addView(list)
+        addView(scroll, MATCH_PARENT, dp(64 * minOf(4, initial.names.size)))
     }
 
-    private fun previewRun(initial: RunProgress) {
-        val results = listOf(DeliveryOutcome.CONFIRMED, DeliveryOutcome.ALREADY_SENT,
-            DeliveryOutcome.CONFIRMED, DeliveryOutcome.CONFIRMED, DeliveryOutcome.RESTORED)
-        val next = object : Runnable {
-            var step = 0
-            override fun run() {
-                val count = step / 2
-                val label = when {
-                    step % 2 == 0 || count == 1 -> "Checking today’s messages…"
-                    count == 4 -> "Restoring streak…"
-                    initial.web -> "Finding chat…"
-                    else -> "Sending and confirming…"
-                }
-                update(initial.copy(stage = label, outcomes = results.take(count)))
-                step++
-                if (count < results.size) scroll.postDelayed(this, 900)
-            }
-        }
-        dialog.setOnDismissListener { scroll.removeCallbacks(next) }
-        next.run()
+    lateinit var stop: Button
+    val preparing = initial.names.isEmpty()
+    stop = pill(if (preparing) "Stop" else "Stop after this chat") {
+        if (preparing) Schedule.stop(this@showRun) else Engine.stopAfterChat = true
+        stop.isEnabled = false
+        stop.text = "Stopping…"
     }
+    stop.setTextColor(accent)
+    stop.isEnabled = !Engine.stopAfterChat && !Engine.stop
+    put(stop, gap = 10)
 
-    fun dismiss() = dialog.dismiss()
-
-    fun update(run: RunProgress) = with(host) {
+    var previous = 0
+    fun refresh(run: RunProgress) {
+        if (initial.names !== run.names || initial.web != run.web) {
+            draw()
+            return
+        }
         val done = run.outcomes.size
+        if (run.names.isEmpty()) {
+            count.text = run.stage
+            return
+        }
         count.text = "$done of ${run.names.size} checked"
         meter.progress = done * 100 / run.names.size
         percent.text = "${meter.progress}%"
-        for (i in (last?.outcomes?.size ?: 0)..minOf(done, captions.lastIndex)) {
+        for (i in previous..minOf(done, captions.lastIndex)) {
             val result = run.outcomes.getOrNull(i)
-            val caption = when (result) {
+            captions[i].text = when (result) {
                 DeliveryOutcome.CONFIRMED -> "Sent"
                 DeliveryOutcome.ACCEPTED -> "Accepted by TikTok"
                 DeliveryOutcome.ACTIVE -> "Active streak"
@@ -171,10 +121,9 @@ class RunScreen(private val host: MainActivity, initial: RunProgress, preview: B
                 DeliveryOutcome.NOT_SENT, DeliveryOutcome.REJECTED -> "Not sent"
                 null -> run.stage
             }
-            captions[i].text = caption
             captions[i].setTextColor(if (result == null) accent else muted)
             val icon = when (result) {
-                null -> ProgressBar(host).apply { indeterminateTintList = ColorStateList.valueOf(accent) }
+                null -> ProgressBar(context).apply { indeterminateTintList = ColorStateList.valueOf(accent) }
                 DeliveryOutcome.CONFIRMED, DeliveryOutcome.RESTORED -> symbol(R.drawable.ic_check_circle, success, 22)
                 DeliveryOutcome.NOT_SENT, DeliveryOutcome.REJECTED, DeliveryOutcome.UNCONFIRMED,
                 DeliveryOutcome.HELD -> symbol(R.drawable.ic_warning, warning, 22)
@@ -183,9 +132,11 @@ class RunScreen(private val host: MainActivity, initial: RunProgress, preview: B
             icons[i].removeAllViews()
             icons[i].addView(icon, MATCH_PARENT, MATCH_PARENT)
         }
-        if (done != last?.outcomes?.size && done < captions.size) {
-            captions[done].post { captions[done].requestRectangleOnScreen(android.graphics.Rect(0, -dp(40), captions[done].width, dp(60))) }
+        if (done != previous && done < captions.size) {
+            scroll.post { scroll.scrollTo(0, list.getChildAt(done).top - dp(64)) }
         }
-        last = run
+        previous = done
     }
+    updateRun = ::refresh
+    refresh(initial)
 }

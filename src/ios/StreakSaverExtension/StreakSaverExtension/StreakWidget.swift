@@ -52,7 +52,7 @@ struct StreakWidgetView: View {
                 Label("\(entry.fading) fading", systemImage: "flame.fill").foregroundStyle(.secondary)
                 Spacer(minLength: 0)
                 if entry.canSend {
-                    Button(intent: MaintainStreakIntent()) {
+                    Button(intent: SendFromWidgetIntent()) {
                         Text("Send now").font(.caption.bold()).frame(maxWidth: .infinity)
                     }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
                 }

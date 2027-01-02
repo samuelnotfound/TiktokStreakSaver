@@ -1,6 +1,25 @@
 import Foundation
 
 do {
+    func issue(_ ids: [String], supported: Bool = true, enabled: Bool = true) -> String? {
+        ShortcutReport.availability(bundleID: "app.test", widgetIDs: ids, supported: supported, enabled: enabled)
+    }
+    let widget = ["app.test.widget"]
+    precondition(issue(widget) == nil)
+    precondition(issue([])?.contains("extension is missing") == true)
+    precondition(issue(["app.test2.widget"])?.contains("identifiers") == true)
+    precondition(issue(widget, supported: false)?.contains("missing Live Activity support") == true)
+    precondition(issue(widget, enabled: false)?.contains("iPhone Settings") == true)
+    var report = ShortcutReport(started: Date(), issue: issue([]))
+    precondition(report.message.contains("didn’t record a result"))
+    report.result = "All set for today."
+    let saved = try JSONEncoder().encode(report)
+    let reopened = try JSONDecoder().decode(ShortcutReport.self, from: saved)
+    precondition(reopened.message.hasPrefix("All set for today.\n") && reopened.message.contains("extension"))
+    precondition(ShortcutReport(started: Date(), result: "Done", issue: nil).message == "Done")
+}
+
+do {
     var run = SendProgress(names: ["a", "b", "c"])
     precondition(run.caption(at: 1) == "Queued" && run.percent == 0)
     run.results.append(.skipped)

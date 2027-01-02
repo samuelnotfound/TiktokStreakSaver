@@ -31,7 +31,7 @@ final class StreakStore: ObservableObject {
 
     // The native control owns the only spinner and stops when this async call returns.
     func refreshFromPull() async {
-        guard signedIn, !pulling, loadingLabel == nil else { return }
+        guard signedIn, !pulling, !sending, loadingLabel == nil else { return }
         pullStatus = "Checking streaks…"
         defer { pullStatus = nil }
         await checkActivity(.streaks, silent: true)
@@ -43,15 +43,12 @@ final class StreakStore: ObservableObject {
     }
 
     var firstLoad = true
-    @Published private var startingRun = false
+    @Published private(set) var sending = false
+    @Published private(set) var lastShortcut = ShortcutReport.load()
     var loadingLabel: String? {
         guard signedIn else { return nil }
-        if running {
-            if let restoreProgress { return restoreProgress }
-            if stop { return "Stopping after the current request…" }
-            return progress.isEmpty ? "Checking conversations…" : progress
-        }
-        if startingRun { return "Checking conversations…" }
+        if sending { return nil }
+        if let restoreProgress { return restoreProgress }
         return foregroundCheck
     }
     var activityTask: Task<Void, Never>?
@@ -64,7 +61,9 @@ final class StreakStore: ObservableObject {
     @Published var importing = false
     @Published var importStatus = ""
     var importTask: Task<Void, Never>?
-    var nextImport = Date.distantPast
+    var nextImport = (UserDefaults.standard.object(forKey: "next_streak_import") as? Date) ?? .distantPast {
+        didSet { UserDefaults.standard.set(nextImport, forKey: "next_streak_import") }
+    }
     var photoTask: Task<Void, Never>?
     @Published var photo = AccountProfile.photo
     // Only reuse a photo for the same TikTok ID within this login.
@@ -99,6 +98,9 @@ final class StreakStore: ObservableObject {
     @Published var signedIn = LoginSession.cookies != nil && !SharedSettings.shared.getBool(SharedConstants.authRequiredKey) {
         didSet {
             if !signedIn {
+                nextImport = .distantPast
+                lastShortcut = nil
+                UserDefaults.standard.removeObject(forKey: ShortcutReport.key)
                 firstLoad = true
                 pullStatus = nil
                 photoTask?.cancel()
@@ -157,19 +159,38 @@ final class StreakStore: ObservableObject {
         accountName = AccountProfile.name
         displayName = AccountProfile.displayName
         WidgetCenter.shared.reloadAllTimelines()
+        if sending { return }
         if !running && PendingStreakRun.consume() { Task { await run() } }
         else if signedIn { Task { await checkActivity() } }
         else { nextImport = .distantPast; importStatus = ""; unresolved = [] }
     }
 
-    func run(only: Set<String>? = nil, scheduled: Bool = false, includeSkipped: Bool = false) async {
-        guard !running, !startingRun else { return }
-        startingRun = true
-        defer { startingRun = false }
-        if scheduled { await LiveSend.clearPrevious() }
+    @discardableResult
+    func run(only: Set<String>? = nil, scheduled: Bool = false, includeSkipped: Bool = false) async -> String {
+        guard !running, !sending else { return "A run is already in progress." }
+        sending = true
+        stop = false
+        stopAfterChat = false
+        progress = "Checking streaks…"
+        defer { sending = false }
         let live = scheduled ? LiveSend() : nil
+        if let live {
+            lastShortcut = ShortcutReport(started: .now, issue: live.issue)
+            lastShortcut?.save()
+        }
         await execute(only: only, scheduled: scheduled, includeSkipped: includeSkipped, live: live)
-        await live?.end()
+        guard let live else { return progress }
+        let summary: String
+        switch live.finalPhase {
+        case .complete, .attention: summary = progress
+        case .idle: summary = enabled.isEmpty ? "No chats enabled. Review Friends." : "All set for today."
+        case .login: summary = "Open Streak Saver and sign in to TikTok again."
+        default: summary = "Run interrupted. Check Last run before retrying."
+        }
+        lastShortcut = ShortcutReport(started: lastShortcut?.started ?? .now, result: summary, issue: live.issue)
+        lastShortcut?.save()
+        await live.end()
+        return lastShortcut?.message ?? summary
     }
 
     private func execute(only: Set<String>?, scheduled: Bool, includeSkipped: Bool, live: LiveSend?) async {
@@ -182,14 +203,19 @@ final class StreakStore: ObservableObject {
         // A fresh streak snapshot may narrow a manual selection, never expand it.
         let selected: Set<String>? = scheduled ? nil : (only ?? Set(pickerFriends.map(\.id)))
         let client = NativeSender(cookies: cookies)
-        if scheduled { await importStreaks(using: client) }
+        if scheduled {
+            if friends.isEmpty || Date() >= nextImport { progress = "Finding streaks on TikTok…" }
+            await importStreaks(force: friends.isEmpty, using: client)
+        }
         else if let current = importTask { await current.value }
-        guard !running, !Task.isCancelled, signedIn, LoginSession.cookies == cookies else { return }
+        guard !running, !stop, !Task.isCancelled, signedIn, LoginSession.cookies == cookies else {
+            progress = "Run stopped"
+            if !signedIn || LoginSession.cookies == nil { live?.finalPhase = .login }
+            return
+        }
         activityTask?.cancel()
         running = true
         progress = "Checking streaks…"
-        stop = false
-        stopAfterChat = false
         defer { running = false; checkDayChange(); WidgetCenter.shared.reloadAllTimelines() }
         let start = Date()
         defer { sendProgress = nil }
@@ -208,8 +234,8 @@ final class StreakStore: ObservableObject {
         var report = RunSummary(friends, queued: Set(queue.map(\.id)), selection: selection)
         let skippedBeforeRun = report.covered
         guard !queue.isEmpty || skippedBeforeRun > 0 else {
-            progress = ""
-            live?.finalPhase = .idle
+            progress = friends.isEmpty ? importStatus : ""
+            live?.finalPhase = progress.isEmpty ? .idle : .attention
             return
         }
         var pool = settings.builtInMessages().shuffled()
